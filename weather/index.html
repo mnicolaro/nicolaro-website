@@ -41,7 +41,7 @@ input[type=range]::-webkit-slider-runnable-track{height:.45em;border-radius:.3em
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:1.5em;height:1.5em;border-radius:50%;background:#fff;margin-top:-.53em;border:3px solid var(--accent)}
 input[type=range]::-moz-range-track{height:.45em;border-radius:.3em;background:rgba(255,255,255,.28)}
 input[type=range]::-moz-range-thumb{width:1.3em;height:1.3em;border-radius:50%;background:#fff;border:3px solid var(--accent)}
-#legend{right:1.2em;bottom:5.6em;padding:.7em 1em;width:15.5em;max-height:70vh;overflow:hidden}
+#legend{right:1.2em;bottom:5.6em;padding:.7em 1em;width:17.5em;max-height:70vh;overflow:hidden}
 #legend h3{margin:0 0 .45em;font-size:1.05em}
 .ramp{height:.9em;border-radius:.3em}
 .rampL{display:flex;justify-content:space-between;font-size:.8em;color:var(--dim);margin-top:.25em}
@@ -66,7 +66,11 @@ img.sw{object-fit:cover}
 .ctl{display:flex;align-items:center;gap:.4em;flex:1;margin-left:.8em}
 .ctl .lbl{color:var(--dim);margin:0 .2em 0 .6em}
 #region{right:1.2em;top:1.2em;padding:0;background:none;box-shadow:none;display:flex;gap:.5em}
-#pinBtn{background:var(--glass);font-weight:700;font-size:1.05em}
+#pinBtn,.zb{background:var(--glass);font-weight:700;font-size:1.05em}
+.zb{min-width:2.4em;font-size:1.3em;padding:.2em .6em}
+#map{touch-action:none}
+.eqrow{cursor:pointer}
+a{color:#7cc4ff}
 #pinMenu{right:1.2em;top:4.4em;padding:.6em;display:flex;flex-direction:column;gap:.4em;width:18em;max-height:70vh;overflow:auto}
 #pinBanner{left:50%;top:1.2em;transform:translateX(-50%);padding:.5em .6em .5em 1.1em;display:flex;gap:.9em;align-items:center;font-weight:700;background:rgba(160,20,40,.92)}
 #pinDialog{left:50%;top:22%;transform:translateX(-50%);padding:1em 1.2em;width:26em}
@@ -125,7 +129,7 @@ img.sw{object-fit:cover}
 <div id="legend" class="panel"></div>
 
 <div id="info" class="panel" hidden><button class="x" id="infoX">✕</button><div id="infoBody"></div></div>
-<div id="region" class="panel"><button id="pinBtn">Pins</button><button id="regionBtn">Full U.S.</button></div>
+<div id="region" class="panel"><button class="zb" id="zoomOut" aria-label="Zoom out">−</button><button class="zb" id="zoomIn" aria-label="Zoom in">+</button><button id="pinBtn">Pins</button><button id="regionBtn">Full U.S.</button></div>
 <div id="regionMenu" class="panel" hidden></div>
 <div id="pinMenu" class="panel" hidden></div>
 <div id="pinBanner" class="panel" hidden>Tap the map where you want the pin <button id="pinCancel">Cancel</button></div>
@@ -146,6 +150,7 @@ img.sw{object-fit:cover}
     <button data-mode="forecast">Forecast</button>
     <button data-mode="severe">Severe Risk</button>
     <button data-mode="damage">Damage</button>
+    <button data-mode="quakes">Quakes</button>
     <button data-mode="warnings">Warnings</button>
   </div>
   <div class="play" id="playRow">
@@ -165,6 +170,10 @@ img.sw{object-fit:cover}
   <div class="ctl" id="dmgRow" hidden>
     <span class="lbl">Reports from the last</span>
     <button data-dh="24">24 hours</button><button data-dh="72" class="on">3 days</button><button data-dh="168">7 days</button>
+  </div>
+  <div class="ctl" id="eqRow" hidden>
+    <span class="lbl">Earthquakes from the last</span>
+    <button data-eqw="day">24 hours</button><button data-eqw="week" class="on">7 days</button><button data-eqw="month">30 days</button>
   </div>
   <div class="ctl" id="spcRow" hidden>
     <button data-sd="1" class="on">Today</button><button data-sd="2">Tomorrow</button><button data-sd="3">Day 3</button>
@@ -267,6 +276,20 @@ const efColor = s => { s = String(s || '').toUpperCase(); for (const [k, c] of E
 const efNum = s => { const m = String(s || '').match(/EF(\d)/i); return m ? +m[1] : -1; };
 const RIV_COLORS = {major:'#CC33FF', moderate:'#FF0000', minor:'#FF9900'};
 const POWER_RE = /power|outage|lines? (were |was )?down|wires? down|utility poles?|poles? (were |was )?(down|snapped)|transformer/i;
+const USGS = 'https://earthquake.usgs.gov/earthquakes/feed/v1.0';
+const EQ_FEEDS = {day:'2.5_day', week:'2.5_week', month:'2.5_month'};
+const EQ_WIN = {day:'last 24 hours', week:'last 7 days', month:'last 30 days'};
+// USGS shaking intensity (Modified Mercalli): [name, color, what it does]
+const MMI = [['Not felt','#FFFFFF',''],['Weak','#BFCCFF',''],['Weak','#A0E6FF',''],['Light','#80FFFF','no damage'],
+  ['Moderate','#7AFF93','very light damage'],['Strong','#FFFF00','light damage'],['Very strong','#FFC800','moderate damage'],
+  ['Severe','#FF9100','moderate to heavy damage'],['Violent','#FF0000','heavy damage'],['Extreme','#C80000','very heavy damage']];
+const ROMAN = ['I','II','III','IV','V','VI','VII','VIII','IX','X'];
+const mmiK = v => Math.max(1, Math.min(10, Math.round(+v || 1)));
+const mmiColor = v => MMI[mmiK(v) - 1][1];
+const PAGER = {green:'No significant damage or deaths expected', yellow:'Some damage or deaths possible (local response)',
+  orange:'Significant damage or deaths likely (regional response)', red:'Extensive damage or deaths probable (national response)'};
+const ALERT_COLORS = {green:'#2ecc40', yellow:'#FFD400', orange:'#FF8C00', red:'#E00000'};
+const inUSArea = ([lon, lat]) => lon > -180 && lon < -60 && lat > 15 && lat < 72;
 const SPC_CATS = {TSTM:['General thunder','#C1E9C1'], MRGL:['Marginal','#66A366'], SLGT:['Slight','#FFE066'],
   ENH:['Enhanced','#FFA366'], MDT:['Moderate','#E06666'], HIGH:['High','#EE99EE']};
 
@@ -378,6 +401,7 @@ let mapReady = false, tapToken = 0;
 let fcData = new Map(), fcKind = 'high', fcDay = 0, fcTime = null, fcLoading = false;
 let spcDay = 1, spcData = {}, spcTime = {};
 let dmgHours = 72, dmgLoading = false, dmg = {lsr:[], tracks:[], polys:[], pts:[], rivers:[], time:null, hours:0};
+let eqWin = 'week', eqLoadedWin = '', eqData = [], eqTime = null, eqLoading = false, eqSel = -1, eqTok = 0;
 let pins = [];
 try { pins = JSON.parse(localStorage.getItem('pins') || '[]') || []; } catch (e) { pins = []; }
 try {
@@ -1111,6 +1135,125 @@ function damageItems(hits){
 }
 
 // =====================================================================
+// Earthquakes (USGS): live list, ShakeMap shaking rings, felt reports, PAGER impact estimates
+// =====================================================================
+async function loadQuakes(){
+  if (eqLoading) return;
+  eqLoading = true;
+  const win = eqWin;
+  const j = await xfetch(`${USGS}/summary/${EQ_FEEDS[win]}.geojson`, {cache:'no-store'}).then(r => r.json()).catch(() => null);
+  eqLoading = false;
+  if (j && j.features){
+    const now = Date.now();
+    eqData = j.features.filter(f => f.geometry && f.properties && f.properties.mag != null).map(f => {
+      const p = f.properties, c = f.geometry.coordinates;
+      return {id:f.id, lon:c[0], lat:c[1], depth:c[2], mag:+p.mag, place:p.place || '', time:p.time, felt:p.felt, cdi:p.cdi, mmi:p.mmi,
+        alert:p.alert, tsunami:p.tsunami, sig:p.sig || 0, url:p.url, detail:p.detail, age:now - p.time};
+    });
+    eqTime = new Date(); eqLoadedWin = win;
+    const ageColor = a => a < 3600000 ? '#FF2020' : a < 86400000 ? '#FF8C00' : a < 7*86400000 ? '#FFD400' : '#C8C8C8';
+    map.getSource('eq').setData({type:'FeatureCollection', features:eqData.map((q, i) => ({type:'Feature',
+      geometry:{type:'Point', coordinates:[q.lon, q.lat]},
+      properties:{i, mag:q.mag, color:ageColor(q.age), stroke:ALERT_COLORS[q.alert] && q.alert !== 'green' ? ALERT_COLORS[q.alert] : '#222',
+        sw:q.alert && q.alert !== 'green' ? 3.5 : 1}}))});
+  }
+  if (mode === 'quakes'){ renderLegend(); updateStatus(); }
+  if (eqWin !== win) loadQuakes();
+}
+
+const findKey = (o, key, depth = 0) => {             // dig a value out of USGS JSON whose layout varies
+  if (!o || typeof o !== 'object' || depth > 6) return undefined;
+  if (key in o) return o[key];
+  for (const v of Object.values(o)){ const r = findKey(v, key, depth + 1); if (r !== undefined) return r; }
+  return undefined;
+};
+const prodFile = (prods, type, names) => {
+  const list = prods && prods[type]; if (!list || !list.length) return null;
+  const c = list[0].contents || {};
+  for (const n of names) if (c[n] && c[n].url) return c[n].url;
+  return null;
+};
+const fmtBig = n => n >= 1e9 ? '$' + (n/1e9).toFixed(1) + ' billion' : n >= 1e6 ? '$' + Math.round(n/1e6) + ' million' : '$' + Math.round(n).toLocaleString();
+
+async function selectQuake(i){
+  const q = eqData[i]; if (!q) return;
+  eqSel = i;
+  const tok = ++eqTok;
+  zoomTo(new maplibregl.LngLat(q.lon, q.lat), Math.max(map.getZoom(), q.mag >= 6 ? 6 : 7));
+  resetIdle();
+  const k = q.mmi ? mmiK(q.mmi) : 0;
+  let h = `<h3 style="font-size:1.25em;margin-bottom:.1em">M${q.mag.toFixed(1)} earthquake</h3>` +
+    `<div class="note" style="margin:0 0 .4em">${esc(q.place)} · ${esc(fmtWhen(q.time))} · ${Math.round(q.depth || 0)} km deep</div>`;
+  if (k) h += `<div class="row"><span class="sw" style="background:${MMI[k-1][1]}"></span>Strongest shaking: ${ROMAN[k-1]} ${MMI[k-1][0]}` +
+    (MMI[k-1][2] ? ` — ${MMI[k-1][2]}` : '') + '</div>';
+  if (q.felt) h += `<div class="row"><span class="sw" style="background:#7cc4ff"></span>${(+q.felt).toLocaleString()} people reported feeling it</div>`;
+  if (q.alert) h += `<div class="row"><span class="sw" style="background:${ALERT_COLORS[q.alert] || '#999'}"></span>USGS impact alert ${esc(q.alert.toUpperCase())}: ${esc(PAGER[q.alert] || '')}</div>`;
+  if (q.tsunami) h += '<div class="row"><span class="sw" style="background:#0E9FA8"></span>Tsunami information issued — check tsunami.gov</div>';
+  const power = k >= 7 ? 'Power outages are likely where shaking reached VII or stronger (orange rings and up).'
+    : k >= 6 ? 'Scattered power outages possible close to the center.' : 'Power outages unlikely at this shaking level.';
+  h += `<div class="row"><span class="sw" style="background:#222;border-color:#ffd479"></span>${power}</div>`;
+  h += '<div class="note" id="eqNote">Loading shaking map and damage estimates…</div>';
+  if (q.url) h += `<div class="note"><a href="${esc(q.url)}" target="_blank" rel="noopener">USGS event page</a></div>`;
+  $('#infoBody').innerHTML = h; $('#info').hidden = false;
+  const empty = {type:'FeatureCollection', features:[]};
+  map.getSource('eq-shake').setData(empty); map.getSource('eq-dyfi').setData(empty);
+
+  const getJ = u => u ? xfetch(u).then(r => r.json()).catch(() => null) : Promise.resolve(null);
+  const d = await getJ(q.detail);
+  if (tok !== eqTok) return;
+  const prods = d && d.properties && d.properties.products;
+  const [cont, dyfi, losses, expo] = await Promise.all([
+    getJ(prodFile(prods, 'shakemap', ['download/cont_mmi.json', 'download/cont_mi.json'])),
+    getJ(prodFile(prods, 'dyfi', ['dyfi_geo_10km.geojson', 'dyfi_geo_1km.geojson'])),
+    getJ(prodFile(prods, 'losspager', ['json/losses.json', 'losses.json'])),
+    getJ(prodFile(prods, 'losspager', ['json/exposures.json', 'exposures.json']))
+  ]);
+  if (tok !== eqTok) return;
+  if (cont && cont.features) map.getSource('eq-shake').setData({type:'FeatureCollection', features:cont.features.map(f => {
+    const v = +(f.properties && (f.properties.value ?? f.properties.mmi)) || 0;
+    return {type:'Feature', geometry:f.geometry, properties:{v, lbl:ROMAN[mmiK(v) - 1], color:(f.properties && f.properties.color) || mmiColor(v)}};
+  })});
+  let dyfiStrong = 0;
+  if (dyfi && dyfi.features) map.getSource('eq-dyfi').setData({type:'FeatureCollection', features:dyfi.features.filter(f => f.geometry).map(f => {
+    const c = +(f.properties && (f.properties.cdi ?? f.properties.CDI)) || 0;
+    if (c >= 6) dyfiStrong++;
+    return {type:'Feature', geometry:f.geometry, properties:{color:mmiColor(c)}};
+  })});
+  const bits = [];
+  const dead = findKey(losses, 'total_fatalities'), dollars = findKey(losses, 'total_dollars');
+  if (dead != null || dollars != null) bits.push(`USGS estimate: ${dead != null ? Math.round(dead).toLocaleString() + ' deaths' : ''}` +
+    `${dead != null && dollars != null ? ', ' : ''}${dollars != null ? fmtBig(+dollars) + ' in losses' : ''}`);
+  const levels = findKey(expo, 'mmi'), pop = findKey(expo, 'aggregated_exposure') || findKey(expo, 'exposure');
+  if (Array.isArray(levels) && Array.isArray(pop) && levels.length === pop.length){
+    const strong = levels.reduce((a, l, j) => a + (+l >= 6 ? +pop[j] || 0 : 0), 0);
+    if (strong) bits.push(`About ${Math.round(strong).toLocaleString()} people felt strong shaking or worse`);
+  }
+  if (dyfiStrong) bits.push(`${dyfiStrong} felt-report area${dyfiStrong === 1 ? ' describes' : 's describe'} strong shaking (damage possible)`);
+  if (prods && prods['ground-failure']) bits.push('USGS also mapped possible landslides / soil liquefaction');
+  const note = document.getElementById('eqNote'); if (!note) return;
+  note.innerHTML = (cont && cont.features ? 'Colored rings = shaking intensity (ShakeMap). ' : 'No ShakeMap for this quake. ') +
+    (dyfi && dyfi.features ? 'Shaded squares = "Did You Feel It?" reports. ' : '') +
+    (bits.length ? '<br>' + bits.map(esc).join('<br>') : '');
+}
+
+function quakeLegend(){
+  const win = EQ_WIN[eqWin];
+  if (!eqTime || eqLoadedWin !== eqWin) return `<h3>Earthquakes — ${win}</h3><div class="note">Loading…</div>`;
+  const near = eqData.map((q, i) => ({q, i})).filter(({q}) => inUSArea([q.lon, q.lat]));
+  const big = near.slice().sort((a, b) => b.q.sig - a.q.sig).slice(0, 6);
+  let h = `<h3>Earthquakes — ${win}</h3><div class="row"><b class="big">${near.length}</b>&nbsp;magnitude 2.5+ in the U.S. & nearby</div>`;
+  const alerts = near.filter(({q}) => q.alert && q.alert !== 'green');
+  if (alerts.length) h += `<div class="row"><span class="sw" style="background:${ALERT_COLORS[alerts[0].q.alert]}"></span>${alerts.length} with a damage alert</div>`;
+  if (big.length) h += '<h3 style="margin-top:.6em">Most significant (tap)</h3>' + big.map(({q, i}) =>
+    `<div class="row eqrow" data-eq="${i}"><span class="sw" style="background:${q.alert ? ALERT_COLORS[q.alert] : '#999'}"></span>` +
+    `M${q.mag.toFixed(1)} ${esc(clip(q.place.replace(/^\d+ km [NSEW]+ of /, ''), 26))}<span class="n">${esc(new Date(q.time).toLocaleDateString([], {month:'short', day:'numeric'}))}</span></div>`).join('');
+  h += '<h3 style="margin-top:.6em">Shaking intensity</h3>' + [9, 8, 7, 6, 5, 4].map(k =>
+    `<div class="row"><span class="sw" style="background:${MMI[k-1][1]}"></span>${ROMAN[k-1]} ${MMI[k-1][0]}<span class="n">${esc(MMI[k-1][2])}</span></div>`).join('');
+  h += '<div class="note">Circle size = magnitude. Color = how recent (red: last hour, orange: day, yellow: week). Tap a quake for its shaking map, damage estimates and felt reports.</div>';
+  return h;
+}
+
+// =====================================================================
 // Pins
 // =====================================================================
 function savePins(){
@@ -1259,6 +1402,8 @@ function renderLegend(){
       '<div class="note">NWS forecast for ' + CITIES.length + ' cities. Tap anywhere on the map for a 7-day forecast.</div>';
   } else if (mode === 'damage'){
     L.innerHTML = damageLegend();
+  } else if (mode === 'quakes'){
+    L.innerHTML = quakeLegend();
   } else if (mode === 'severe'){
     const sm = spcSummary();
     const rows = Object.entries(SPC_CATS).filter(([k]) => sm.labels.has(k)).reverse();
@@ -1287,6 +1432,7 @@ function updateStatus(){
   if (mode === 'temperature' || mode === 'wind') set('Observed', obsTime ? timeStr(obsTime) : '--', obsPts.length ? obsPts.length + ' stations' : 'loading…');
   else if (mode === 'snow') set('Snow depth', 'today', '');
   else if (mode === 'forecast') set('Forecast', fcTime ? timeStr(fcTime) : '--', fcData.size + ' cities');
+  else if (mode === 'quakes') set('Quakes', eqTime ? timeStr(eqTime) : '--', eqTime ? EQ_WIN[eqWin] : 'loading…');
   else if (mode === 'damage') set('Reports', dmg.time ? timeStr(dmg.time) : '--', dmg.time ? dmg.lsr.length + ' reports' : 'loading…');
   else if (mode === 'severe') set('Outlook', ['', 'Today', 'Tomorrow', 'Day 3'][spcDay], '');
   else set('Alerts', alertsTime ? timeStr(alertsTime) : '--', '');
@@ -1310,6 +1456,9 @@ function setMode(m){
   $('#fcRow').hidden = m !== 'forecast';
   $('#spcRow').hidden = m !== 'severe';
   $('#dmgRow').hidden = m !== 'damage';
+  $('#eqRow').hidden = m !== 'quakes';
+  for (const id of ['eq-dyfi', 'eq-shake', 'eq-shake-lbl', 'eq-dot']) map.setLayoutProperty(id, 'visibility', m === 'quakes' ? 'visible' : 'none');
+  if (m === 'quakes' && (!eqTime || eqLoadedWin !== eqWin || Date.now() - eqTime > 5*60000)) loadQuakes();
   for (const id of ['dat-poly', 'dat-line', 'dat-pt', 'riv-dot', 'lsr-dot']) map.setLayoutProperty(id, 'visibility', m === 'damage' ? 'visible' : 'none');
   if (m === 'damage' && (!dmg.time || dmg.hours !== dmgHours || Date.now() - dmg.time > 10*60000)) loadDamage();
   for (const id of ['fc-lead', 'fc-dot', 'fc-temp', 'fc-name']) map.setLayoutProperty(id, 'visibility', m === 'forecast' ? 'visible' : 'none');
@@ -1392,6 +1541,10 @@ async function onTap(e){
   const pin = map.queryRenderedFeatures(box, {layers:['pin-dot', 'pin-label']})[0];
   if (pin){ showPin(+pin.properties.id); return; }
   const tok = ++tapToken;
+  if (mode === 'quakes'){
+    const hit = map.queryRenderedFeatures(box, {layers:['eq-dot']}).sort((a, b) => b.properties.mag - a.properties.mag)[0];
+    if (hit){ selectQuake(+hit.properties.i); return; }
+  }
   if (mode === 'damage'){
     const items = damageItems(map.queryRenderedFeatures(box, {layers:['lsr-dot', 'riv-dot', 'dat-pt', 'dat-line', 'dat-poly']}));
     if (items.length){
@@ -1507,6 +1660,16 @@ async function init(){
       paint:{'line-color':['get','color'], 'line-width':4*S}}, 'city-dot');
     map.addLayer({id:'dat-pt', type:'circle', source:'dat', filter:['==', ['get','kind'], 'pt'], layout:{visibility:'none'},
       paint:{'circle-radius':3.2*S, 'circle-color':['get','color'], 'circle-stroke-color':'#222', 'circle-stroke-width':0.8*S}}, 'city-dot');
+    map.addSource('eq', {type:'geojson', data:empty, attribution:'Earthquakes: USGS'});
+    map.addSource('eq-shake', {type:'geojson', data:empty});
+    map.addSource('eq-dyfi', {type:'geojson', data:empty});
+    map.addLayer({id:'eq-dyfi', type:'fill', source:'eq-dyfi', layout:{visibility:'none'},
+      paint:{'fill-color':['get','color'], 'fill-opacity':0.55, 'fill-outline-color':'rgba(0,0,0,.25)'}}, 'mask');
+    map.addLayer({id:'eq-shake', type:'line', source:'eq-shake', layout:{visibility:'none', 'line-join':'round'},
+      paint:{'line-color':['get','color'], 'line-width':3.2*S}}, 'city-dot');
+    map.addLayer({id:'eq-shake-lbl', type:'symbol', source:'eq-shake', layout:{visibility:'none', 'symbol-placement':'line',
+      'text-field':['get','lbl'], 'text-font':['Noto Sans Bold'], 'text-size':11*S, 'symbol-spacing':260*S},
+      paint:{'text-color':'#111', 'text-halo-color':'#fff', 'text-halo-width':2*S}}, 'city-dot');
     map.addSource('obs', {type:'geojson', data:{type:'FeatureCollection', features:[]}});
     map.addLayer({id:'obs-temp', type:'symbol', source:'obs', layout:{visibility:'none',
       'text-field':['get','tl'], 'text-font':['Noto Sans Bold'], 'text-size':15*S,
@@ -1532,6 +1695,10 @@ async function init(){
       'text-field':['get','name'], 'text-font':['Noto Sans Bold'], 'text-size':10.5*S,
       'text-anchor':'top', 'text-offset':[0, 1.75], 'symbol-sort-key':['get','sk'], 'text-padding':2*S},
       paint:{'text-color':'#1a1a1a', 'text-halo-color':'rgba(255,255,255,.95)', 'text-halo-width':1.8*S}});
+    map.addLayer({id:'eq-dot', type:'circle', source:'eq', layout:{visibility:'none', 'circle-sort-key':['get','mag']},
+      paint:{'circle-radius':['interpolate', ['linear'], ['get','mag'], 2.5, 3.5*S, 4, 7*S, 5, 11*S, 6, 16*S, 7, 23*S, 8, 30*S],
+        'circle-color':['get','color'], 'circle-opacity':0.85,
+        'circle-stroke-color':['get','stroke'], 'circle-stroke-width':['*', ['get','sw'], S]}});
     map.addSource('pins', {type:'geojson', data:{type:'FeatureCollection', features:[]}});
     map.addLayer({id:'pin-dot', type:'circle', source:'pins',
       paint:{'circle-radius':9*S, 'circle-color':'#d7263d', 'circle-stroke-color':'#fff', 'circle-stroke-width':3*S}});
@@ -1555,6 +1722,7 @@ async function init(){
     setInterval(() => { if (fcTime) loadForecasts(); }, 2*3600000);
     setInterval(() => { if (mode === 'severe') showSpc(); }, 10*60000);
     setInterval(() => { if (mode === 'damage') loadDamage(); }, 10*60000);
+    setInterval(() => { if (mode === 'quakes') loadQuakes(); }, 5*60000);
     requestAnimationFrame(tick);
     // When loaded from the website, reload every 6 hours (while not zoomed) to pick up new versions
     if (location.protocol === 'https:') setInterval(() => { if (!zoomed && !pinDrop) location.reload(); }, 6*3600000);
@@ -1593,6 +1761,17 @@ $('#futureBtn').addEventListener('click', () => {
 });
 $('#regionBtn').addEventListener('click', () => { $('#pinMenu').hidden = true; if (zoomed) goHome(); else toggleRegionMenu(); });
 $('#pinBtn').addEventListener('click', togglePinMenu);
+const zoomBy = d => { if (!map) return; if (!zoomed){ zoomed = true; updateRegionBtn(); } map.easeTo({zoom:map.getZoom() + d, duration:400}); resetIdle(); };
+$('#zoomIn').addEventListener('click', () => zoomBy(1));
+$('#zoomOut').addEventListener('click', () => zoomBy(-1));
+document.querySelectorAll('[data-eqw]').forEach(b => b.addEventListener('click', () => {
+  eqWin = b.dataset.eqw;
+  document.querySelectorAll('[data-eqw]').forEach(x => x.classList.toggle('on', x === b));
+  renderLegend(); loadQuakes();
+}));
+$('#legend').addEventListener('click', e => { const r = e.target.closest('[data-eq]'); if (r) selectQuake(+r.dataset.eq); });
+// iPhone/iPad Safari ignores "no page zoom" in the viewport tag; stop it zooming the page so pinches reach the map
+for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, e => e.preventDefault(), {passive:false});
 $('#pinMenu').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.pa === 'add') startPinDrop(); else if (b.dataset.pin) showPin(+b.dataset.pin);
