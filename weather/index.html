@@ -1346,16 +1346,19 @@ function updateRegionBtn(){
   b.textContent = zoomed ? '◀ Back to ' + REGIONS[regionIdx][0] : '▦ ' + REGIONS[regionIdx][0];
   b.classList.toggle('back', zoomed);
 }
-function setPan(on){
-  if (on){ map.dragPan.enable(); map.touchZoomRotate.enable(); map.touchZoomRotate.disableRotation(); }
-  else { map.dragPan.disable(); map.touchZoomRotate.disable(); }
+// Drag, pinch and mouse-wheel work in every view. Any move by hand counts as "away from home":
+// the region button turns into "Back to …" and the view returns on its own after IDLE_RETURN_MS.
+function enableGestures(){
+  map.dragPan.enable();
+  map.touchZoomRotate.enable(); map.touchZoomRotate.disableRotation();
+  map.scrollZoom.enable();
 }
 function zoomTo(ll, z){
-  if (!zoomed){ zoomed = true; updateRegionBtn(); setPan(true); }
+  if (!zoomed){ zoomed = true; updateRegionBtn(); }
   map.flyTo({center:ll, zoom: z || map.getZoom() + 1.6, duration:1200});
 }
 function goHome(){
-  zoomed = false; updateRegionBtn(); closeInfo(); clearTimeout(idleTimer); setPan(false);
+  zoomed = false; updateRegionBtn(); closeInfo(); clearTimeout(idleTimer);
   map.fitBounds(regionB(), {padding:padding(), duration:1200});
 }
 function selectRegion(i){
@@ -1468,7 +1471,12 @@ async function init(){
     console.warn(e && e.error && e.error.message);
   });
   map.on('click', onTap);
-  map.on('movestart', e => { if (e.originalEvent) resetIdle(); });
+  enableGestures();
+  map.on('movestart', e => {
+    if (!e.originalEvent) return;                       // only moves made by hand
+    if (!zoomed){ zoomed = true; updateRegionBtn(); $('#regionMenu').hidden = true; }
+    resetIdle();
+  });
   map.on('movestart', () => { if (mode === 'wind'){ wfield = null; wctx.clearRect(0, 0, wc.width, wc.height); } });
   map.on('moveend', () => { if (mode === 'wind') buildWindField(); if (mode === 'forecast') layoutFc(); });
   map.on('load', async () => {
