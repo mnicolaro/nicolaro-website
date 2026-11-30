@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Weather Wall</title>
 <link rel="stylesheet" href="maplibre-gl.css">
+<link rel="stylesheet" href="cat/cat-dashboard.css">
 <style>
 /* Weather Wall — locked lower-48 weather map for SMART Board 6065 V2.
    Sizes scale with screen width so text stays readable across the room on a 4K panel. */
@@ -65,6 +66,10 @@ img.sw{object-fit:cover}
 #nowLbl{position:absolute;top:0;color:#fff;font-weight:700}
 .ctl{display:flex;align-items:center;gap:.4em;flex:1;margin-left:.8em}
 .ctl .lbl{color:var(--dim);margin:0 .2em 0 .6em}
+#wwNav{left:3.2em;top:1.2em;padding:.25em;display:flex;gap:.25em}
+.viewnav button{display:flex;align-items:center;gap:.4em;font-weight:600;min-height:2.3em;padding:.35em .8em}
+.viewnav button svg{width:1.2em;height:1.2em;flex:none}
+.viewnav button.on{background:var(--accent);color:#04121f}
 #region{right:1.2em;top:1.2em;padding:0;background:none;box-shadow:none;display:flex;gap:.5em}
 #pinBtn,.zb{background:var(--glass);font-weight:700;font-size:1.05em}
 .zb{min-width:2.4em;font-size:1.3em;padding:.2em .6em}
@@ -109,6 +114,10 @@ a{color:#7cc4ff}
   #regionMenu,#pinMenu{right:.6em;top:3.6em}
   #info{top:3.8em;min-width:0;width:94vw;max-width:94vw}
   #fcBadge{top:3.8em;font-size:1em}
+  #wwNav{left:2.4em;top:.6em}
+  .viewnav button{padding:.3em .55em;font-size:.9em}
+  .viewnav .lg{display:none}
+  #info{top:6.4em}
   #pinDialog{width:92vw}
 }
 [hidden]{display:none!important}
@@ -116,6 +125,10 @@ a{color:#7cc4ff}
 </head>
 <body>
 <div id="map"></div>
+<nav id="wwNav" class="panel viewnav" aria-label="Choose view">
+  <button data-view="weather" class="on" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 18h10a4 4 0 0 0 .4-8 6 6 0 0 0-11.3 1.4A3.3 3.3 0 0 0 6.5 18z" fill="none" stroke="currentColor" stroke-width="2"/></svg>Weather<span class="lg"> Wall</span></button>
+  <button data-view="cat" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v6M12 16v1" stroke="currentColor" stroke-width="2"/></svg>CAT<span class="lg"> Assessment Wall</span></button>
+</nav>
 <canvas id="wind" hidden></canvas>
 
 <div id="card" class="panel">
@@ -185,6 +198,7 @@ a{color:#7cc4ff}
 <script src="config.js"></script>
 <script src="maplibre-gl.js"></script>
 <script src="states.js"></script>
+<script src="lib/topojson-client.min.js"></script>
 <script>
 {
 // ---------- running as a website vs inside the board app ----------
@@ -395,6 +409,17 @@ const imgCoords = () => [[WB[0][0], WB[1][1]], [WB[1][0], WB[1][1]], [WB[1][0], 
 const bboxStr = () => { const [x1, y1] = merc(WB[0]), [x2, y2] = merc(WB[1]); return `${x1},${y1},${x2},${y2}`; };
 const imgSize = w => { const [x1, y1] = merc(WB[0]), [x2, y2] = merc(WB[1]); return [w, Math.round(w*(y2 - y1)/(x2 - x1))]; };
 
+// ---------- data source health (shared by Weather Wall and CAT Assessment Wall) ----------
+const SRC = {};
+function srcMark(name, ok, err, dataTime){
+  const s = SRC[name] || (SRC[name] = {name, lastAttempt:null, lastSuccess:null, dataTime:null, ok:null, error:'', everOk:false});
+  s.lastAttempt = Date.now(); s.ok = !!ok;
+  if (ok){ s.lastSuccess = Date.now(); s.error = ''; s.everOk = true; if (dataTime) s.dataTime = +new Date(dataTime); }
+  else s.error = String(err && err.message || err || 'Request failed').slice(0, 160);
+}
+const wwEmit = what => { try { document.dispatchEvent(new CustomEvent('ww:data', {detail:what})); } catch (e) {} };
+const catActive = () => !!(window.CAT && window.CAT.active);
+
 let map, mode = 'radar', playing = true, speed = 1;
 let zoomed = false, idleTimer = null, alertFeats = [], alertsTime = null;
 let mapReady = false, tapToken = 0;
@@ -478,6 +503,17 @@ function buildStyle(src){
       {id:'country', type:'line', source:'omt', 'source-layer':'boundary',
         filter:['all', ['==', ['get','admin_level'], 2], ['!=', ['get','maritime'], 1]],
         paint:{'line-color':'#1d1d1d', 'line-width':1.8*S}},
+      // secondary and smaller roads: thin and faded, only when zoomed in
+      {id:'minor-roads', type:'line', source:'omt', 'source-layer':'transportation', minzoom:7.5,
+        filter:['in', ['get','class'], ['literal', ['secondary','tertiary']]],
+        layout:{'line-join':'round', 'line-cap':'round'},
+        paint:{'line-color':'#8a7a66', 'line-opacity':['interpolate', ['linear'], ['zoom'], 7.5, 0, 8.5, 0.55],
+          'line-width':['interpolate', ['linear'], ['zoom'], 8, 0.4*S, 10, 0.9*S, 13, 1.8*S]}},
+      {id:'minor-road-names', type:'symbol', source:'omt', 'source-layer':'transportation_name', minzoom:10.5,
+        filter:['in', ['get','class'], ['literal', ['primary','secondary','tertiary']]],
+        layout:{'symbol-placement':'line', 'text-field':['coalesce', ['get','name:en'], ['get','name']],
+          'text-font':['Noto Sans Regular'], 'text-size':9.5*S, 'symbol-spacing':300*S},
+        paint:{'text-color':'#5a4a3a', 'text-halo-color':'rgba(255,255,255,.9)', 'text-halo-width':1.5*S}},
       {id:'trunk', type:'line', source:'omt', 'source-layer':'transportation', minzoom:5.8,
         filter:['in', ['get','class'], ['literal', ['trunk','primary']]],
         paint:{'line-color':'#b07a4a', 'line-width':zw(0.4, 0.7, 1.6), 'line-opacity':0.85}},
@@ -632,7 +668,9 @@ async function latestRadar(){
   } catch (e) {}
   const fb = new Date(Date.now() - 10*60000);
   fb.setUTCMinutes(Math.floor(fb.getUTCMinutes()/5)*5, 0, 0);
-  if (!d || isNaN(d) || Date.now() - d > 3600000 || d > Date.now()) d = fb;
+  const good = d && !isNaN(d) && Date.now() - d <= 3600000 && d <= Date.now();
+  srcMark('radar', !!good, good ? null : 'Latest-frame index unavailable; using estimated time', good ? d : null);
+  if (!good) d = fb;
   return d;
 }
 // IEM writes one small JSON per forecast hour naming the newest model run that has reached it.
@@ -738,7 +776,8 @@ async function loadObs(){
       wg: p.windgust != null && wg > 0 && wg < 250 ? wg*1.15078 : null});
     if (t > newest) newest = t;
   }
-  if (pts.length < 50) return;      // keep the previous analysis if this fetch came back thin
+  if (pts.length < 50){ srcMark('obs', false, 'Too few stations returned'); return; }      // keep the previous analysis if this fetch came back thin
+  srcMark('obs', true, null, newest || Date.now());
   obsPts = pts; obsTime = newest ? new Date(newest) : new Date();
   analyze();
   const short = id => id.length === 4 && id[0] === 'K' ? id.slice(1) : id;
@@ -992,9 +1031,11 @@ const spcDate = v => { const m = String(v || '').match(/^(\d{4})(\d\d)(\d\d)(\d\
 async function loadSpc(day){
   try {
     const j = await (await xfetch(`https://www.spc.noaa.gov/products/outlook/day${day}otlk_cat.lyr.geojson`, {cache:'no-store'})).json();
-    spcData[day] = j; spcTime[day] = Date.now();
-  } catch (e) { if (!spcData[day]) spcData[day] = {type:'FeatureCollection', features:[]}; }
+    if (!j || !Array.isArray(j.features)) throw new Error('Unexpected response');
+    spcData[day] = j; spcTime[day] = Date.now(); srcMark('spc' + day, true, null, Date.now());
+  } catch (e) { srcMark('spc' + day, false, e); if (!spcData[day]) spcData[day] = {type:'FeatureCollection', features:[], failed:true}; }
   if (mode === 'severe' && spcDay === day) showSpc();
+  wwEmit('spc');
 }
 function showSpc(){
   document.querySelectorAll('[data-sd]').forEach(b => b.classList.toggle('on', +b.dataset.sd === spcDay));
@@ -1036,17 +1077,28 @@ async function loadDamage(){
       `&outFields=status,location,waterbody,state,obstime,observed,flood,moderate,major,units&returnGeometry=true&outSR=4326&f=geojson`)
   ]);
   dmgLoading = false;
+  // A failed request is never treated as "no reports": keep the last good data for the same window and flag it.
+  const okL = !!(lsr && Array.isArray(lsr.features)), okD = !!(lines && lines.features), okR = !!(riv && riv.features);
+  srcMark('lsr', okL, 'Storm reports request failed', Date.now());
+  srcMark('dat', okD, 'Damage survey request failed', Date.now());
+  srcMark('rivers', okR, 'River gauge request failed', Date.now());
+  const sameWin = dmg.hours === hours;
+  dmg.ok = {lsr: okL || (sameWin && dmg.ok && dmg.ok.lsr), dat: okD || (sameWin && dmg.ok && dmg.ok.dat), rivers: okR || (sameWin && dmg.ok && dmg.ok.rivers)};
+  dmg.stale = {lsr: !okL, dat: !okD, rivers: !okR};
   dmg.hours = hours; dmg.time = new Date();
-  dmg.lsr = ((lsr && lsr.features) || []).filter(f => f.geometry && f.geometry.coordinates).map(f => {
+  if (okL || !sameWin) dmg.lsr = ((lsr && lsr.features) || []).filter(f => f.geometry && f.geometry.coordinates).map(f => {
     const p = f.properties || {}, type = p.typetext || p.type || 'Report', mag = parseFloat(p.magnitude), remark = String(p.remark || '');
     return {lon:f.geometry.coordinates[0], lat:f.geometry.coordinates[1], type, cat:lsrCat(type), mag:isNaN(mag) ? null : mag,
       unit:p.unit || '', city:p.city || '', county:p.county || '', state:p.state || p.st || '', time:p.valid || '',
-      source:p.source || '', remark, power:POWER_RE.test(remark)};
+      source:p.source || '', remark, power:POWER_RE.test(remark),
+      typecode:p.type || '', wfo:p.wfo || '', product:p.product_id || '', qualifier:p.qualifier || ''};
   });
-  dmg.tracks = ((lines && lines.features) || []).filter(f => f.geometry);
-  dmg.polys = ((polys && polys.features) || []).filter(f => f.geometry);
-  dmg.pts = ((pts && pts.features) || []).filter(f => f.geometry);
-  dmg.rivers = ((riv && riv.features) || []).filter(f => f.geometry);
+  if (okD || !sameWin){
+    dmg.tracks = ((lines && lines.features) || []).filter(f => f.geometry);
+    dmg.polys = ((polys && polys.features) || []).filter(f => f.geometry);
+    dmg.pts = ((pts && pts.features) || []).filter(f => f.geometry);
+  }
+  if (okR || !sameWin) dmg.rivers = ((riv && riv.features) || []).filter(f => f.geometry);
   const fc = feats => ({type:'FeatureCollection', features:feats});
   map.getSource('lsr').setData(fc(dmg.lsr.map((r, i) => ({type:'Feature', geometry:{type:'Point', coordinates:[r.lon, r.lat]},
     properties:{i, color:LSR_CATS[r.cat][1],
@@ -1057,6 +1109,7 @@ async function loadDamage(){
   map.getSource('riv').setData(fc(dmg.rivers.map((f, i) => ({type:'Feature', geometry:f.geometry,
     properties:{i, color:RIV_COLORS[String(f.properties.status).toLowerCase()] || '#FF9900'}}))));
   if (mode === 'damage'){ renderLegend(); updateStatus(); }
+  wwEmit('damage');
   if (dmgHours !== hours) loadDamage();     // window changed while loading
 }
 
@@ -1065,7 +1118,7 @@ const clip = (s, n) => { s = String(s || '').trim(); return s.length > n ? s.sli
 const magStr = r => r.mag == null ? '' : ` · ${r.mag}${/INCH/i.test(r.unit) ? ' in' : /MPH/i.test(r.unit) ? ' mph' : r.unit ? ' ' + r.unit.toLowerCase() : ''}`;
 
 function damageLegend(){
-  const win = {24:'last 24 hours', 72:'last 3 days', 168:'last 7 days'}[dmgHours] || 'recent';
+  const win = {24:'last 24 hours', 72:'last 3 days', 168:'last 7 days', 720:'last 30 days'}[dmgHours] || 'recent';
   if (!dmg.time || dmg.hours !== dmgHours) return `<h3>Storm damage — ${win}</h3><div class="note">Loading reports…</div>`;
   const c = {}, st = {};
   for (const r of dmg.lsr){ c[r.cat] = (c[r.cat] || 0) + 1; if (r.state) st[r.state] = (st[r.state] || 0) + 1; }
@@ -1143,6 +1196,7 @@ async function loadQuakes(){
   const win = eqWin;
   const j = await xfetch(`${USGS}/summary/${EQ_FEEDS[win]}.geojson`, {cache:'no-store'}).then(r => r.json()).catch(() => null);
   eqLoading = false;
+  srcMark('quakes', !!(j && j.features), 'Earthquake feed request failed', j && j.metadata && j.metadata.generated);
   if (j && j.features){
     const now = Date.now();
     eqData = j.features.filter(f => f.geometry && f.properties && f.properties.mag != null).map(f => {
@@ -1158,6 +1212,7 @@ async function loadQuakes(){
         sw:q.alert && q.alert !== 'green' ? 3.5 : 1}}))});
   }
   if (mode === 'quakes'){ renderLegend(); updateStatus(); }
+  wwEmit('quakes');
   if (eqWin !== win) loadQuakes();
 }
 
@@ -1335,15 +1390,18 @@ function refreshWWA(){ const s = map.getSource('wwa'); if (s) s.updateImage({url
 async function loadAlerts(){
   try {
     const j = await (await xfetch('https://api.weather.gov/alerts/active?status=actual', {cache:'no-store'})).json();
-    alertFeats = (j.features || []).filter(f => f.properties && f.properties.event);
+    if (!j || !Array.isArray(j.features)) throw new Error('Unexpected response');
+    alertFeats = j.features.filter(f => f.properties && f.properties.event);
     alertsTime = new Date();
+    srcMark('alerts', true, null, j.updated || alertsTime);
     map.getSource('alerts').setData({type:'FeatureCollection', features: alertFeats.filter(f => f.geometry).map(f => ({
       type:'Feature', geometry:f.geometry,
       properties:{event:f.properties.event, color:colorFor(f.properties.event), storm:STORM.has(f.properties.event) ? 1 : 0,
         ends:f.properties.ends || f.properties.expires || ''}
     }))});
-  } catch (e) { console.warn('alerts', e); }
+  } catch (e) { console.warn('alerts', e); srcMark('alerts', false, e); }
   renderLegend();
+  wwEmit('alerts');
 }
 function rankEvent(e){
   const t = /Warning/.test(e) ? 0 : /Watch/.test(e) ? 1 : /Advisory/.test(e) ? 2 : 3;
@@ -1507,6 +1565,7 @@ function zoomTo(ll, z){
   map.flyTo({center:ll, zoom: z || map.getZoom() + 1.6, duration:1200});
 }
 function goHome(){
+  if (catActive()) return;
   zoomed = false; updateRegionBtn(); closeInfo(); clearTimeout(idleTimer);
   map.fitBounds(regionB(), {padding:padding(), duration:1200});
 }
@@ -1535,6 +1594,7 @@ function nearestObs(ll){
 }
 
 async function onTap(e){
+  if (catActive()){ window.CAT.onMapClick(e); return; }
   $('#regionMenu').hidden = true; $('#pinMenu').hidden = true;
   if (pinDrop){ cancelPinDrop(); openPinDialog(e.lngLat); return; }
   const pad = 12*S, box = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
@@ -1626,7 +1686,7 @@ async function init(){
   map.on('click', onTap);
   enableGestures();
   map.on('movestart', e => {
-    if (!e.originalEvent) return;                       // only moves made by hand
+    if (!e.originalEvent || catActive()) return;        // only moves made by hand, Weather Wall view only
     if (!zoomed){ zoomed = true; updateRegionBtn(); $('#regionMenu').hidden = true; }
     resetIdle();
   });
@@ -1725,9 +1785,10 @@ async function init(){
     setInterval(() => { if (mode === 'quakes') loadQuakes(); }, 5*60000);
     requestAnimationFrame(tick);
     // When loaded from the website, reload every 6 hours (while not zoomed) to pick up new versions
-    if (location.protocol === 'https:') setInterval(() => { if (!zoomed && !pinDrop) location.reload(); }, 6*3600000);
+    if (location.protocol === 'https:') setInterval(() => { if (!zoomed && !pinDrop && !(window.CAT && CAT.busy)) location.reload(); }, 6*3600000);
+    wwEmit('ready');
   });
-  addEventListener('resize', () => { if (!zoomed) map.fitBounds(regionB(), {padding:padding(), duration:0}); });
+  addEventListener('resize', () => { if (!zoomed && !catActive()) map.fitBounds(regionB(), {padding:padding(), duration:0}); });
 }
 
 document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
@@ -1793,9 +1854,26 @@ $('#fcDays').addEventListener('click', e => { const b = e.target.closest('[data-
 document.querySelectorAll('[data-sd]').forEach(b => b.addEventListener('click', () => { spcDay = +b.dataset.sd; showSpc(); }));
 $('#infoX').addEventListener('click', closeInfo);
 
+// Shared services and data for CAT Assessment Wall (same data, same map, no duplicate downloads)
+window.WW = {
+  get map(){ return map; }, get mapReady(){ return mapReady; }, get mode(){ return mode; },
+  setMode, S, IN_APP, xfetch, esc, fmtWhen, timeStr, clip,
+  get alerts(){ return alertFeats; }, get alertsTime(){ return alertsTime; }, loadAlerts,
+  get dmg(){ return dmg; }, get dmgHours(){ return dmgHours; },
+  loadDamage: h => { if (h) dmgHours = h; return loadDamage(); }, get dmgLoading(){ return dmgLoading; },
+  get quakes(){ return eqData; }, get eqTime(){ return eqTime; }, get eqWin(){ return eqWin; },
+  loadQuakes: w => { if (w) eqWin = w; return loadQuakes(); },
+  get spc(){ return spcData; }, get spcTime(){ return spcTime; }, loadSpc,
+  get obs(){ return obsPts; }, get obsTime(){ return obsTime; },
+  get radar(){ return loops.radar; }, nowIndex,
+  get pins(){ return pins; },
+  CITIES, LSR_CATS, lsrCat, efNum, efColor, POWER_RE, MMI, mmiK, ROMAN, PAGER, ALERT_COLORS, SPC_CATS, inUSArea,
+  SRC, srcMark, emit: wwEmit
+};
 if (!window.maplibregl) fatal('Map library failed to load.');
 else init();
 }
 </script>
+<script src="cat/cat-dashboard.js"></script>
 </body>
 </html>
