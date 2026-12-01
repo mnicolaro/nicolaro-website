@@ -315,3 +315,7 @@ body:not(.cat) .k-atoast{display:none}
 .lg-sw.ev-advisory{background:repeating-linear-gradient(90deg,#adb5bd 0 .12em,rgba(173,181,189,.15) .12em .32em);outline:1px solid #adb5bd}
 .k-tag.evac{border-color:#ff4d6d;color:#ff8fa3;font-weight:800}
 #cat #kAllEv{font-weight:800}
+
+/* 3.1.3 records that zoom the map */
+#cat [data-fly],.k-modal [data-fly]{cursor:pointer;border-radius:.35em}
+#cat [data-fly]:hover,#cat [data-fly]:focus-visible{background:rgba(34,211,238,.1);outline:1px solid rgba(34,211,238,.5)}
