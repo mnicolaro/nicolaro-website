@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.0.0';
+const BUILD = '3.0.1';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -331,7 +331,7 @@ function loadRiverForecast(){
 //   cell features: {kind:'cell', id, max_in, area_mi2}  connected areas of 1 inch or more (for events and footprints)
 const MESH_URL = /^https?:/.test(location.protocol) ? asset('mesh/mrms-mesh-1440.geojson') : 'https://www.nicolaro.com/weather/mesh/mrms-mesh-1440.geojson';
 const MESH_BANDS = [0.75, 1, 1.5, 2, 2.5, 3];
-const meshColor = v => v >= 3 ? '#c2255c' : v >= 2.5 ? '#e64980' : v >= 2 ? '#be4bdb' : v >= 1.5 ? '#7950f2' : v >= 1 ? '#4dabf7' : '#99e9f2';
+const meshColor = v => hailColor(v);
 function loadMesh(){
   return once('mesh', async () => {
     try {
@@ -736,7 +736,13 @@ function groupObservations(O){
 }
 
 // ---------------------------------------------------------------- Phase 2: footprints per event
-const hailColor = s => s >= 2.5 ? '#e64980' : s >= 1.75 ? '#be4bdb' : '#4dabf7';
+// 3.0.1 map colours: priority keeps red / orange / amber / grey. Hazard layers use hues that never repeat a priority colour:
+// hail size = one cool ramp (radar or report-based), hurricane wind = teal, shaking = sand to brown, wildfire = hatched.
+const HAIL_RAMP = [[0.75, '#a5d8ff'], [1, '#4dabf7'], [1.5, '#5c7cfa'], [2, '#9775fa'], [2.5, '#cc5de8'], [3, '#f06595']];
+const hailColor = s => { let c = HAIL_RAMP[0][1]; for (const [v, col] of HAIL_RAMP) if (s >= v) c = col; return c; };
+const HAIL_STEP = ['step', ['get','min_in'], HAIL_RAMP[0][1]].concat(HAIL_RAMP.slice(1).flat());
+const shakeColor = v => v >= 7 ? '#9c6644' : v >= 6 ? '#c8a27c' : '#e6ccb2';
+const WIND50 = '#38d9a9', WIND64 = '#099268', FIRE = '#ff6b35';
 const mmiColor = v => (W.MMI[Math.max(0, Math.min(W.MMI.length - 1, W.mmiK(v) - 1))] || [0, '#ffd43b'])[1];
 function buildFootprints(ev, M){
   const fps = [];
@@ -789,9 +795,9 @@ function buildFootprints(ev, M){
   for (const m of M.filter(m => m.src === 'nhc')){
     const s = m.storm;
     if (s.sw50) fps.push({kind:'hwind50', label:'Damaging wind swath (50 kt / 58 mph+)', basis:'Estimated (NHC wind swath)', basisShort:'wind swath (estimated)', est:true,
-      geom:s.sw50, step:0.1, key:'sw50:' + s.key + ':' + s.adv, color:'#f59f00'});
+      geom:s.sw50, step:0.1, key:'sw50:' + s.key + ':' + s.adv, color:WIND50});
     if (s.sw64) fps.push({kind:'hwind64', label:'Hurricane-force wind swath (64 kt / 74 mph+)', basis:'Estimated (NHC wind swath)', basisShort:'wind swath (estimated)', est:true,
-      geom:s.sw64, step:0.1, key:'sw64:' + s.key + ':' + s.adv, color:'#e03131'});
+      geom:s.sw64, step:0.1, key:'sw64:' + s.key + ':' + s.adv, color:WIND64});
   }
   // Earthquake strong-shaking area (USGS ShakeMap intensity VI and above)
   const qm = M.filter(m => m.src === 'quake').sort((a, b) => b.q.mag - a.q.mag)[0];
@@ -799,7 +805,7 @@ function buildFootprints(ev, M){
   if (sh && sh.polys.length){
     const strong = sh.polys.filter(p => p.v >= 6);
     if (strong.length) fps.push({kind:'shake', label:'Strong shaking area (intensity VI+)', basis:'Estimated (USGS ShakeMap)', basisShort:'ShakeMap VI+ (estimated)', est:true,
-      geom:{type:'MultiPolygon', coordinates:strong.map(p => p.geom.coordinates)}, step:qm.q.mag >= 6.8 ? 0.04 : 0.02, key:'shake:' + qm.q.id + ':' + sh.t, color:mmiColor(6),
+      geom:{type:'MultiPolygon', coordinates:strong.map(p => p.geom.coordinates)}, step:qm.q.mag >= 6.8 ? 0.04 : 0.02, key:'shake:' + qm.q.id + ':' + sh.t, color:shakeColor(6),
       valueAt:(x, y) => { let v = null; for (const p of sh.polys) if (x >= p.bbox[0] && x <= p.bbox[2] && y >= p.bbox[1] && y <= p.bbox[3] && (v == null || p.v > v) && inGeom([x, y], p.geom)) v = p.v; return v; }});
   }
   return fps;
@@ -1402,7 +1408,7 @@ function build(){
     <div class="k-dbody" id="kMBody"></div></div></div>
   <div class="k-night" id="kNight" hidden></div>`;
   document.body.appendChild(root);
-  if (matchMedia('(max-width:599px)').matches) $('#kLegend').classList.add('min');   // phones: legend starts folded
+  if (C.legendMin == null) C.legendMin = matchMedia('(max-width:1279px)').matches;   // smaller screens: the key starts folded
   wire();
   applyTheme();
 }
@@ -1442,7 +1448,9 @@ function wire(){
   $('#kHist').addEventListener('click', openHistory);
   $('#kMClose').addEventListener('click', closeModal);
   $('#kModal').addEventListener('click', e => { if (e.target.id === 'kModal') closeModal(); });
-  $('#kLegend').addEventListener('click', e => { if (e.target.closest('.hd')) $('#kLegend').classList.toggle('min'); });
+  const keyToggle = () => { C.legendMin = !C.legendMin; saveC(); renderLegend(); };
+  $('#kLegend').addEventListener('click', e => { if (e.target.closest('.hd')) keyToggle(); });
+  $('#kLegend').addEventListener('keydown', e => { if (e.target.closest('.hd') && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); keyToggle(); } });
   document.addEventListener('keydown', e => {
     if (!CAT.active) return;
     if (e.key === 'Escape'){ if (!$('#kModal').hidden) closeModal(); else if (detailOpen) closeDetail(); else if (layersOpen){ layersOpen = false; renderLayers(); } }
@@ -1638,7 +1646,7 @@ const DARK = [
   ['trunk', 'line-color', '#34414d'], ['minor-roads', 'line-color', '#28333e'], ['motorway-casing', 'line-opacity', 0], ['motorway', 'line-color', '#46566a'],
   ['shield', 'text-color', '#9fb2c4'], ['shield', 'text-halo-color', '#0d1620'],
   ['city-dot', 'circle-color', '#c9d4de'], ['city-dot', 'circle-stroke-color', '#0d1620'],
-  ['city-label', 'text-color', '#c9d4de'], ['city-label', 'text-halo-color', 'rgba(10,16,24,.92)'],
+  ['city-label', 'text-color', '#94a5b5'], ['city-label', 'text-halo-color', 'rgba(10,16,24,.92)'],
   ['town-label', 'text-color', '#9fb2c4'], ['town-label', 'text-halo-color', '#0d1620'],
   ['minor-road-names', 'text-color', '#8a9aaa'], ['minor-road-names', 'text-halo-color', '#0d1620']
 ];
@@ -1668,9 +1676,15 @@ function addLayers(){
   m.addLayer({id:'cat-fp-wind', type:'fill', source:'cat-fp', filter:['in', ['get','kind'], ['literal', ['hwind50', 'hwind64']]], layout:{visibility:'none'},
     paint:{'fill-color':['get','color'], 'fill-opacity':.28}}, below);
   m.addLayer({id:'cat-shake-fill', type:'fill', source:'cat-shake', layout:{visibility:'none'}, paint:{'fill-color':['get','color'], 'fill-opacity':.16}}, below);
-  m.addLayer({id:'cat-fire-fill', type:'fill', source:'cat-fires', layout:{visibility:'none'}, paint:{'fill-color':'#ff6b35', 'fill-opacity':['case', ['==', ['get','ev'], 1], .6, .35]}}, below);
+  if (!m.hasImage('cat-hatch-fire')){          // diagonal orange stripes: wildfire areas never look like a solid priority fill
+    const n = Math.round(12*S), d = new Uint8Array(n*n*4);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++){ const on = ((x + y) % n) < n*.38, i = (y*n + x)*4;
+      d[i] = 255; d[i + 1] = 107; d[i + 2] = 53; d[i + 3] = on ? 235 : 40; }
+    m.addImage('cat-hatch-fire', {width:n, height:n, data:d});
+  }
+  m.addLayer({id:'cat-fire-fill', type:'fill', source:'cat-fires', layout:{visibility:'none'}, paint:{'fill-pattern':'cat-hatch-fire', 'fill-opacity':['case', ['==', ['get','ev'], 1], .85, .55]}}, below);
   m.addLayer({id:'cat-mesh-fill', type:'fill', source:'cat-mesh', layout:{visibility:'none'},
-    paint:{'fill-color':['step', ['get','min_in'], '#99e9f2', 1, '#4dabf7', 1.5, '#7950f2', 2, '#be4bdb', 2.5, '#e64980', 3, '#c2255c'], 'fill-opacity':.38}}, below);
+    paint:{'fill-color':HAIL_STEP, 'fill-opacity':.38}}, below);
   m.addLayer({id:'cat-fp-hail', type:'fill', source:'cat-fp', filter:['==', ['get','kind'], 'hail'], layout:{visibility:'none'}, paint:{'fill-color':['get','color'], 'fill-opacity':.42}}, below);
   m.addLayer({id:'cat-fp-tor', type:'fill', source:'cat-fp', filter:['in', ['get','kind'], ['literal', ['tornado', 'damage']]], minzoom:7, layout:{visibility:'none'},
     paint:{'fill-color':['get','color'], 'fill-opacity':.55}}, below);
@@ -1698,8 +1712,8 @@ function addLayers(){
   m.addLayer({id:'cat-fp-line', type:'line', source:'cat-fp', filter:['!', ['in', ['get','kind'], ['literal', ['tornado', 'damage']]]], layout:{visibility:'none', 'line-join':'round'},
     paint:{'line-color':['get','color'], 'line-width':1.3*S, 'line-opacity':.9}}, lines);
   m.addLayer({id:'cat-mesh-line', type:'line', source:'cat-mesh', filter:['>=', ['get','min_in'], 1], layout:{visibility:'none'},
-    paint:{'line-color':['step', ['get','min_in'], '#99e9f2', 1, '#4dabf7', 1.5, '#7950f2', 2, '#be4bdb', 2.5, '#e64980', 3, '#c2255c'], 'line-width':.9*S, 'line-opacity':.9}}, lines);
-  m.addLayer({id:'cat-fire-line', type:'line', source:'cat-fires', layout:{visibility:'none'}, paint:{'line-color':'#ff9f68', 'line-width':1.1*S}}, lines);
+    paint:{'line-color':HAIL_STEP, 'line-width':.9*S, 'line-opacity':.9}}, lines);
+  m.addLayer({id:'cat-fire-line', type:'line', source:'cat-fires', layout:{visibility:'none'}, paint:{'line-color':FIRE, 'line-width':1.4*S}}, lines);
   m.addLayer({id:'cat-shake-line', type:'line', source:'cat-shake', layout:{visibility:'none'}, paint:{'line-color':['get','color'], 'line-width':1.2*S, 'line-opacity':.9}}, lines);
   m.addLayer({id:'cat-trop-coneline', type:'line', source:'cat-trop', filter:['==', ['get','k'], 'cone'], layout:{visibility:'none'},
     paint:{'line-color':'#e9eef3', 'line-width':1.3*S, 'line-dasharray':[3, 2], 'line-opacity':.8}}, lines);
@@ -1720,10 +1734,17 @@ function addLayers(){
   m.addLayer({id:'cat-trop-lbl', type:'symbol', source:'cat-trop', filter:['all', ['==', ['get','k'], 'pt'], ['==', ['get','cur'], 1]], layout:{visibility:'none',
     'text-field':['get','t'], 'text-font':['Noto Sans Bold'], 'text-size':11.5*S, 'text-offset':[0, 1.4], 'text-anchor':'top', 'text-max-width':12},
     paint:{'text-color':'#eef3f8', 'text-halo-color':'rgba(8,13,20,.95)', 'text-halo-width':2*S}});
-  m.addLayer({id:'cat-label', type:'symbol', source:'cat-label', layout:{visibility:'none', 'text-field':['get','t'], 'text-font':['Noto Sans Bold'],
+  // 3.0.1: event labels by importance so the national map stays readable. Critical, High and the selected event always;
+  // Elevated from zoom 4.5 (large wall displays show them at the national view); Monitor from zoom 6.5.
+  const lblLayout = {visibility:'none', 'text-field':['get','t'], 'text-font':['Noto Sans Bold'],
     'text-size':['case', ['==', ['get','k'], 'crit'], 14*S, 12.5*S], 'text-letter-spacing':.06, 'symbol-sort-key':['get','r'], 'text-padding':6*S,
-    'text-max-width':14, 'text-line-height':1.15},
-    paint:{'text-color':'#eef3f8', 'text-halo-color':'rgba(8,13,20,.95)', 'text-halo-width':2.2*S}});
+    'text-max-width':14, 'text-line-height':1.15};
+  const lblPaint = {'text-color':'#eef3f8', 'text-halo-color':'rgba(8,13,20,.95)', 'text-halo-width':2.2*S};
+  m.addLayer({id:'cat-label', type:'symbol', source:'cat-label', filter:['any', ['in', ['get','k'], ['literal', ['crit', 'high']]], ['==', ['get','sel'], 1]], layout:lblLayout, paint:lblPaint});
+  m.addLayer({id:'cat-label-elev', type:'symbol', source:'cat-label', minzoom:4.5, filter:['all', ['==', ['get','k'], 'elev'], ['!=', ['get','sel'], 1]], layout:lblLayout,
+    paint:Object.assign({}, lblPaint, {'text-color':'#d6e0ea'})});
+  m.addLayer({id:'cat-label-mon', type:'symbol', source:'cat-label', minzoom:6.5, filter:['all', ['in', ['get','k'], ['literal', ['mon', 'na']]], ['!=', ['get','sel'], 1]], layout:lblLayout,
+    paint:Object.assign({}, lblPaint, {'text-color':'#b8c7d6'})});
   setCountySource();
   setRainSource();
 }
@@ -1826,7 +1847,7 @@ function stateLabels(){
 }
 const CAT_LAYERS = {
   statenames:SN_BANDS.map((_, i) => 'cat-state-names-' + i),
-  labels:['cat-label'], warnings:['cat-warn-fill', 'cat-warn-line', 'cat-evcounty-fill', 'cat-evcounty-line', 'cat-evcounty-wline'], forecast:['cat-fcst-fill', 'cat-fcst-line'],
+  labels:['cat-label', 'cat-label-elev', 'cat-label-mon'], warnings:['cat-warn-fill', 'cat-warn-line', 'cat-evcounty-fill', 'cat-evcounty-line', 'cat-evcounty-wline'], forecast:['cat-fcst-fill', 'cat-fcst-line'],
   surveys:['cat-obsfp-fill', 'cat-obsfp-line', 'cat-fp-tor'], quakes:['cat-eq-dot'], counties:['cat-county-line'], states:['state-line'],
   hailswath:['cat-fp-hail'], mesh:['cat-mesh-fill', 'cat-mesh-line'], fires:['cat-fire-fill', 'cat-fire-line'], tropical:['cat-trop-cone', 'cat-trop-coneline', 'cat-trop-track', 'cat-trop-pt', 'cat-trop-lbl', 'cat-fp-wind'],
   shake:['cat-shake-fill', 'cat-shake-line'], density:['cat-density']
@@ -1882,7 +1903,7 @@ function renderMap(list){
       const cx = (e.bbox[0] + e.bbox[2])/2, cy = (e.bbox[1] + e.bbox[3])/2;
       const short = e.family === 'quake' ? e.name.split(' — ')[1] : e.region;
       lbl.push({type:'Feature', geometry:{type:'Point', coordinates:[cx, cy]},
-        properties:{eid:e.id, k, r:rank, t:`${short.toUpperCase()}\n${classInfo(k)[1].toUpperCase()}${e.score != null ? ' ' + e.score : ''}${e.demo ? ' · DEMO' : ''}`}});
+        properties:{eid:e.id, k, r:rank, sel:e.id === selId ? 1 : 0, t:`${short.toUpperCase()}\n${classInfo(k)[1].toUpperCase()}${e.score != null ? ' ' + e.score : ''}${e.demo ? ' · DEMO' : ''}`}});
     }
   });
   // Phase 2: footprints of the listed events, all current fire perimeters, tropical systems and ShakeMap intensity
@@ -1895,7 +1916,7 @@ function renderMap(list){
     }
     for (const mm of e.members) if (mm.src === 'fire') evFires.add(mm.uid);
     const q = e.quake && P2.shake.get(e.quake.id);
-    if (q) for (const p of q.polys) shake.push({type:'Feature', geometry:p.geom, properties:{eid:e.id, v:p.v, color:mmiColor(p.v)}});
+    if (q) for (const p of q.polys) shake.push({type:'Feature', geometry:p.geom, properties:{eid:e.id, v:p.v, color:shakeColor(p.v)}});
   });
   const fireSrc = C.demo ? (DEMO_P2.fires || []) : (P2.fires ? P2.fires.list : []);
   for (const f of fireSrc){
@@ -1923,24 +1944,42 @@ function renderMap(list){
     else if (mm.counties && mm.src === 'alert') for (const f of mm.counties){ const c = CO.byFips.get(f); if (c) selF.push({type:'Feature', geometry:c.geom, properties:{}}); }
   }
   m.getSource('cat-sel').setData(fc(selF));
+  const kinds = new Set(fp.map(f => f.properties.kind));
+  ONMAP = {cls:new Set(list.map(e => e.pclass || 'na')), warn:warn.length + evc.filter(f => f.properties.kind !== 'watch').length > 0,
+    watch:evc.some(f => f.properties.kind === 'watch'), fcst:fcst.length > 0, obs:obsfp.length > 0 || kinds.has('tornado') || kinds.has('damage'),
+    rep:rep.length > 0, repDmg:rep.some(f => f.properties.dmg), quake:eq.length > 0, mesh:!!(meshSrc && meshSrc.bands.length), hailEst:kinds.has('hail'),
+    wind:kinds.has('hwind50') || kinds.has('hwind64'), cone:trop.some(f => f.properties.k === 'cone'), storm:trop.some(f => f.properties.k === 'pt'),
+    fire:fires.length > 0, shake:shake.length > 0};
   renderLegend();
 }
+let ONMAP = null;
+// 3.0.1 map key: one compact column listing only what is drawn on the map right now (and switched on in Layers).
+// The full list of layers, each with its swatch, is in the Layers panel. The key can be folded; the choice is remembered.
 function renderLegend(){
   const L = $('#kLegend'); if (!L) return;
-  const it = (sw, t) => `<span class="it">${sw}<span>${t}</span></span>`;
-  L.innerHTML = `<span class="hd" role="button" tabindex="0">Legend <span>▾</span></span>` +
-    it('<span class="lg-dot"></span>', 'Public storm reports') + it('<span class="lg-dot" style="border-color:#0d1620"></span>', 'Report without damage') +
-    it(`<span class="lg-sw" style="background:${PCOLOR.crit}"></span>`, '◆ Critical') + it(`<span class="lg-sw" style="background:${PCOLOR.high}"></span>`, '▲ High') +
-    it(`<span class="lg-sw" style="background:${PCOLOR.elev}"></span>`, '● Elevated') + it(`<span class="lg-sw" style="background:${PCOLOR.mon}"></span>`, '○ Monitor') +
-    it('<span class="lg-ln"></span>', 'Observed / surveyed footprint') + it('<span class="lg-ln dot"></span>', 'Official warning area') +
-    it('<span class="lg-ln dash" style="border-color:#f9c74f"></span>', 'Forecast / developing threat') + it('<span class="lg-dot" style="background:#9fd8ff;border-color:#fff"></span>', 'Selected event reports') +
-    (C.layers.hailswath ? it(`<span class="lg-sw" style="background:${hailColor(1)}"></span><span class="lg-sw" style="background:${hailColor(2)}"></span><span class="lg-sw" style="background:${hailColor(3)}"></span>`, 'Est. hail swath 1″ · 1.75″ · 2.5″+') : '') +
-    (C.layers.mesh ? it(MESH_BANDS.map(v => `<span class="lg-sw" style="background:${meshColor(v)};width:.8em"></span>`).join(''), 'Radar hail (MESH) ¾″ 1″ 1½″ 2″ 2½″ 3″+') : '') +
-    (C.layers.tropical ? it('<span class="lg-sw" style="background:#f59f00"></span><span class="lg-sw" style="background:#e03131"></span>', 'Wind swath 50 kt · 64 kt') + it('<span class="lg-ln dash" style="border-color:#e9eef3"></span>', 'Hurricane forecast cone') : '') +
-    (C.layers.fires ? it('<span class="lg-sw" style="background:#ff6b35"></span>', 'Wildfire perimeter') : '') +
-    (C.layers.shake ? it(`<span class="lg-sw" style="background:${mmiColor(5)}"></span><span class="lg-sw" style="background:${mmiColor(6)}"></span><span class="lg-sw" style="background:${mmiColor(7)}"></span>`, 'Shaking V · VI · VII+') : '') +
-    (C.layers.rain ? it('<span class="lg-sw" style="background:linear-gradient(90deg,#7fcdff,#1e6eff,#ffd43b,#ff6b6b)"></span>', `Rainfall, last ${C.rainH} h (radar estimate)`) : '') +
-    (C.layers.density ? it('<span class="lg-sw" style="background:linear-gradient(90deg,#14232f,#3b8bc2,#cde9ff)"></span>', 'People per mi² (county)') : '');
+  const O = ONMAP || {cls:new Set()}, on = k => C.layers[k];
+  const sw = (c, extra = '') => `<span class="lg-sw" style="background:${c};${extra}"></span>`;
+  const item = (s1, t) => `<span class="it">${s1}<span>${t}</span></span>`;
+  const row = (...items) => { const x = items.filter(Boolean); return x.length ? `<div class="row">${x.join('')}</div>` : ''; };
+  const pri = [['crit', '◆ Critical'], ['high', '▲ High'], ['elev', '● Elevated'], ['mon', '○ Monitor']];
+  const ramp = (cols, labels) => `<span class="it"><span class="lg-ramp">${cols.map((c, i) => `<span style="background:${c}">${labels[i]}</span>`).join('')}</span></span>`;
+  const hailSrc = on('mesh') && O.mesh && on('hailswath') && O.hailEst ? 'radar & reports' : on('mesh') && O.mesh ? 'radar-estimated' : 'estimated from reports';
+  const rows = [
+    row(...pri.map(([k, t]) => item(sw(PCOLOR[k]), t))),
+    row(O.obs && on('surveys') && item('<span class="lg-ln"></span>', 'Surveyed / observed'), O.warn && on('warnings') && item('<span class="lg-ln dot"></span>', 'Warning area'),
+      O.watch && on('warnings') && item('<span class="lg-ln dash" style="border-color:#f9c74f"></span>', 'Watch'),
+      O.fcst && on('forecast') && item('<span class="lg-ln dash" style="border-color:#f8961e"></span>', 'Forecast risk')),
+    row(O.rep && item('<span class="lg-dot" style="border-color:#0d1620"></span>', 'Storm report'), O.repDmg && item('<span class="lg-dot"></span>', 'Describes damage'),
+      O.quake && on('quakes') && item('<span class="lg-dot" style="background:transparent;border-color:#e7edf3"></span>', 'Earthquake')),
+    ((on('mesh') && O.mesh) || (on('hailswath') && O.hailEst)) ? `<div class="row">${ramp(HAIL_RAMP.map(x => x[1]), ['¾', '1', '1½', '2', '2½', '3+'])}<span class="it"><span>Hail size, in (${hailSrc})</span></span></div>` : '',
+    row(on('tropical') && O.wind && item(sw(WIND50) + sw(WIND64), 'Hurricane wind 58+ · 74+ mph'), on('tropical') && O.cone && item('<span class="lg-ln dash" style="border-color:#e9eef3"></span>', 'Forecast cone')),
+    row(on('fires') && O.fire && item('<span class="lg-sw hatch"></span>', 'Wildfire perimeter'),
+      on('shake') && O.shake && item(sw(shakeColor(5)) + sw(shakeColor(6)) + sw(shakeColor(7)), 'Shaking V · VI · VII+')),
+    row(on('rain') && item(sw('linear-gradient(90deg,#7fcdff,#1e6eff,#ffd43b,#ff6b6b)'), `Rainfall, last ${C.rainH} h (radar)`),
+      on('density') && item(sw('linear-gradient(90deg,#14232f,#3b8bc2,#cde9ff)'), 'People per mi²'))
+  ].join('');
+  L.classList.toggle('min', !!C.legendMin);
+  L.innerHTML = `<span class="hd" role="button" tabindex="0" aria-expanded="${!C.legendMin}">Map key <span>${C.legendMin ? '▸' : '▾'}</span></span>${rows}`;
 }
 function meshNote(){
   const s = W.SRC.mesh, st = srcStatus('mesh', 45, 120);
@@ -1953,7 +1992,12 @@ function renderLayers(){
   const P = $('#kLayers'); P.hidden = !layersOpen; $('#kLayersBtn').setAttribute('aria-expanded', String(layersOpen));
   $('#kLayersBtn').classList.toggle('on', layersOpen);
   if (!layersOpen) return;
-  const cb = (k, t) => `<label><input type="checkbox" data-l="${k}" ${C.layers[k] ? 'checked' : ''}> ${t}</label>`;
+  const SWX = {mesh:`<span class="lg-ramp mini">${HAIL_RAMP.map(x => `<span style="background:${x[1]}"></span>`).join('')}</span>`,
+    hailswath:`<span class="lg-ramp mini">${HAIL_RAMP.map(x => `<span style="background:${x[1]}"></span>`).join('')}</span>`,
+    tropical:`<span class="lg-sw" style="background:${WIND50}"></span><span class="lg-sw" style="background:${WIND64}"></span>`, fires:'<span class="lg-sw hatch"></span>',
+    shake:[5, 6, 7].map(v => `<span class="lg-sw" style="background:${shakeColor(v)}"></span>`).join(''), warnings:'<span class="lg-ln dot"></span>',
+    forecast:'<span class="lg-ln dash" style="border-color:#f8961e"></span>', surveys:'<span class="lg-ln"></span>', dmgrep:'<span class="lg-dot"></span>'};
+  const cb = (k, t) => `<label><input type="checkbox" data-l="${k}" ${C.layers[k] ? 'checked' : ''}> ${t}${SWX[k] ? ` <span class="lsw">${SWX[k]}</span>` : ''}</label>`;
   const pend = (t, why) => `<div class="pend"><span>${t}</span><em>${why}</em></div>`;
   const rainSel = `<label class="sub">Rainfall period <select id="kRainH">${[24, 48, 72].map(hh => `<option value="${hh}" ${C.rainH === hh ? 'selected' : ''}>${hh} hours</option>`).join('')}</select></label>`;
   P.innerHTML = `<h4>Events</h4>${cb('labels', 'Active catastrophe events (labels)')}${cb('warnings', 'Weather watches & warnings')}${cb('forecast', 'Forecast threats (SPC outlook)')}
@@ -2236,7 +2280,7 @@ function onMapClick(ev){
   lastInteract = Date.now();
   const m = W.map, p = ev.point, pad = 10*W.S;
   const box = [[p.x - pad, p.y - pad], [p.x + pad, p.y + pad]];
-  const layers = ['cat-rep-dot', 'cat-eq-dot', 'cat-trop-pt', 'cat-label', 'cat-obsfp-line', 'cat-obsfp-fill', 'cat-fp-tor', 'cat-fp-hail', 'cat-mesh-fill', 'cat-fire-fill', 'cat-fp-wind', 'cat-shake-fill',
+  const layers = ['cat-rep-dot', 'cat-eq-dot', 'cat-trop-pt', 'cat-label', 'cat-label-elev', 'cat-label-mon', 'cat-obsfp-line', 'cat-obsfp-fill', 'cat-fp-tor', 'cat-fp-hail', 'cat-mesh-fill', 'cat-fire-fill', 'cat-fp-wind', 'cat-shake-fill',
     'cat-warn-fill', 'cat-evcounty-fill', 'cat-trop-cone', 'cat-fcst-fill'].filter(id => m.getLayer(id) && m.getLayoutProperty(id, 'visibility') !== 'none');
   const hit = m.queryRenderedFeatures(box, {layers}).find(f => f.properties.eid);
   if (hit && hit.properties.eid){ select(hit.properties.eid, false); return; }
@@ -2577,7 +2621,8 @@ function trackEvents(evs, now, firstBuild){
 }
 
 // ---------------------------------------------------------------- What's Changed (since the last review on this device)
-const RV_KEY = 'cat.review.v1';
+const RV_KEY = 'cat.review.v2';
+try { localStorage.removeItem('cat.review.v1'); } catch (e) {}   // 3.0.0 marked everything already on the map as reviewed on first use
 function reviewEntry(e){
   return Object.assign(snapshotOf(e), {nm:e.name, al:e.alerts.filter(m => m.kind === 'warning').map(m => m.a.id).slice(0, 120), cf:[...e.counties.keys()].slice(0, 400)});
 }
@@ -2585,8 +2630,8 @@ function ensureReview(){
   let R = pstore.get(RV_KEY, null);
   if (!R || !R.ev){
     if (!trackReady) return null;      // wait until every core feed has answered before setting the first baseline
+    // No review yet on this device: start with an empty review so everything significant shows as unreviewed
     R = {t:Date.now(), first:true, ev:{}};
-    for (const e of EVENTS) if (e.recId) R.ev[e.recId] = reviewEntry(e);
     pstore.set(RV_KEY, R);
   }
   return R;
@@ -2601,7 +2646,8 @@ function computeChanges(){
     if (!e.recId) continue;
     const o = R.ev[e.recId];
     if (!o || o.gone){
-      if (sigEvent(e) && e.rec.first > R.t) add('new', e, `New ${PNAME(e.pclass).toLowerCase()} event: ${e.type}${e.score != null ? ' · score ' + e.score : ''}`);
+      if (sigEvent(e) && (R.first || e.rec.first > R.t))
+        add(R.first && e.rec.first <= R.t ? 'track' : 'new', e, `${PNAME(e.pclass)} ${e.type.toLowerCase()} event${e.score != null ? ' · score ' + e.score : ''} · ${e.status.toLowerCase()}`);
       continue;
     }
     const n = reviewEntry(e);
@@ -2629,8 +2675,8 @@ function computeChanges(){
       out.push({kind:'sub', rec:rid, eid:null, name:(r && r.name) || o.nm, cls:o.c, text:'Subsided: no longer in the current monitoring period or feeds', t:(r && r.last) || R.t});
   }
   for (const r of Object.values(Hh.ev)){
-    if (r.first <= R.t || byRec.has(r.id) || R.ev[r.id] || RANK(r.peak.c) < 1) continue;
-    out.push({kind:'new', rec:r.id, eid:null, name:r.name, cls:r.peak.c, text:`New event since your last review, now ended (peak ${PNAME(r.peak.c)}${r.peak.s != null ? ' ' + r.peak.s : ''})`, t:r.last});
+    if ((R.first ? r.last < R.t - 24*3600000 : r.first <= R.t) || byRec.has(r.id) || R.ev[r.id] || RANK(r.peak.c) < 1) continue;
+    out.push({kind:'new', rec:r.id, eid:null, name:r.name, cls:r.peak.c, text:`${R.first ? 'Recent event' : 'New event since your last review'}, now ended (peak ${PNAME(r.peak.c)}${r.peak.s != null ? ' ' + r.peak.s : ''})`, t:r.last});
   }
   return {since:R.t, first:!!R.first, items:out, events:new Set(out.map(x => x.rec)).size};
 }
@@ -2643,11 +2689,11 @@ function markReviewed(rid){
   } else {
     const e = EVENTS.find(x => x.recId === rid);
     R.ev[rid] = e ? reviewEntry(e) : Object.assign({}, R.ev[rid] || {}, {gone:true});
-    delete R.first; pstore.set(RV_KEY, R);
+    pstore.set(RV_KEY, R);
   }
   renderBadges();
 }
-const CH_LABEL = {new:['New event', '✚'], warn:['New warnings', '⚠'], sev:['Severity up', '▲'], area:['Footprint expanded', '⬈'], dmg:['New damage reports', '✱'],
+const CH_LABEL = {track:['Being tracked', '◉'], new:['New event', '✚'], warn:['New warnings', '⚠'], sev:['Severity up', '▲'], area:['Footprint expanded', '⬈'], dmg:['New damage reports', '✱'],
   county:['New counties', '⊕'], prio:['Priority change', '◆'], sub:['Subsided', '▽']};
 function openChanges(){
   const ch = computeChanges();
@@ -2663,8 +2709,8 @@ function openChanges(){
       <ul class="k-list2">${items.map(x => `<li><span class="k-chk ${x.kind}${x.up ? ' up' : ''}">${CH_LABEL[x.kind][1]} ${esc(CH_LABEL[x.kind][0])}</span> ${esc(x.text)}</li>`).join('')}</ul></div>`;
   }).join('');
   const counts = Object.entries(CH_LABEL).map(([kk, [l]]) => [l, ch.items.filter(x => x.kind === kk).length]).filter(x => x[1]);
-  openModal("What's Changed", `<p><b>Since your last review: ${esc(when(ch.since))}</b> <span class="k-note">(${esc(ago(ch.since))})</span></p>
-    ${ch.first ? '<p class="k-note">This is the first review baseline on this device. Developments are listed from that moment on.</p>' : ''}
+  openModal("What's Changed", `<p><b>${ch.first ? 'Not reviewed yet on this device' : 'Since your last review: ' + esc(when(ch.since))}</b> ${ch.first ? '' : `<span class="k-note">(${esc(ago(ch.since))})</span>`}</p>
+    ${ch.first ? '<p class="k-note">You haven\'t marked a review on this device yet, so this lists every significant event being tracked. Mark them as reviewed, and from then on only new developments appear here.</p>' : ''}
     ${counts.length ? `<p class="k-note">${counts.map(([l, n]) => `${esc(l)}: <b>${n}</b>`).join(' · ')}</p>` : ''}
     ${html || '<p class="k-empty">No new developments since your last review.</p>'}
     <div class="k-exp" style="justify-content:flex-end"><button id="kRvAll" class="on">Mark all as reviewed</button></div>
