@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.1.1';
+const BUILD = '3.1.2';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -1790,7 +1790,7 @@ function addLayers(){
   }
   // 3.1 evacuations: order = rose cross-hatch, warning = yellow horizontal lines, shelter in place = blue dots, advisory = grey lines
   const pat = (id, rgb, draw) => { if (m.hasImage(id)) return; const n = Math.round(10*S), d = new Uint8Array(n*n*4);
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++){ const i = (y*n + x)*4, on = draw(x, y, n); d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = on ? 240 : 28; }
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++){ const i = (y*n + x)*4, on = draw(x, y, n); d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = on ? 255 : 0; }
     m.addImage(id, {width:n, height:n, data:d}); };
   const lw = n => Math.max(1, Math.round(n*.18));
   pat('cat-evac-order', [255, 77, 109], (x, y, n) => ((x + y) % n) < lw(n) || ((x - y + n) % n) < lw(n));
@@ -1798,7 +1798,7 @@ function addLayers(){
   pat('cat-evac-shelter', [116, 192, 252], (x, y, n) => Math.hypot(x % n - n/2, y % n - n/2) < n*.18);
   pat('cat-evac-advisory', [173, 181, 189], (x, y, n) => x % n < lw(n));
   m.addLayer({id:'cat-evac-fill', type:'fill', source:'cat-evac', filter:['all', ['==', ['geometry-type'], 'Polygon'], ['!=', ['get','county'], 1]], layout:{visibility:'none'},
-    paint:{'fill-pattern':['concat', 'cat-evac-', ['get','st']], 'fill-opacity':.9}}, below);
+    paint:{'fill-pattern':['concat', 'cat-evac-', ['get','st']], 'fill-opacity':.95}}, lines);   // above warning fills so their colour can't tint it
   m.addLayer({id:'cat-fire-fill', type:'fill', source:'cat-fires', layout:{visibility:'none'}, paint:{'fill-pattern':'cat-hatch-fire', 'fill-opacity':['case', ['==', ['get','ev'], 1], .85, .55]}}, below);
   m.addLayer({id:'cat-mesh-fill', type:'fill', source:'cat-mesh', layout:{visibility:'none'},
     paint:{'fill-color':HAIL_STEP, 'fill-opacity':.38}}, below);
@@ -1869,6 +1869,7 @@ function addLayers(){
     paint:Object.assign({}, lblPaint, {'text-color':'#b8c7d6'})});
   setCountySource();
   setRainSource();
+  m.on('moveend', () => { if (CAT.active) keyFromView(); });
 }
 function setCountySource(){
   const m = W.map; if (!m || !layersAdded || !CO.ready || !m.getSource('cat-counties')) return;
@@ -2013,16 +2014,16 @@ function renderMap(list){
     const k = e.pclass || 'na', color = PCOLOR[k];
     for (const mm of e.members){
       if (mm.src === 'alert'){
-        if (mm.geom) warn.push({type:'Feature', geometry:mm.geom, properties:{eid:e.id, color, kind:mm.kind}});
-        else for (const f of mm.counties){ const c = CO.byFips.get(f); if (c) evc.push({type:'Feature', geometry:c.geom, properties:{eid:e.id, color: mm.kind === 'watch' ? '#f9c74f' : color, kind:mm.kind}}); }
+        if (mm.geom) warn.push({type:'Feature', geometry:mm.geom, properties:{eid:e.id, color, kind:mm.kind, k}});
+        else for (const f of mm.counties){ const c = CO.byFips.get(f); if (c) evc.push({type:'Feature', geometry:c.geom, properties:{eid:e.id, color: mm.kind === 'watch' ? '#f9c74f' : color, kind:mm.kind, k}}); }
       } else if (mm.src === 'spc'){
         fcst.push({type:'Feature', geometry:mm.geom, properties:{eid:e.id, color:fcColor('SLGT')}});
         for (const q of mm.inner || []) fcst.push({type:'Feature', geometry:q.geom, properties:{eid:e.id, color:fcColor(q.L)}});
       }
       else if (mm.src === 'survey') obsfp.push({type:'Feature', geometry:mm.geom, properties:{eid:e.id, color:mm.ef ? W.efColor(mm.ef) : '#8C6E4E'}});
       else if (mm.src === 'lsr' || mm.src === 'river') rep.push({type:'Feature', geometry:{type:'Point', coordinates:[mm.lon, mm.lat]},
-        properties:{eid:e.id, uid:mm.uid, c:mm.src === 'river' ? 'flood' : repCat(mm.peril), g:mm.src === 'river' ? 'R' : repGlyph[mm.peril] || '•', dmg:mm.damage ? 1 : 0, hl:e.id === selId ? 1 : 0}});
-      else if (mm.src === 'quake') eq.push({type:'Feature', geometry:{type:'Point', coordinates:[mm.lon, mm.lat]}, properties:{eid:e.id, mag:mm.q.mag, color}});
+        properties:{k, eid:e.id, uid:mm.uid, c:mm.src === 'river' ? 'flood' : repCat(mm.peril), g:mm.src === 'river' ? 'R' : repGlyph[mm.peril] || '•', dmg:mm.damage ? 1 : 0, hl:e.id === selId ? 1 : 0}});
+      else if (mm.src === 'quake') eq.push({type:'Feature', geometry:{type:'Point', coordinates:[mm.lon, mm.lat]}, properties:{eid:e.id, mag:mm.q.mag, color, k}});
     }
     if (e.family !== 'outlook' || e.pclass === 'high' || e.pclass === 'crit' || list.length < 25){
       const cx = (e.bbox[0] + e.bbox[2])/2, cy = (e.bbox[1] + e.bbox[3])/2;
@@ -2037,7 +2038,7 @@ function renderMap(list){
   list.forEach(e => {
     for (const f of e.footprints || []){
       if (f.kind === 'fire' || f.kind === 'evac') continue;
-      fp.push({type:'Feature', geometry:f.geom, properties:{eid:e.id, kind:f.kind, color:f.color}});
+      fp.push({type:'Feature', geometry:f.geom, properties:{eid:e.id, kind:f.kind, color:f.color, k:e.pclass || 'na'}});
     }
     for (const mm of e.members) if (mm.src === 'fire') evFires.add(mm.uid);
     const q = e.quake && P2.shake.get(e.quake.id);
@@ -2076,6 +2077,7 @@ function renderMap(list){
   m.getSource('cat-obsfp').setData(fc(obsfp)); m.getSource('cat-rep').setData(fc(rep)); m.getSource('cat-eq').setData(fc(eq)); m.getSource('cat-label').setData(fc(lbl));
   const selF = [];
   if (sel) for (const mm of sel.members){
+    if (mm.src === 'evacz' || mm.src === 'mesh' || mm.family === 'evac') continue;
     if (mm.geom) selF.push({type:'Feature', geometry:mm.geom, properties:{}});
     else if (mm.counties && mm.src === 'alert') for (const f of mm.counties){ const c = CO.byFips.get(f); if (c) selF.push({type:'Feature', geometry:c.geom, properties:{}}); }
   }
@@ -2087,8 +2089,32 @@ function renderMap(list){
     wind:kinds.has('hwind50') || kinds.has('hwind64'), cone:trop.some(f => f.properties.k === 'cone'), storm:trop.some(f => f.properties.k === 'pt'),
     fire:fires.length > 0, shake:shake.length > 0, evac:new Set(evac.map(f => f.properties.st))};
   renderLegend();
+  keyFromView(); m.once('idle', keyFromView);
 }
-let ONMAP = null;
+let ONMAP = null, keyTimer = null;
+// 3.1.2: the map key lists what is drawn inside the current view, not everything loaded. Recomputed after every pan/zoom and data update.
+function keyFromView(){
+  const m = W.map; if (!m || !layersAdded) return;
+  clearTimeout(keyTimer);
+  keyTimer = setTimeout(() => {
+    if (!CAT.active) return;
+    const ids = Object.keys(m.style._layers).filter(id => /^cat-/.test(id) && !/^cat-(state-names|sel|county-line|density|label)/.test(id) && m.getLayoutProperty(id, 'visibility') === 'visible');
+    let F = [];
+    try { F = m.queryRenderedFeatures({layers:ids}); } catch (e) { return; }
+    const lay = new Map(); for (const f of F) (lay.get(f.layer.id) || lay.set(f.layer.id, []).get(f.layer.id)).push(f.properties || {});
+    const has = id => lay.has(id), any = (...a) => a.some(has), props = (...a) => a.flatMap(id => lay.get(id) || []);
+    const cls = new Set(props('cat-warn-fill', 'cat-warn-line', 'cat-evcounty-fill', 'cat-evcounty-line', 'cat-obsfp-line', 'cat-obsfp-fill', 'cat-eq-dot', 'cat-rep-dot',
+      'cat-fp-hail', 'cat-fp-tor', 'cat-fp-wind').map(p => p.k).filter(Boolean));
+    for (const p of props('cat-evcounty-wline')) if (p.k) cls.add(p.k);
+    const rp = props('cat-rep-dot'), kinds = new Set(props('cat-fp-line', 'cat-fp-hail', 'cat-fp-tor', 'cat-fp-wind').map(p => p.kind));
+    ONMAP = {view:true, cls, warn:any('cat-warn-fill', 'cat-warn-line', 'cat-evcounty-line'), watch:has('cat-evcounty-wline'), fcst:any('cat-fcst-fill', 'cat-fcst-line'),
+      obs:any('cat-obsfp-line', 'cat-obsfp-fill', 'cat-fp-tor'), rep:rp.length > 0, repDmg:rp.some(p => p.dmg === 1 || p.dmg === '1'), quake:has('cat-eq-dot'),
+      mesh:any('cat-mesh-fill', 'cat-mesh-line'), hailEst:kinds.has('hail'), wind:has('cat-fp-wind') || kinds.has('hwind50') || kinds.has('hwind64'),
+      cone:any('cat-trop-cone', 'cat-trop-coneline'), storm:has('cat-trop-pt'), fire:any('cat-fire-fill', 'cat-fire-line'), shake:any('cat-shake-fill', 'cat-shake-line'),
+      evac:new Set(props('cat-evac-fill', 'cat-evac-line', 'cat-evac-cline').map(p => p.st).filter(Boolean))};
+    renderLegend();
+  }, 250);
+}
 // 3.0.1 map key: one compact column listing only what is drawn on the map right now (and switched on in Layers).
 // The full list of layers, each with its swatch, is in the Layers panel. The key can be folded; the choice is remembered.
 function renderLegend(){
@@ -2101,7 +2127,7 @@ function renderLegend(){
   const ramp = (cols, labels) => `<span class="it"><span class="lg-ramp">${cols.map((c, i) => `<span style="background:${c}">${labels[i]}</span>`).join('')}</span></span>`;
   const hailSrc = on('mesh') && O.mesh && on('hailswath') && O.hailEst ? 'radar & reports' : on('mesh') && O.mesh ? 'radar-estimated' : 'estimated from reports';
   const rows = [
-    row(...pri.map(([k, t]) => item(sw(PCOLOR[k]), t))),
+    row(...pri.filter(([k]) => !O.view || O.cls.has(k) || (k === 'mon' && O.cls.has('na'))).map(([k, t]) => item(sw(PCOLOR[k]), t))),
     row(O.obs && on('surveys') && item('<span class="lg-ln"></span>', 'Surveyed / observed'), O.warn && on('warnings') && item('<span class="lg-ln dot"></span>', 'Warning area'),
       O.watch && on('warnings') && item('<span class="lg-ln dash" style="border-color:#f9c74f"></span>', 'Watch'),
       O.fcst && on('forecast') && item('<span class="lg-ln dash" style="border-color:#f8961e"></span>', 'Forecast risk')),
@@ -2116,7 +2142,8 @@ function renderLegend(){
       on('density') && item(sw('linear-gradient(90deg,#14232f,#3b8bc2,#cde9ff)'), 'People per mi²'))
   ].join('');
   L.classList.toggle('min', !!C.legendMin);
-  L.innerHTML = `<span class="hd" role="button" tabindex="0" aria-expanded="${!C.legendMin}">Map key <span>${C.legendMin ? '▸' : '▾'}</span></span>${rows}`;
+  L.innerHTML = `<span class="hd" role="button" tabindex="0" aria-expanded="${!C.legendMin}">Map key${O.view ? ' <span class="k-note" style="font-weight:400">· in view</span>' : ''} <span>${C.legendMin ? '▸' : '▾'}</span></span>` +
+    (rows || '<div class="row"><span class="k-note">Nothing from the CAT layers in this view</span></div>');
 }
 function evacNote(){
   const st = srcStatus('evac', 10);
