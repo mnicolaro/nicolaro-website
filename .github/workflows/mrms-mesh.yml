@@ -1,0 +1,54 @@
+# MRMS MESH radar hail swaths for CAT Assessment Wall (www.nicolaro.com/weather/cat/)
+# Every 30 minutes: download NOAA's 24-hour MESH maximum (public GRIB2), convert it to GeoJSON hail-size bands,
+# and commit weather/mesh/mrms-mesh-1440.geojson only when the hail areas changed.
+# No secrets or paid services. Uses the repository's built-in GITHUB_TOKEN.
+name: MRMS MESH hail swaths
+
+on:
+  schedule:
+    - cron: '9,39 * * * *'      # MRMS publishes the 24-h maximum at :00 and :30; GitHub may start scheduled runs a few minutes late
+  workflow_dispatch: {}          # "Run workflow" button on the Actions tab
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mrms-mesh
+  cancel-in-progress: false
+
+jobs:
+  mesh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: .github/scripts/requirements-mesh.txt
+
+      - name: Install
+        run: pip install -r .github/scripts/requirements-mesh.txt
+
+      - name: Convert MRMS MESH to GeoJSON
+        run: python .github/scripts/mrms_mesh.py --out weather/mesh/mrms-mesh-1440.geojson
+
+      - name: Commit only if the hail areas changed
+        run: |
+          git add weather/mesh
+          if git diff --cached --quiet; then
+            echo "No change in hail areas: nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "MRMS MESH hail swaths $(date -u +%Y-%m-%dT%H:%MZ)"
+          for i in 1 2 3; do
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}" && git push && exit 0
+            sleep 5
+          done
+          exit 1
