@@ -1,0 +1,14 @@
+County population bundled with the CAT Assessment Wall
+=======================================================
+Total population per county: U.S. Census Bureau, American Community Survey
+2019-2023 5-year estimates, table B01003. Census data are public domain.
+Values taken from the county_2023 dataset published in the RTIInternational/SampleSelectR
+GitHub repository (only the GEOID and Pop_Tot columns are used).
+
+Connecticut: the Census now reports Connecticut by planning region, but the bundled
+boundaries use the former eight counties. For those eight, and for Valdez-Cordova
+Census Area, Alaska (02261), the 2019 Census population estimates are used, taken
+from the Johns Hopkins CSSE UID_ISO_FIPS_LookUp_Table.csv on GitHub.
+
+Not included: Puerto Rico municipios and island territories (population shows as unavailable).
+Update roughly yearly by regenerating data/county-pop.js.
