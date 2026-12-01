@@ -1,4 +1,4 @@
-/* CAT Assessment Wall — National Catastrophe Intelligence (Phase 1 + Phase 2)
+/* CAT Assessment Wall — National Catastrophe Intelligence (Phases 1–3)
  * A second view of Weather Wall. Uses the same map and the same data downloads (window.WW).
  * Public data only: no insured locations, policies, claims, exposure values or company notes.
  *
@@ -7,6 +7,8 @@
  *                 NWS damage surveys, NWS river gauges, USGS earthquakes, SPC Day 1–2 outlooks.
  *   Phase 2:      NHC tropical cyclones, NIFC wildfire perimeters, NWS river forecasts, USGS ShakeMap, MRMS rainfall tiles,
  *                 estimated/surveyed footprints with Census population & housing units, CSV/GeoJSON exports.
+ *   Phase 3:      MRMS MESH radar hail swaths (published by a GitHub Action on nicolaro.com), per-device event history,
+ *                 escalation monitoring, What's Changed, configurable CAT alerts, daily briefing, KML and PDF exports.
  *   Priority index (0–100): severity 35 · population 25 · extent 15 · damage evidence 15 · escalation 10 (configurable).
  *   Missing factors are never treated as zero; they lower confidence and can withhold the score.
  */
@@ -14,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '2.1.2';
+const BUILD = '3.0.0';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -59,6 +61,10 @@ const ICON = {
   layers:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
   dots:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg>',
   back:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  delta:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 10v5" stroke="currentColor" stroke-width="2"/></svg>',
+  bell:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  doc:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6M9 8h3" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  clock:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
   zoom:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5L21 21" stroke="currentColor" stroke-width="2"/></svg>'
 };
 
@@ -70,7 +76,7 @@ const DEFAULTS = {
   thresholds:{crit:80, high:65, elev:40},
   layers:{statenames:true, labels:true, warnings:true, forecast:true, surveys:true, dmgrep:true, hail:true, tornado:true, wind:true, flood:true, winter:true,
     quakes:true, radar:false, counties:false, states:true, pins:false,
-    hailswath:true, fires:true, tropical:true, shake:true, rain:false, density:false},
+    hailswath:true, mesh:true, fires:true, tropical:true, shake:true, rain:false, density:false},
   rainH:24,
   opacity:0.55
 };
@@ -316,6 +322,30 @@ function loadRiverForecast(){
       P2.rivfc = {list:j.features.filter(f => f.geometry && f.geometry.coordinates), time:Date.now()};
       W.srcMark('rivfc', true, null, Date.now());
     } catch (e) { W.srcMark('rivfc', false, e); }
+  });
+}
+// ---------------------------------------------------------------- Phase 3: MRMS MESH radar hail swaths
+// NOAA publishes MESH only as GRIB2. A scheduled GitHub Action in the nicolaro.com repository converts the 24-hour maximum
+// (MRMS_MESH_Max_1440min) to GeoJSON every 30 minutes and commits it next to this site: weather/mesh/mrms-mesh-1440.geojson.
+//   band features: {kind:'band', min_in}  cumulative areas at or above 0.75, 1, 1.5, 2, 2.5 and 3 inches (for the map)
+//   cell features: {kind:'cell', id, max_in, area_mi2}  connected areas of 1 inch or more (for events and footprints)
+const MESH_URL = /^https?:/.test(location.protocol) ? asset('mesh/mrms-mesh-1440.geojson') : 'https://www.nicolaro.com/weather/mesh/mrms-mesh-1440.geojson';
+const MESH_BANDS = [0.75, 1, 1.5, 2, 2.5, 3];
+const meshColor = v => v >= 3 ? '#c2255c' : v >= 2.5 ? '#e64980' : v >= 2 ? '#be4bdb' : v >= 1.5 ? '#7950f2' : v >= 1 ? '#4dabf7' : '#99e9f2';
+function loadMesh(){
+  return once('mesh', async () => {
+    try {
+      const r = await W.xfetch(MESH_URL + '?t=' + Math.floor(Date.now()/300000), {cache:'no-store'});
+      if (r.status === 404) throw new Error('Not published yet: the MRMS MESH GitHub Action has not produced a file');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      if (!fcOK(j) || j.product !== 'MRMS_MESH_Max_1440min') throw new Error('Unexpected response');
+      const valid = Date.parse(j.valid) || null;
+      const feats = j.features.filter(f => f.geometry && f.properties);
+      P2.mesh = {valid, generated:Date.parse(j.generated) || null, bands:feats.filter(f => f.properties.kind === 'band'),
+        cells:feats.filter(f => f.properties.kind === 'cell' && +f.properties.max_in >= 1).map(f => Object.assign(f, {bbox:bboxOf(f.geometry)})), time:Date.now()};
+      W.srcMark('mesh', true, null, valid || Date.now());
+    } catch (e) { W.srcMark('mesh', false, e); }
   });
 }
 // USGS ShakeMap intensity contours for one earthquake → closed polygons by intensity
@@ -611,6 +641,16 @@ function addPhase2Obs(O, since, now, demo){
     O.push({uid:'RF:' + (p.gaugelid || p.location) , src:'rivfc', f, family:'flood', peril:'flood', kind:'forecast', river:String(p.status).toLowerCase(),
       t0:now, t1:now, upd:now, bbox:[lon, lat, lon, lat], lon, lat, counties:null, demo:!!demo});
   }
+  // Phase 3: radar-estimated hail cells (MRMS MESH 24-hour maximum, 1 inch or more)
+  const mesh = demo ? src.mesh : P2.mesh;
+  if (mesh && (demo || !mesh.valid || now - mesh.valid < 6*3600000)){
+    const t = mesh.valid || now;
+    for (const f of mesh.cells || []){
+      const p = f.properties;
+      O.push({uid:'M:' + (p.id || hash(JSON.stringify(f.bbox))), src:'mesh', cell:f, family:'severe', peril:'hail', kind:'radar', t0:t, t1:t, upd:t,
+        bbox:f.bbox || bboxOf(f.geometry), geom:f.geometry, maxIn:+p.max_in, areaMi:+p.area_mi2 || null, counties:null, demo:!!demo});
+    }
+  }
 }
 
 // ---------------------------------------------------------------- grouping
@@ -620,7 +660,7 @@ function addPhase2Obs(O, since, now, demo){
 const watchLike = o => o.kind === 'watch' || o.src === 'rivfc';
 function groupObservations(O){
   const parent = O.map((_, i) => i);
-  const comp = O.map(o => ({keys:o.key ? [o.key] : [], bbox:o.bbox, t0:o.t0, t1:o.t1}));
+  const comp = O.map(o => ({keys:o.key ? [o.key] : [], bbox:o.bbox, t0:o.src === 'mesh' ? Infinity : o.t0, t1:o.src === 'mesh' ? -Infinity : o.t1}));
   const find = i => { while (parent[i] !== i){ parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
   const unite = (a, b, rule) => {
     a = find(a); b = find(b); if (a === b) return;
@@ -631,7 +671,7 @@ function groupObservations(O){
     if (rule.hrs && Math.max(A.t1, B.t1) - Math.min(A.t0, B.t0) > rule.hrs*3600000) return;
     parent[b] = a; A.keys = [...new Set(A.keys.concat(B.keys))]; A.bbox = bb; A.t0 = Math.min(A.t0, B.t0); A.t1 = Math.max(A.t1, B.t1);
   };
-  const strong = o => !watchLike(o) && o.family !== 'outlook';
+  const strong = o => !watchLike(o) && o.family !== 'outlook' && o.src !== 'mesh';
   const byFam = {};
   O.forEach((o, i) => { if (strong(o)) (byFam[o.family] || (byFam[o.family] = [])).push(i); });
   for (const [fam, idx] of Object.entries(byFam)){
@@ -654,8 +694,21 @@ function groupObservations(O){
       }
     }
   }
+  // Phase 3: radar hail cells join the nearest severe-storm group active within the 24-hour MESH window;
+  // cells with no nearby storm group form their own events only when large or severe (MESH overestimates small hail).
+  const meshIdx = []; O.forEach((o, i) => { if (o.src === 'mesh') meshIdx.push(i); });
+  const loose = [];
+  for (const i of meshIdx){
+    const a = O[i]; let best = -1, bd = 1e9;
+    for (const j of byFam.severe || []){ const b = O[j]; if (b.t1 < a.t1 - 24*3600000) continue; const d = bboxGap(a.bbox, b.bbox); if (d <= 0.35 && d < bd){ bd = d; best = j; } }
+    if (best >= 0) unite(best, i, {}); else loose.push(i);
+  }
+  const keepLoose = loose.filter(i => O[i].maxIn >= 1.5 || O[i].areaMi >= 50);
+  for (let x = 0; x < keepLoose.length; x++) for (let y = x + 1; y < keepLoose.length; y++)
+    if (bboxGap(O[keepLoose[x]].bbox, O[keepLoose[y]].bbox) <= 0.5) unite(keepLoose[x], keepLoose[y], {});
+  const meshKeep = new Set(meshIdx.filter(i => !loose.includes(i)).concat(keepLoose));
   const groups = new Map();
-  O.forEach((o, i) => { if (!strong(o)) return; const r = find(i); (groups.get(r) || groups.set(r, []).get(r)).push(o); });
+  O.forEach((o, i) => { if (!strong(o) && !meshKeep.has(i)) return; const r = find(i); (groups.get(r) || groups.set(r, []).get(r)).push(o); });
   const evs = [...groups.values()].map(members => ({members}));
   // watches and forecast river crests attach to the strongest overlapping event of the same family; otherwise they stand alone
   for (const o of O.filter(watchLike)){
@@ -687,10 +740,19 @@ const hailColor = s => s >= 2.5 ? '#e64980' : s >= 1.75 ? '#be4bdb' : '#4dabf7';
 const mmiColor = v => (W.MMI[Math.max(0, Math.min(W.MMI.length - 1, W.mmiK(v) - 1))] || [0, '#ffd43b'])[1];
 function buildFootprints(ev, M){
   const fps = [];
+  // Phase 3: radar-estimated hail swath (NOAA MRMS MESH, 24-hour maximum). When present it replaces the report-based estimate.
+  const mc = M.filter(m => m.src === 'mesh');
+  if (mc.length){
+    const max = Math.max(...mc.map(m => m.maxIn));
+    fps.push({kind:'mesh', label:'Radar-estimated hail swath (MESH 1″+)', basis:'Radar-estimated (NOAA MRMS MESH)', basisShort:'radar hail swath (estimated)', est:true, radar:true,
+      geom:{type:'MultiPolygon', coordinates:mc.flatMap(m => polysOf(m.geom))}, step:0.02, key:'mesh:' + hash(mc.map(m => m.uid + ':' + m.maxIn).join('|')),
+      max, color:meshColor(max), n:mc.length,
+      valueAt:(x, y) => { let v = null; for (const m of mc) if (x >= m.bbox[0] && x <= m.bbox[2] && y >= m.bbox[1] && y <= m.bbox[3] && (v == null || m.maxIn > v) && inGeom([x, y], m.geom)) v = m.maxIn; return v; }});
+  }
   // Estimated hail swath: corridors joining public hail reports of 1"+ (within 30 mi and 90 min), widened with hail size.
   // An estimate from reports, not radar: shown as "Estimated", never as surveyed damage.
   const hr = M.filter(m => m.src === 'lsr' && m.peril === 'hail' && m.r.mag >= 1).sort((a, b) => a.t0 - b.t0);
-  if (hr.length){
+  if (hr.length && !mc.length){
     const rOf = s => interp(s, [[1, 1.5], [2, 2.5], [3, 3.5], [4, 4]]);
     const polys = [];
     hr.forEach((m, i) => {
@@ -754,7 +816,7 @@ function assess(ev, outlooks){
   ev.bbox = M.map(m => m.bbox).reduce(bboxUnion);
   ev.alerts = M.filter(m => m.src === 'alert'); ev.reports = M.filter(m => m.src === 'lsr');
   ev.surveys = M.filter(m => m.src === 'survey'); ev.rivers = M.filter(m => m.src === 'river');
-  ev.quakes = M.filter(m => m.src === 'quake'); ev.fcst = M.filter(m => m.src === 'spc');
+  ev.quakes = M.filter(m => m.src === 'quake'); ev.fcst = M.filter(m => m.src === 'spc'); ev.mesh = M.filter(m => m.src === 'mesh');
   ev.perils = new Set(M.map(m => m.peril));
   if (ev.alerts.some(m => m.a.event === 'Severe Thunderstorm Warning' && m.a.hail >= 1)) ev.perils.add('hail');
   ev.active = ev.alerts.some(m => m.active) || ev.fcst.some(m => m.t1 > now) || M.some(m => m.src === 'nhc' || m.src === 'fire');
@@ -783,7 +845,7 @@ function assess(ev, outlooks){
       for (const [x, y, a] of sampleGeom(m.geom, 0.15)){ forecastCells.set(cellKey(x, y), a); if (CO.ready) add(countyAt(x, y), a, 'forecast area'); }
     } else if (m.src === 'survey'){
       if (CO.ready) for (const [x, y] of (m.skind === 'poly' ? sampleGeom(m.geom, 0.01) : sampleLine(m.geom))) add(countyAt(x, y), null, 'surveyed path');
-    } else if (m.src === 'nhc' || m.src === 'fire'){
+    } else if (m.src === 'nhc' || m.src === 'fire' || m.src === 'mesh'){
       // counties come from the mapped footprint below (fire perimeter, wind swath); the forecast cone is context only
     } else if (m.lon != null && CO.ready) add(countyAt(m.lon, m.lat), null, m.src === 'quake' ? 'epicenter' : m.src === 'river' ? 'river gauge' : 'storm report');
   }
@@ -884,6 +946,11 @@ function assess(ev, outlooks){
   }
   // ---- Phase 2 measurements
   const fpOf = k => ev.footprints.find(f => f.kind === k);
+  const meshFp = fpOf('mesh');
+  if (meshFp){
+    S.mesh = {v:Math.round(meshFp.max*100)/100, unit:'in', ev:'Radar-estimated (MRMS MESH)', label:'Radar-estimated maximum hail'};
+    S.meshSwath = {v:fmtMi(meshFp.areaMi), unit:'mi²', ev:'Radar-estimated, 1″ or larger', label:'Radar hail swath'};
+  }
   const hailFp = fpOf('hail'); if (hailFp) S.hailSwath = {v:fmtMi(hailFp.areaMi), unit:'mi²', ev:'Estimated from ' + hailFp.n + ' report' + (hailFp.n > 1 ? 's' : ''), label:'Estimated hail swath'};
   const shFp = fpOf('shake');
   if (shFp){
@@ -922,15 +989,15 @@ function assess(ev, outlooks){
   if (ev.family === 'outlook'){ P.clear(); P.add('hail'); P.add('wind'); if (/ENH|MDT|HIGH/.test(ev.fcst[0].cat)) P.add('tornado'); }
   ev.damageChars = [...P].filter(p => DAMAGE[p]);
   ev.primary = P.has('tornado') && (torRep || torW.length || efs.length || ev.family === 'outlook') ? 'tornado'
-    : P.has('hail') && S.hail && S.hail.v >= 1.5 ? 'hail'
-    : ev.family === 'severe' ? (S.hail && (!S.gust || S.hail.v >= 1.25) ? 'hail' : 'wind')
+    : P.has('hail') && ((S.hail && S.hail.v >= 1.5) || (S.mesh && S.mesh.v >= 1.5)) ? 'hail'
+    : ev.family === 'severe' ? ((S.hail || S.mesh) && (!S.gust || (S.hail || S.mesh).v >= 1.25) ? 'hail' : 'wind')
     : ev.family === 'winter' ? (P.has('ice') ? 'ice' : 'snow') : ev.family === 'tropical' ? (P.has('surge') && !P.has('hurricane') ? 'surge' : 'hurricane')
     : ev.family === 'highwind' ? 'wind' : ev.family === 'quake' ? 'quake' : [...P][0];
   ev.damageChars.sort((a, b) => (b === ev.primary) - (a === ev.primary));
 
   // ---- lifecycle
   const landSwath = ev.footprints.some(f => (f.kind === 'hwind50' || f.kind === 'hwind64') && f.areaMi > 0);
-  const stage = ev.surveys.length ? 5 : ev.damageReports.length ? 4 : (ev.reports.length || ev.rivers.length || ev.quakes.length || ev.fires.length || landSwath) ? 3 : ev.alerts.length ? 2 : 1;
+  const stage = ev.surveys.length ? 5 : ev.damageReports.length ? 4 : (ev.reports.length || ev.rivers.length || ev.quakes.length || ev.fires.length || ev.mesh.length || landSwath) ? 3 : ev.alerts.length ? 2 : 1;
   ev.stage = stage;
   ev.historical = !ev.active && now - ev.upd > 48*3600000;
   ev.status = ev.family === 'outlook' || M.every(watchLike) && M.some(m => m.src === 'rivfc') ? 'Forecast' : ev.active ? 'Active' : now - ev.upd < 6*3600000 ? 'Recent' : ev.historical ? 'Historical' : 'Ended';
@@ -956,7 +1023,8 @@ function assess(ev, outlooks){
   ev.name = storm ? `${storm.kind.replace('Major hurricane', 'Hurricane')} ${storm.name} — ${ev.region}`
     : topFire ? `${fireName}${ev.fires.length > 1 ? ' + ' + (ev.fires.length - 1) + ' more' : ''} — ${topFire.fire.state || ev.region}`
     : M.every(watchLike) && M.some(m => m.src === 'rivfc') ? `${ev.region} — River flooding forecast`
-    : ev.family === 'outlook' ? `${ev.region} — Severe storm risk` : ev.family === 'quake' && ev.quake
+    : ev.family === 'outlook' ? `${ev.region} — Severe storm risk` : M.every(m => m.src === 'mesh') ? `${ev.region} — Radar-estimated hail`
+    : ev.family === 'quake' && ev.quake
     ? `${ev.quake.place.replace(/^\d+ km [NSEW]+ of /, '')} — ${pname}` : `${ev.region} — ${pname}`;
   ev.type = ev.family === 'outlook' ? 'Forecast threat · ' + S.outlook.v : DAMAGE[ev.primary] ? DAMAGE[ev.primary].label : FAMILY[ev.family].label;
   if (ev.family === 'outlook') ev.forecastEscalation = ev.fcst[0].day === 1 ? 0.75 : 0.5;
@@ -980,8 +1048,10 @@ function score(ev){
       const efv = S.ef ? ({EFU:.6, EF0:.6, EF1:.7, EF2:.82, EF3:.92, EF4:1, EF5:1})[S.ef.v] : null;
       const tor = S.torThreat === 'CATASTROPHIC' ? 1 : S.torThreat === 'CONSIDERABLE' ? .85 : (S.torReports || S.torObserved) ? .72 : S.torWarn ? .55 : null;
       const dmgT = S.tstmThreat === 'DESTRUCTIVE' ? .75 : S.tstmThreat === 'CONSIDERABLE' ? .55 : null;
-      sev = max(hail, gust, efv, tor, dmgT, ev.alerts.length ? .3 : null, ev.reports.length ? .25 : null);
-      why.sev = 'Hail size, wind gusts, tornado reports/warnings/threat tags and surveyed EF rating (highest applies)'; break;
+      // radar-estimated hail (MESH) counts at 85% of the same report size: MESH tends to overestimate ground hail
+      const mesh = S.mesh ? .85*interp(S.mesh.v, [[0.75, .15], [1, .3], [1.75, .55], [2.5, .8], [3, .92], [4, 1]]) : null;
+      sev = max(hail, gust, efv, tor, dmgT, mesh, ev.alerts.length ? .3 : null, ev.reports.length ? .25 : null);
+      why.sev = 'Hail size (reported, or radar-estimated MESH at 85%), wind gusts, tornado reports/warnings/threat tags and surveyed EF rating (highest applies)'; break;
     }
     case 'flood': sev = max(S.ffThreat === 'CATASTROPHIC' ? 1 : S.ffThreat === 'CONSIDERABLE' ? .7 : null,
       ev.alertTypes.includes('Flash Flood Warning') ? .45 : ev.alertTypes.length ? .35 : null,
@@ -1079,7 +1149,7 @@ function score(ev){
   if (ev.family === 'outlook') cap(({SLGT:55, ENH:64, MDT:79, HIGH:90})[ev.fcst[0].cat], `Forecast-only threat capped by SPC risk level (${ev.fcst[0].cat})`);
   else if (ev.members.every(watchLike)) cap(64, ev.members.some(m => m.src === 'rivfc') ? 'Forecast river flooding capped at 64 until flooding is observed' : 'Watch-only event capped at 64 until warnings or reports');
   ev.factors = f; ev.why = why; ev.missing = missing; ev.overrides = ov; ev.score = sc; ev.pclass = classOf(sc);
-  const observed = ev.reports.length || ev.surveys.length || ev.rivers.length || ev.quakes.length || ev.fires.length || (ev.storm && ev.footprints.length);
+  const observed = ev.reports.length || ev.mesh.length || ev.surveys.length || ev.rivers.length || ev.quakes.length || ev.fires.length || (ev.storm && ev.footprints.length);
   ev.confidence = sc == null ? 'Insufficient data' : avail >= 0.9 && observed ? 'High' : avail >= 0.75 ? 'Medium' : 'Low';
   ev.preliminary = sc != null && ev.confidence === 'Low';
   ev.sevSort = f.sev == null ? -1 : f.sev;
@@ -1095,6 +1165,7 @@ function recommend(ev){
   else r.push('Continue monitoring.');
   if (ev.reports.some(m => m.damage && now - m.t1 < 3*3600000)) r.push('Review new public damage reports.');
   if (ev.surveys.length) r.push('Review the officially surveyed damage path.');
+  if (ev.footprints && ev.footprints.some(f => f.kind === 'mesh')) r.push('Review the radar-estimated hail swath; compare it with public hail reports.');
   if (ev.footprints && ev.footprints.some(f => f.kind === 'hail')) r.push('Review the estimated hail swath; confirm against later radar and survey data.');
   if (ev.fires && ev.fires.length) r.push('Review the mapped fire perimeter and containment updates.');
   if (ev.storm) r.push('Review the forecast cone and wind swath as each NHC advisory updates.');
@@ -1105,8 +1176,14 @@ function recommend(ev){
 }
 
 // ---------------------------------------------------------------- engine run
-let EVENTS = [], lastBuild = 0, buildTimer = null;
-const PREV = store.get('cat.prev', {});     // event id → {cls, first}
+let EVENTS = [], lastBuild = 0, buildTimer = null, trackReady = false;
+try { localStorage.removeItem('cat.prev'); } catch (e) {}      // 2.x "new/escalated" memory, replaced by the event history register
+const answered = k => W.SRC[k] && (W.SRC[k].everOk || W.SRC[k].ok === false);
+function feedsReady(){
+  if (C.demo) return CO.ready;
+  return ['alerts', 'lsr', 'quakes', 'spc1', 'nhc', 'fires', 'rivfc', 'mesh'].every(answered) && (CO.ready || CO.failed) && (CO.pop || W.SRC.census)
+    && W.dmgHours === C.period && !W.dmgLoading && !!W.dmg.time;
+}
 function rebuild(){
   clearTimeout(buildTimer);
   buildTimer = setTimeout(() => {
@@ -1117,18 +1194,13 @@ function rebuild(){
       if (!C.demo) for (const o of O) if (o.src === 'quake' && SHAKE_MIN(o.q)) loadShake(o.q);
       if (CO.ready) for (const o of O) if (o.counties == null && o.lon != null){ const c = countyAt(o.lon, o.lat); o.counties = c ? [c.fips] : []; }
       const evs = groupObservations(O).map(e => assess(e, outlooks));
-      const now = Date.now(), seen = new Set(EVENTS.map(e => e.id));
-      for (const e of evs){
-        const p = PREV[e.id];
-        e.isNew = !p ? EVENTS.length > 0 || !lastBuild ? !!lastBuild : false : now - p.first < 30*60000;
-        const rank = k => ['mon', 'elev', 'high', 'crit'].indexOf(k);
-        e.escalated = p && e.pclass && rank(e.pclass) > rank(p.cls);
-        if (!p) PREV[e.id] = {cls:e.pclass, first:now}; else if (e.pclass) p.cls = e.pclass;
-        if (lastBuild && !seen.has(e.id) && e.pclass === 'crit' && !e.demo) notifyCritical(e);
-      }
-      for (const k of Object.keys(PREV)) if (now - PREV[k].first > 35*86400000) delete PREV[k];
-      store.set('cat.prev', PREV);
+      const now = Date.now(), ready = feedsReady();
+      // Phase 3: history register, escalation tracking and CAT alerts. Until every core feed has answered once in this
+      // session the run only records a baseline, so partially loaded data is never reported as escalation or as an alert.
+      trackEvents(evs, now, !trackReady);
       EVENTS = evs; lastBuild = now;
+      if (trackReady) evaluateAlerts(evs, now);
+      if (ready) trackReady = true;
       render();
     } catch (e) { console.error('CAT build', e); }
   }, 350);
@@ -1173,7 +1245,7 @@ function demoObservations(){
   return O;
 }
 // Phase 2 demonstration data: a hurricane, a wildfire perimeter, a ShakeMap and river forecasts (never mixed with live data)
-const DEMO_P2 = {storms:[], fires:[], rivfc:[]};
+const DEMO_P2 = {storms:[], fires:[], rivfc:[], mesh:null};
 function demoPhase2(O, now, ell){
   const h = 3600000;
   const ring = (cx, cy, r) => ({type:'Polygon', coordinates:[circle(cx, cy, r, 40)]});
@@ -1193,6 +1265,12 @@ function demoPhase2(O, now, ell){
   // River forecasts: one beside the Birmingham flash flood, one standalone in Iowa
   const rf = (x, y, st, loc) => ({type:'Feature', geometry:{type:'Point', coordinates:[x, y]}, properties:{status:st, location:'DEMO ' + loc, waterbody:'Demonstration River', state:'',
     forecast:st === 'major' ? 31 : 24, flood:18, moderate:22, major:28, units:'ft', gaugelid:'DEMO' + loc.length}});
+  // Radar-estimated hail (MESH): a cell over the Wichita demonstration hail event and a standalone cell in Oklahoma
+  const mcell = (id, g, max) => ({type:'Feature', geometry:{type:'Polygon', coordinates:g.coordinates}, properties:{kind:'cell', id, max_in:max, area_mi2:Math.round(geomArea(g))}, bbox:bboxOf(g)});
+  const c1 = ell(-97.32, 37.74, .42, .11, .45), c2 = ell(-98.1, 35.45, .3, .08, .5);
+  DEMO_P2.mesh = {valid:now - 20*60000, cells:[mcell('DEMO-M1', c1, 2.6), mcell('DEMO-M2', c2, 1.8)],
+    bands:[[1, 1, 1], [1.5, .8, .7], [2, .55, .45], [2.5, .3, .25]].map(([v, kx, ky]) => ({type:'Feature', properties:{kind:'band', min_in:v},
+      geometry:{type:'MultiPolygon', coordinates:[ell(-97.32, 37.74, .42*kx, .11*ky, .45).coordinates].concat(v <= 1.5 ? [ell(-98.1, 35.45, .3*kx, .08*ky, .5).coordinates] : [])}}))};
   DEMO_P2.storms = [storm]; DEMO_P2.fires = [fire];
   DEMO_P2.rivfc = [rf(-86.95, 33.4, 'major', 'Valley Creek'), rf(-91.5, 41.65, 'moderate', 'Iowa River')];
   addPhase2Obs(O, now - C.period*h, now, DEMO_P2);
@@ -1261,10 +1339,14 @@ function build(){
     </nav>
     <div class="k-meta">
       <span class="k-pill hide-sm" id="kRefreshed">Loading data…</span>
+      <button class="k-iconbtn k-hl" id="kChanges" aria-label="What's Changed">${ICON.delta}<span>What's Changed</span><span class="bdg" hidden></span></button>
+      <button class="k-iconbtn k-hl" id="kAlerts" aria-label="CAT alerts" title="CAT alerts">${ICON.bell}<span class="lbl-lg">Alerts</span><span class="bdg" hidden></span></button>
+      <button class="k-iconbtn hide-sm" id="kBrief" aria-label="Daily CAT briefing" title="Daily CAT briefing">${ICON.doc}<span class="lbl-xl">Briefing</span></button>
+      <button class="k-iconbtn hide-sm" id="kHist" aria-label="Event history" title="Event history">${ICON.clock}<span class="lbl-xl">History</span></button>
       <button class="k-iconbtn hide-sm" id="kStatus" aria-label="Data source status"><span class="k-dot" id="kStatusDot"></span><span id="kStatusTxt">Sources</span></button>
-      <button class="k-iconbtn hide-sm" id="kRefresh" aria-label="Refresh data now">${ICON.refresh}<span>Refresh</span></button>
-      <button class="k-iconbtn hide-sm" id="kPresent" aria-label="Presentation mode">${ICON.screen}<span>Present</span></button>
-      <button class="k-iconbtn hide-sm" id="kSettings" aria-label="Settings">${ICON.gear}</button>
+      <button class="k-iconbtn hide-sm" id="kRefresh" aria-label="Refresh data now" title="Refresh data now">${ICON.refresh}<span class="lbl-xl">Refresh</span></button>
+      <button class="k-iconbtn hide-sm" id="kPresent" aria-label="Presentation mode" title="Presentation mode">${ICON.screen}<span class="lbl-xl">Present</span></button>
+      <button class="k-iconbtn hide-sm" id="kSettings" aria-label="Settings" title="Settings">${ICON.gear}</button>
       <button class="k-iconbtn" id="kMore" aria-label="More controls">${ICON.dots}</button>
       <span class="k-clock" id="kClock" aria-live="off"></span>
     </div>
@@ -1354,6 +1436,10 @@ function wire(){
   $('#kSettings').addEventListener('click', openSettings);
   $('#kPresent').addEventListener('click', togglePresent);
   $('#kMore').addEventListener('click', openMore);
+  $('#kChanges').addEventListener('click', openChanges);
+  $('#kAlerts').addEventListener('click', openAlerts);
+  $('#kBrief').addEventListener('click', openBriefing);
+  $('#kHist').addEventListener('click', openHistory);
   $('#kMClose').addEventListener('click', closeModal);
   $('#kModal').addEventListener('click', e => { if (e.target.id === 'kModal') closeModal(); });
   $('#kLegend').addEventListener('click', e => { if (e.target.closest('.hd')) $('#kLegend').classList.toggle('min'); });
@@ -1386,6 +1472,8 @@ function sevLine(e){
   if (!out.length && e.alertTypes.length) out.push(e.alertTypes.slice(0, 2).join(', '));
   return out.slice(0, 3).join(' · ');
 }
+// potential damage as running text: "roofing, siding, …, HVAC and solar panels" (acronyms keep their capitals)
+const dmgText = p => DAMAGE[p].dmg.map(x => /^[A-Z]{2,}\b/.test(x) ? x : x.charAt(0).toLowerCase() + x.slice(1)).join(', ');
 function dmgShort(e){ const d = DAMAGE[e.primary] || DAMAGE[e.damageChars[0]]; return d ? d.dmg.slice(0, 4).join(', ') : ''; }
 
 const FILTER_LABEL = {
@@ -1440,6 +1528,7 @@ function render(){
     banner.textContent = 'DEMONSTRATION DATA — simulated events for testing the display. Not live. Turn off in Settings.'; $('#cat .k-cards').before(banner); }
   if (!C.demo && banner) banner.remove();
   renderCards(list);
+  renderBadges();
   renderList(list);
   renderMap(list);
   if (detailOpen) renderDetail();
@@ -1474,9 +1563,11 @@ function rowHtml(e){
   const tags = [`<span class="k-tag">${st[1]} ${esc(st[0])}</span>`, `<span class="k-tag">${esc(e.status)}</span>`];
   if (e.demo) tags.unshift('<span class="k-tag demo">DEMO</span>');
   if (e.isNew) tags.push('<span class="k-tag new">NEW</span>');
-  if (e.escalated) tags.push('<span class="k-tag up">▲ Escalated</span>');
+  if (e.escalated) tags.push(`<span class="k-tag up" title="${esc(e.escWhy.join('; '))}">▲ Escalating: ${esc(W.clip(e.escWhy[0] || '', 48))}</span>`);
+  const alerting = e.recId && unackedFor(e.recId);
+  if (alerting) tags.push('<span class="k-tag alert">◉ CAT alert</span>');
   const cc = e.counties.size;
-  return `<button class="k-ev pc-${k} ${e.id === selId ? 'sel' : ''}" data-ev="${esc(e.id)}" role="listitem"
+  return `<button class="k-ev pc-${k} ${e.id === selId ? 'sel' : ''} ${alerting ? 'alerting' : ''}" data-ev="${esc(e.id)}" role="listitem"
     aria-label="${esc(e.name)}, ${label}${e.score != null ? ' ' + e.score : ''}">
     <span class="bar"></span>
     <span class="nm">${esc(e.name)}</span>
@@ -1508,21 +1599,25 @@ const SOURCES = [
   ['radar', 'NEXRAD radar mosaic (IEM)', 'mesonet.agron.iastate.edu', 15], ['obs', 'NWS surface observations', 'mapservices.weather.noaa.gov', 30],
   ['nhc', 'NHC tropical cyclones (cone, track, wind swath)', 'mapservices.weather.noaa.gov', 30], ['fires', 'Wildfire perimeters (NIFC WFIGS)', 'services3.arcgis.com', 60],
   ['rivfc', 'NWS river flood forecasts', 'mapservices.weather.noaa.gov', 60], ['shakemap', 'USGS ShakeMap intensity', 'earthquake.usgs.gov', 0],
+  ['mesh', 'MRMS radar hail swaths (MESH 24-h max, converted by the nicolaro.com GitHub Action)', 'nicolaro.com/weather/mesh', 45, 120],
   ['rain', 'MRMS rainfall tiles (when the layer is on)', 'mesonet.agron.iastate.edu', 0],
   ['counties', 'Census county boundaries (bundled)', 'us-atlas · Census cartographic boundaries', 0], ['census', 'Census county population & housing (bundled)', 'ACS 2019–2023 5-year · public domain', 0]
 ];
-function srcStatus(key, mins){
+function srcStatus(key, mins, dataMins){
   const s = W.SRC[key];
   if (!s) return 'Pending';
   if (!s.everOk) return s.ok === false ? 'Unavailable' : 'Pending';
   if (s.ok === false) return 'Cached';
   if (mins && Date.now() - s.lastSuccess > mins*2*60000) return 'Delayed';
+  // the file was fetched, but the data in it is old. The MESH file only changes when hail areas change, so its age matters only while it shows hail.
+  if (key === 'mesh' && !(P2.mesh && P2.mesh.cells.length)) dataMins = 0;
+  if (dataMins && s.dataTime && Date.now() - s.dataTime > dataMins*60000) return 'Delayed';
   return 'Current';
 }
 function renderHeader(){
   let ok = 0, bad = 0, n = 0, last = 0;
-  for (const [k, , , m] of SOURCES){
-    const st = srcStatus(k, m); if (st === 'Pending') continue;
+  for (const [k, , , m, dm] of SOURCES){
+    const st = srcStatus(k, m, dm); if (st === 'Pending') continue;
     n++; if (st === 'Current') ok++; if (st === 'Unavailable') bad++;
     const s = W.SRC[k]; if (s && s.lastSuccess > last && k !== 'counties' && k !== 'census' && k !== 'rain') last = s.lastSuccess;
   }
@@ -1562,7 +1657,7 @@ function darkMap(on){
 function addLayers(){
   const m = W.map; if (layersAdded || !m) return; layersAdded = true;
   const S = W.S, empty = {type:'FeatureCollection', features:[]};
-  for (const id of ['cat-counties', 'cat-evcounty', 'cat-warn', 'cat-fcst', 'cat-obsfp', 'cat-sel', 'cat-rep', 'cat-eq', 'cat-label', 'cat-fp', 'cat-fires', 'cat-trop', 'cat-shake'])
+  for (const id of ['cat-counties', 'cat-evcounty', 'cat-warn', 'cat-fcst', 'cat-obsfp', 'cat-sel', 'cat-rep', 'cat-eq', 'cat-label', 'cat-fp', 'cat-fires', 'cat-trop', 'cat-shake', 'cat-mesh'])
     m.addSource(id, {type:'geojson', data:empty});
   const below = 'mask', lines = 'city-dot';
   const op = () => C.opacity;
@@ -1574,15 +1669,17 @@ function addLayers(){
     paint:{'fill-color':['get','color'], 'fill-opacity':.28}}, below);
   m.addLayer({id:'cat-shake-fill', type:'fill', source:'cat-shake', layout:{visibility:'none'}, paint:{'fill-color':['get','color'], 'fill-opacity':.16}}, below);
   m.addLayer({id:'cat-fire-fill', type:'fill', source:'cat-fires', layout:{visibility:'none'}, paint:{'fill-color':'#ff6b35', 'fill-opacity':['case', ['==', ['get','ev'], 1], .6, .35]}}, below);
+  m.addLayer({id:'cat-mesh-fill', type:'fill', source:'cat-mesh', layout:{visibility:'none'},
+    paint:{'fill-color':['step', ['get','min_in'], '#99e9f2', 1, '#4dabf7', 1.5, '#7950f2', 2, '#be4bdb', 2.5, '#e64980', 3, '#c2255c'], 'fill-opacity':.38}}, below);
   m.addLayer({id:'cat-fp-hail', type:'fill', source:'cat-fp', filter:['==', ['get','kind'], 'hail'], layout:{visibility:'none'}, paint:{'fill-color':['get','color'], 'fill-opacity':.42}}, below);
   m.addLayer({id:'cat-fp-tor', type:'fill', source:'cat-fp', filter:['in', ['get','kind'], ['literal', ['tornado', 'damage']]], minzoom:7, layout:{visibility:'none'},
     paint:{'fill-color':['get','color'], 'fill-opacity':.55}}, below);
   m.addSource('cat-states-lbl', {type:'geojson', data:stateLabels()});
-  m.addLayer({id:'cat-state-names', type:'symbol', source:'cat-states-lbl', layout:{visibility:'none',
-    'text-field':['step', ['zoom'], ['case', ['==', ['get','small'], 1], ['get','ab'], ['get','name']], 6, ['get','name']],
-    'text-font':['Noto Sans Bold'], 'text-size':['interpolate', ['linear'], ['zoom'], 3, 5.5*S, 5, 7.5*S, 7, 11*S],
-    'text-letter-spacing':.22, 'text-max-width':8, 'text-allow-overlap':true, 'text-ignore-placement':true},
-    paint:{'text-color':'#b8c7d6', 'text-opacity':.28}}, below);
+  SN_BANDS.forEach(([z0, z1], i) => m.addLayer({id:'cat-state-names-' + i, type:'symbol', source:'cat-states-lbl', minzoom:z0, maxzoom:z1, filter:['==', ['get','z0'], z0],
+    layout:{visibility:'none', 'text-field':['get','t'], 'text-font':['Noto Sans Bold'],
+      'text-size':['interpolate', ['linear'], ['zoom'], 3, 5.5*S, 5, 7.5*S, 7, 11*S],
+      'text-letter-spacing':.22, 'text-max-width':40, 'text-line-height':1.2, 'text-allow-overlap':true, 'text-ignore-placement':true},
+    paint:{'text-color':'#b8c7d6', 'text-opacity':.28}}, below));
   m.addLayer({id:'cat-county-line', type:'line', source:'cat-counties', layout:{visibility:'none'}, paint:{'line-color':'#2c3b49', 'line-width':.5*S}}, lines);
   m.addLayer({id:'cat-fcst-fill', type:'fill', source:'cat-fcst', layout:{visibility:'none'}, paint:{'fill-color':['get','color'], 'fill-opacity':.1*op()/.55}}, below);
   m.addLayer({id:'cat-evcounty-fill', type:'fill', source:'cat-evcounty', layout:{visibility:'none'}, paint:{'fill-color':['get','color'], 'fill-opacity':.3*op()/.55}}, below);
@@ -1600,6 +1697,8 @@ function addLayers(){
     paint:{'line-color':['get','color'], 'line-width':3.2*S}}, lines);
   m.addLayer({id:'cat-fp-line', type:'line', source:'cat-fp', filter:['!', ['in', ['get','kind'], ['literal', ['tornado', 'damage']]]], layout:{visibility:'none', 'line-join':'round'},
     paint:{'line-color':['get','color'], 'line-width':1.3*S, 'line-opacity':.9}}, lines);
+  m.addLayer({id:'cat-mesh-line', type:'line', source:'cat-mesh', filter:['>=', ['get','min_in'], 1], layout:{visibility:'none'},
+    paint:{'line-color':['step', ['get','min_in'], '#99e9f2', 1, '#4dabf7', 1.5, '#7950f2', 2, '#be4bdb', 2.5, '#e64980', 3, '#c2255c'], 'line-width':.9*S, 'line-opacity':.9}}, lines);
   m.addLayer({id:'cat-fire-line', type:'line', source:'cat-fires', layout:{visibility:'none'}, paint:{'line-color':'#ff9f68', 'line-width':1.1*S}}, lines);
   m.addLayer({id:'cat-shake-line', type:'line', source:'cat-shake', layout:{visibility:'none'}, paint:{'line-color':['get','color'], 'line-width':1.2*S, 'line-opacity':.9}}, lines);
   m.addLayer({id:'cat-trop-coneline', type:'line', source:'cat-trop', filter:['==', ['get','k'], 'cone'], layout:{visibility:'none'},
@@ -1659,28 +1758,77 @@ const STATE_ABBR = {Alabama:'AL',Alaska:'AK',Arizona:'AZ',Arkansas:'AR',Californ
   'South Carolina':'SC','South Dakota':'SD',Tennessee:'TN',Texas:'TX',Utah:'UT',Vermont:'VT',Virginia:'VA',Washington:'WA','West Virginia':'WV',
   Wisconsin:'WI',Wyoming:'WY','Puerto Rico':'PR'};
 const SMALL_STATES = new Set(['CT','DE','DC','MD','MA','NH','NJ','RI','VT','HI','PR']);
-const LABEL_AT = {FL:[-81.6,28.4], MI:[-84.7,43.4], LA:[-92.2,31.0], ID:[-114.7,44.1], MD:[-76.8,39.1], KY:[-85.3,37.5], VA:[-78.6,37.5], MA:[-71.9,42.3],
-  NY:[-75.3,42.9], CA:[-119.6,37.0], TX:[-99.3,31.3], AK:[-152,64], HI:[-157.3,20.6], WV:[-80.6,38.6], NC:[-79.3,35.5], TN:[-86.3,35.85], OK:[-97.4,35.5],
-  MN:[-94.4,46.0], NJ:[-74.5,40.15], DE:[-75.5,38.95], RI:[-71.5,41.65], CT:[-72.7,41.6], NH:[-71.6,43.7], VT:[-72.7,44.0], DC:[-77.0,38.9], PR:[-66.5,18.2]};
+// State names (3.0). 2.1 placed each name at the average of the state's border points, which pulled labels toward detailed river
+// borders (Missouri ran over its eastern border). Now, for each zoom band, every state gets the longest text that fits inside it —
+// the full name, the name on two lines, or the abbreviation — placed at the "pole of inaccessibility" (the interior point farthest
+// from the border) when the whole label box fits there, otherwise at the nearest interior point where it does. Fitting is checked
+// in map (Web Mercator) space with this screen's text size, so it holds on the SMART Board, desktops and phones alike.
+// Hawaii's label sits at the center of the island chain; DC, Delaware and Rhode Island are too small for any text and keep the abbreviation.
+const LABEL_AT = {HI:[-157.3, 20.6]};
+const mercY = lat => Math.log(Math.tan(Math.PI/4 + lat*Math.PI/360))*180/Math.PI;
+const mercLat = y => Math.atan(Math.sinh(y*Math.PI/180))*180/Math.PI;
+const SN_BANDS = [[0, 3.5, 3], [3.5, 4, 3.5], [4, 4.5, 4], [4.5, 5, 4.5], [5, 6, 5], [6, 24, 6]];   // [from, to, zoom the fit is checked at]
+const snSize = z => (z <= 3 ? 5.5 : z <= 5 ? 5.5 + (z - 3) : z <= 7 ? 7.5 + (z - 5)*1.75 : 11)*W.S;
+let snCanvas = null;
+function textBox(txt, size){             // px: Noto Sans Bold ≈ Arial Bold × 1.06, plus 0.22 em letter spacing; two lines when txt has \n
+  snCanvas = snCanvas || document.createElement('canvas').getContext('2d');
+  snCanvas.font = `bold ${size}px Arial, Helvetica, sans-serif`;
+  const lines = txt.split('\n');
+  return [Math.max(...lines.map(l => snCanvas.measureText(l).width*1.06 + l.length*.22*size)) + 4, lines.length*size*1.2 + 2];
+}
+function stateLabelFeatures(name, geom){
+  let best = null, ba = 0;
+  for (const p of polysOf(geom)){ const a = ringArea(p[0]); if (a > ba){ ba = a; best = p; } }
+  if (!best) return [];
+  const rings = best.map(r => r.map(c => [c[0], mercY(c[1])]));
+  const xs = rings[0].map(c => c[0]), ys = rings[0].map(c => c[1]);
+  const bb = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  const inside = (x, y) => pip([x, y], rings[0]) && !rings.slice(1).some(h => pip([x, y], h));
+  const pole = window.CATX ? window.CATX.polylabel(rings, Math.max(0.005, (bb[2] - bb[0])/400)) : [(bb[0] + bb[2])/2, (bb[1] + bb[3])/2];
+  const fits = (cx, cy, w, h) => {      // w, h in map degrees: corners, edge points and the middle row must all be inside
+    for (const fx of [-.5, -.25, 0, .25, .5]) for (const fy of [-.5, 0, .5]) if (!inside(cx + fx*w, cy + fy*h)) return false;
+    return true;
+  };
+  const words = name.split(' '), two = words.length > 1 ? (() => { let k = 1, bestK = 1, bd = 1e9;
+    for (; k < words.length; k++){ const d = Math.abs(words.slice(0, k).join(' ').length - words.slice(k).join(' ').length); if (d < bd){ bd = d; bestK = k; } }
+    return words.slice(0, bestK).join(' ') + '\n' + words.slice(bestK).join(' '); })() : null;
+  const ab = STATE_ABBR[name.replace(/\b\w/g, c => c)] || '';
+  const out = [];
+  for (const [z0, z1, zc] of SN_BANDS){
+    const k = 512*Math.pow(2, zc)/360, size = snSize(zc);                 // px per map degree at this zoom
+    let pick = null;
+    for (const txt of [name.toUpperCase(), two && two.toUpperCase(), ab].filter(Boolean)){
+      const [wp, hp] = textBox(txt, size), w = wp/k, h = hp/k;
+      if (fits(pole[0], pole[1], w, h)){ pick = {txt, at:pole}; break; }
+      let cand = null, cd = 1e9;                                           // nearest interior point where the box fits
+      const nx = 36, ny = 36;
+      for (let i = 1; i < nx; i++) for (let j = 1; j < ny; j++){
+        const x = bb[0] + (bb[2] - bb[0])*i/nx, y = bb[1] + (bb[3] - bb[1])*j/ny;
+        const d = Math.hypot(x - pole[0], y - pole[1]);
+        if (d < cd && fits(x, y, w, h)){ cd = d; cand = [x, y]; }
+      }
+      if (cand){ pick = {txt, at:cand}; break; }
+    }
+    if (!pick) pick = {txt:ab, at:pole, tight:true};
+    out.push({z0, z1, txt:pick.txt, at:[Math.round(pick.at[0]*1000)/1000, Math.round(mercLat(pick.at[1])*1000)/1000], tight:!!pick.tight});
+  }
+  return out;
+}
 function stateLabels(){
   const feats = [];
   for (const f of (window.US_STATES && window.US_STATES.features) || []){
     const name = f.properties.name, ab = STATE_ABBR[name]; if (!ab) continue;
-    let at = LABEL_AT[ab];
-    if (!at){       // centroid of the largest ring
-      let best = null, ba = 0;
-      for (const p of polysOf(f.geometry)){ const a = ringArea(p[0]); if (a > ba){ ba = a; best = p[0]; } }
-      let x = 0, y = 0; for (const c of best) { x += c[0]; y += c[1]; } at = [x/best.length, y/best.length];
-    }
-    feats.push({type:'Feature', geometry:{type:'Point', coordinates:at}, properties:{name:name.toUpperCase(), ab, small:SMALL_STATES.has(ab) ? 1 : 0}});
+    if (LABEL_AT[ab]){ for (const [z0, z1] of SN_BANDS) feats.push({type:'Feature', geometry:{type:'Point', coordinates:LABEL_AT[ab]}, properties:{t:z0 < 5 ? ab : name.toUpperCase(), ab, z0, z1}}); continue; }
+    for (const L of stateLabelFeatures(name, f.geometry))
+      feats.push({type:'Feature', geometry:{type:'Point', coordinates:L.at}, properties:{t:L.txt, ab, z0:L.z0, z1:L.z1, tight:L.tight ? 1 : 0}});
   }
   return {type:'FeatureCollection', features:feats};
 }
 const CAT_LAYERS = {
-  statenames:['cat-state-names'],
+  statenames:SN_BANDS.map((_, i) => 'cat-state-names-' + i),
   labels:['cat-label'], warnings:['cat-warn-fill', 'cat-warn-line', 'cat-evcounty-fill', 'cat-evcounty-line', 'cat-evcounty-wline'], forecast:['cat-fcst-fill', 'cat-fcst-line'],
   surveys:['cat-obsfp-fill', 'cat-obsfp-line', 'cat-fp-tor'], quakes:['cat-eq-dot'], counties:['cat-county-line'], states:['state-line'],
-  hailswath:['cat-fp-hail'], fires:['cat-fire-fill', 'cat-fire-line'], tropical:['cat-trop-cone', 'cat-trop-coneline', 'cat-trop-track', 'cat-trop-pt', 'cat-trop-lbl', 'cat-fp-wind'],
+  hailswath:['cat-fp-hail'], mesh:['cat-mesh-fill', 'cat-mesh-line'], fires:['cat-fire-fill', 'cat-fire-line'], tropical:['cat-trop-cone', 'cat-trop-coneline', 'cat-trop-track', 'cat-trop-pt', 'cat-trop-lbl', 'cat-fp-wind'],
   shake:['cat-shake-fill', 'cat-shake-line'], density:['cat-density']
 };
 function applyLayers(){
@@ -1763,6 +1911,9 @@ function renderMap(list){
     s.pts.forEach((f, i) => { const p = f.properties || {}; trop.push({type:'Feature', geometry:f.geometry, properties:{k:'pt', eid, cur:i === 0 ? 1 : 0,
       color:catColor({cat:+p.ssnum || 0, kt:+p.maxwind || 0}), t:i === 0 ? `${s.kind.toUpperCase()} ${s.name.toUpperCase()}${s.kt ? '\n' + Math.round(s.kt*1.15078/5)*5 + ' MPH' : ''}${s.demo ? ' · DEMO' : ''}` : ''}}); });
   }
+  const meshSrc = C.demo ? DEMO_P2.mesh : P2.mesh;
+  m.getSource('cat-mesh').setData(fc(meshSrc ? meshSrc.bands.slice().sort((a, b) => a.properties.min_in - b.properties.min_in)
+    .map(f => ({type:'Feature', geometry:f.geometry, properties:{min_in:+f.properties.min_in}})) : []));
   m.getSource('cat-fp').setData(fc(fp)); m.getSource('cat-fires').setData(fc(fires)); m.getSource('cat-trop').setData(fc(trop)); m.getSource('cat-shake').setData(fc(shake));
   m.getSource('cat-warn').setData(fc(warn)); m.getSource('cat-evcounty').setData(fc(evc)); m.getSource('cat-fcst').setData(fc(fcst));
   m.getSource('cat-obsfp').setData(fc(obsfp)); m.getSource('cat-rep').setData(fc(rep)); m.getSource('cat-eq').setData(fc(eq)); m.getSource('cat-label').setData(fc(lbl));
@@ -1784,11 +1935,19 @@ function renderLegend(){
     it('<span class="lg-ln"></span>', 'Observed / surveyed footprint') + it('<span class="lg-ln dot"></span>', 'Official warning area') +
     it('<span class="lg-ln dash" style="border-color:#f9c74f"></span>', 'Forecast / developing threat') + it('<span class="lg-dot" style="background:#9fd8ff;border-color:#fff"></span>', 'Selected event reports') +
     (C.layers.hailswath ? it(`<span class="lg-sw" style="background:${hailColor(1)}"></span><span class="lg-sw" style="background:${hailColor(2)}"></span><span class="lg-sw" style="background:${hailColor(3)}"></span>`, 'Est. hail swath 1″ · 1.75″ · 2.5″+') : '') +
+    (C.layers.mesh ? it(MESH_BANDS.map(v => `<span class="lg-sw" style="background:${meshColor(v)};width:.8em"></span>`).join(''), 'Radar hail (MESH) ¾″ 1″ 1½″ 2″ 2½″ 3″+') : '') +
     (C.layers.tropical ? it('<span class="lg-sw" style="background:#f59f00"></span><span class="lg-sw" style="background:#e03131"></span>', 'Wind swath 50 kt · 64 kt') + it('<span class="lg-ln dash" style="border-color:#e9eef3"></span>', 'Hurricane forecast cone') : '') +
     (C.layers.fires ? it('<span class="lg-sw" style="background:#ff6b35"></span>', 'Wildfire perimeter') : '') +
     (C.layers.shake ? it(`<span class="lg-sw" style="background:${mmiColor(5)}"></span><span class="lg-sw" style="background:${mmiColor(6)}"></span><span class="lg-sw" style="background:${mmiColor(7)}"></span>`, 'Shaking V · VI · VII+') : '') +
     (C.layers.rain ? it('<span class="lg-sw" style="background:linear-gradient(90deg,#7fcdff,#1e6eff,#ffd43b,#ff6b6b)"></span>', `Rainfall, last ${C.rainH} h (radar estimate)`) : '') +
     (C.layers.density ? it('<span class="lg-sw" style="background:linear-gradient(90deg,#14232f,#3b8bc2,#cde9ff)"></span>', 'People per mi² (county)') : '');
+}
+function meshNote(){
+  const s = W.SRC.mesh, st = srcStatus('mesh', 45, 120);
+  if (C.demo) return '<label class="sub">Demonstration cells</label>';
+  if (st === 'Current') return `<label class="sub">24-h maximum, valid ${esc(when(s.dataTime))}</label>`;
+  if (st === 'Pending') return '<label class="sub">Loading…</label>';
+  return `<label class="sub">${esc(st)}${s && s.error ? ': ' + esc(W.clip(s.error, 90)) : ''}</label>`;
 }
 function renderLayers(){
   const P = $('#kLayers'); P.hidden = !layersOpen; $('#kLayersBtn').setAttribute('aria-expanded', String(layersOpen));
@@ -1798,13 +1957,13 @@ function renderLayers(){
   const pend = (t, why) => `<div class="pend"><span>${t}</span><em>${why}</em></div>`;
   const rainSel = `<label class="sub">Rainfall period <select id="kRainH">${[24, 48, 72].map(hh => `<option value="${hh}" ${C.rainH === hh ? 'selected' : ''}>${hh} hours</option>`).join('')}</select></label>`;
   P.innerHTML = `<h4>Events</h4>${cb('labels', 'Active catastrophe events (labels)')}${cb('warnings', 'Weather watches & warnings')}${cb('forecast', 'Forecast threats (SPC outlook)')}
-    <h4>Footprints</h4>${cb('hailswath', 'Estimated hail swaths (from reports)')}${cb('surveys', 'Surveyed tornado / damage paths')}${cb('tropical', 'Hurricanes: cone, track & wind swath')}
+    <h4>Footprints</h4>${cb('mesh', 'Radar hail swaths (MRMS MESH, radar-estimated)')}${meshNote()}${cb('hailswath', 'Estimated hail swaths (from reports)')}${cb('surveys', 'Surveyed tornado / damage paths')}${cb('tropical', 'Hurricanes: cone, track & wind swath')}
     ${cb('fires', 'Wildfire perimeters')}${cb('shake', 'Earthquake shaking (ShakeMap)')}
     <h4>Public reports</h4>${cb('dmgrep', 'Reported storm damage')}${cb('hail', 'Hail reports')}${cb('tornado', 'Tornado reports')}${cb('wind', 'Wind reports')}${cb('flood', 'Flash flooding & river gauges')}${cb('winter', 'Winter storms / freeze reports')}
     <h4>Other hazards & context</h4>${cb('quakes', 'Earthquakes')}${cb('rain', 'Rainfall (radar estimate)')}${C.layers.rain ? rainSel : ''}${cb('density', 'Population density (Census)')}
     ${cb('statenames', 'State names')}${cb('radar', 'Weather radar (latest)')}${cb('counties', 'County boundaries')}${cb('states', 'State boundaries')}${cb('pins', 'My pins (private to this device)')}
     <h4>Overlay opacity</h4><input type="range" min="0.15" max="1" step="0.05" value="${C.opacity}" id="kOpacity" aria-label="Overlay opacity">
-    <h4>Not available yet</h4>${pend('Radar hail swaths (MRMS MESH)', 'Needs approved data pipeline')}${pend('Storm surge inundation', 'Later phase')}
+    <h4>Not available yet</h4>${pend('Storm surge inundation', 'Later phase')}
     ${pend('Public building footprints', 'Phase 4')}${pend('Power outages', 'Needs licensed feed')}`;
   $$('[data-l]', P).forEach(x => x.addEventListener('change', () => { C.layers[x.dataset.l] = x.checked; saveC(); applyLayers(); renderLegend(); if (x.dataset.l === 'rain') renderLayers(); }));
   const rh = $('#kRainH'); if (rh) rh.addEventListener('change', () => { C.rainH = +rh.value; saveC(); applyLayers(); renderLegend(); });
@@ -1851,20 +2010,7 @@ function renderDetail(){
     <span class="k-note">${esc(m.r.city)}${m.r.state ? ', ' + esc(m.r.state) : ''} · ${esc(when(m.t1))} · ${esc(m.r.source || '')} · ${evidenceOf(m.r)}</span>${m.r.remark ? `<div>${esc(W.clip(m.r.remark, 300))}</div>` : ''}</div>`).join('');
   const warns = e.alerts.concat(e.related).sort((a, b) => b.a.sent - a.a.sent).slice(0, 20).map(m => `<li>${esc(m.a.event)} — ${esc(m.a.sender)} · issued ${esc(when(m.a.sent))} · ${m.active ? 'in effect until ' + esc(when(m.a.expires)) : 'expired ' + esc(when(m.a.expires))}${m.a.url ? ` · <a href="${esc(m.a.url)}" target="_blank" rel="noopener">source</a>` : ''}</li>`).join('');
   const surv = e.surveys.map(m => { const p = m.f.properties || {}; return `<li>${esc(m.ef || p.efscale || 'Damage')} path · ${p.length ? (+p.length).toFixed(1) + ' mi long' : ''}${p.width ? ' · ' + Math.round(p.width) + ' yd wide' : ''}${+p.injuries ? ' · ' + p.injuries + ' injured' : ''}${+p.fatalities ? ' · ' + p.fatalities + ' killed' : ''} · ${esc(when(m.t0))}${p.comments ? '<br><span class="k-note">' + esc(W.clip(p.comments, 260)) + '</span>' : ''}</li>`; }).join('');
-  const limits = [
-    'Public information only. Geographic intersection with an event does not mean property was damaged.',
-    'Storm reports are preliminary, may contain errors or duplicates, and are not complete.',
-    e.alerts.length ? 'Warning areas show where hazards were expected, not where damage occurred.' : null,
-    e.impactArea == null && e.family !== 'outlook' ? 'No estimated or surveyed footprint for this event yet, so the impact area is N/A (warning areas are not used as impact).' : null,
-    e.footprints.some(f => f.kind === 'hail') ? 'The hail swath is estimated from public hail reports (corridors between nearby reports, widened with hail size). It is not radar-derived and will miss hail where no one reported it.' : null,
-    e.storm ? 'Wind swaths are NHC estimates of where tropical-storm and hurricane-force winds occurred, clipped to U.S. land. The forecast cone is not an impact area.' : null,
-    e.fires && e.fires.length ? 'Fire perimeters are the latest mapped perimeters from NIFC and may lag behind the actual fire.' : null,
-    e.footprints.some(f => f.kind === 'shake') ? 'The strong-shaking area is the USGS ShakeMap estimate of intensity VI or higher (damage possible), clipped to U.S. land.' : null,
-    e.population != null ? 'Population is Census ACS county totals, scaled by the share of each county inside polygon footprints (approximate).' : 'Population unavailable for this event.',
-    e.family === 'freeze' ? 'Freeze duration requires hourly temperature history (planned); minimum temperature is the current station reading.' : null,
-    e.family === 'quake' && !e.footprints.some(f => f.kind === 'shake') ? 'No strong-shaking (VI+) area from ShakeMap, so counties are those around the epicenter only.' : null,
-    !(W.dmg.ok && W.dmg.ok.lsr) && !e.demo ? 'Storm report feed currently unavailable; damage evidence could not be assessed.' : null
-  ].filter(Boolean);
+  const limits = eventLimits(e);
   const srcLinks = [
     e.alerts.length && '<a href="https://www.weather.gov/" target="_blank" rel="noopener">National Weather Service</a>',
     e.reports.length && '<a href="https://mesonet.agron.iastate.edu/lsr/" target="_blank" rel="noopener">NWS Local Storm Reports (IEM)</a>',
@@ -1874,6 +2020,7 @@ function renderDetail(){
     e.fcst.length && '<a href="https://www.spc.noaa.gov/products/outlook/" target="_blank" rel="noopener">SPC convective outlooks</a>',
     e.storm && '<a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener">National Hurricane Center</a>',
     e.fires && e.fires.length && '<a href="https://data-nifc.opendata.arcgis.com/" target="_blank" rel="noopener">NIFC wildfire perimeters</a>',
+    e.mesh && e.mesh.length && '<a href="https://www.nssl.noaa.gov/projects/mrms/" target="_blank" rel="noopener">NOAA MRMS (MESH)</a>',
     e.rivfc && e.rivfc.length && '<a href="https://water.noaa.gov/" target="_blank" rel="noopener">NWS river forecasts</a>'
   ].filter(Boolean);
   const ts = SOURCES.filter(([kk]) => W.SRC[kk] && W.SRC[kk].lastSuccess).map(([kk, n]) => `${esc(n)}: ${esc(when(W.SRC[kk].lastSuccess))}`).join(' · ');
@@ -1893,7 +2040,7 @@ function renderDetail(){
     <dl class="k-kv">${sevRows || row('Measurements', '<span class="k-note">None available yet</span>')}</dl>
     ${flags.length ? `<p>${flags.map(x => `<span class="k-tag up">${esc(x)}</span>`).join(' ')}</p>` : ''}
     <h3>Potential damage characteristics</h3>
-    <ul class="k-list2">${e.damageChars.map(p => `<li><b>${esc(DAMAGE[p].label)}:</b> potential ${esc(DAMAGE[p].dmg.join(', ').toLowerCase())}</li>`).join('')}</ul>
+    <ul class="k-list2">${e.damageChars.map(p => `<li><b>${esc(DAMAGE[p].label)}:</b> potential ${esc(dmgText(p))}</li>`).join('')}</ul>
     ${ops.length ? `<p class="k-note">Possible operational impact: ${esc(ops.join(', ').toLowerCase())}.</p>` : ''}
     <p class="k-note">Typical damage for these perils — not verified damage unless a public report below describes it.</p>
     <h3>Recommended action</h3>
@@ -1919,6 +2066,8 @@ function renderDetail(){
     <p class="k-note">${e.score == null ? 'Score withheld: physical severity unknown or too many factors missing.' : `Score ${e.score}/100 uses the factors available (${e.missing.length ? 'missing: ' + e.missing.join(', ') : 'all factors available'}).`}
       Priority reflects public catastrophe monitoring, not predicted insured losses.</p>
     ${e.overrides.length ? `<p class="k-note"><b>Override applied:</b> ${e.overrides.map(esc).join('; ')}</p>` : ''}
+    ${escalationHtml(e)}
+    ${e.alertHits && e.alertHits.length ? `<h3>CAT alert conditions met</h3><ul class="k-list2">${e.alertHits.map(h => `<li>${esc(h.text)}</li>`).join('')}</ul>` : ''}
     <h3>Supporting evidence</h3>
     ${warns ? `<p><b>Related warnings & watches (${e.alerts.length + e.related.length})</b></p><ul class="k-list2">${warns}</ul>` : ''}
     ${e.related.length ? '<p class="k-note">Nearby watches are listed for context only; they do not enlarge this event\'s counties or footprint.</p>' : ''}
@@ -1937,8 +2086,27 @@ function renderDetail(){
     <ul class="k-list2 k-note">${limits.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
     <h3>Export for Exposure Analysis</h3>
     <p class="k-note">Public event data only: counties, footprints and measurements. No pins, notes or insured information are ever included.</p>
-    <div class="k-exp"><button data-x="ev-co">Counties (CSV)</button><button data-x="ev-geo">Footprints & reports (GeoJSON)</button></div>`;
+    <div class="k-exp"><button data-x="ev-co">Counties (CSV)</button><button data-x="ev-geo">Footprints & reports (GeoJSON)</button>
+      <button data-x="ev-kml">Footprints & reports (KML)</button><button data-x="ev-pdf">Event report (PDF)</button></div>
+    <p class="k-note">CSV opens in Excel. GeoJSON and KML use WGS84 coordinates and label each shape as a warning polygon, forecast area, radar-estimated, estimated, officially surveyed or mapped footprint.</p>`;
   $$('[data-x]', B).forEach(b => b.addEventListener('click', () => doExport(b.dataset.x, e)));
+}
+function eventLimits(e){
+  return [
+    'Public information only. Geographic intersection with an event does not mean property was damaged.',
+    'Storm reports are preliminary, may contain errors or duplicates, and are not complete.',
+    e.alerts.length ? 'Warning areas show where hazards were expected, not where damage occurred.' : null,
+    e.impactArea == null && e.family !== 'outlook' ? 'No estimated or surveyed footprint for this event yet, so the impact area is N/A (warning areas are not used as impact).' : null,
+    e.footprints.some(f => f.kind === 'mesh') ? 'The radar hail swath is NOAA MRMS MESH (Maximum Estimated Size of Hail), a radar estimate of the largest hail aloft over the last 24 hours. It is radar-estimated, not confirmed ground-level hail, and often runs larger than hail found on the ground.' : null,
+    e.footprints.some(f => f.kind === 'hail') ? 'The hail swath is estimated from public hail reports (corridors between nearby reports, widened with hail size). It is not radar-derived and will miss hail where no one reported it.' : null,
+    e.storm ? 'Wind swaths are NHC estimates of where tropical-storm and hurricane-force winds occurred, clipped to U.S. land. The forecast cone is not an impact area.' : null,
+    e.fires && e.fires.length ? 'Fire perimeters are the latest mapped perimeters from NIFC and may lag behind the actual fire.' : null,
+    e.footprints.some(f => f.kind === 'shake') ? 'The strong-shaking area is the USGS ShakeMap estimate of intensity VI or higher (damage possible), clipped to U.S. land.' : null,
+    e.population != null ? 'Population is Census ACS county totals, scaled by the share of each county inside polygon footprints (approximate).' : 'Population unavailable for this event.',
+    e.family === 'freeze' ? 'Freeze duration requires hourly temperature history (planned); minimum temperature is the current station reading.' : null,
+    e.family === 'quake' && !e.footprints.some(f => f.kind === 'shake') ? 'No strong-shaking (VI+) area from ShakeMap, so counties are those around the epicenter only.' : null,
+    !(W.dmg.ok && W.dmg.ok.lsr) && !e.demo ? 'Storm report feed currently unavailable; damage evidence could not be assessed.' : null
+  ].filter(Boolean);
 }
 // ---------------------------------------------------------------- Phase 2: footprint table and exports
 function fpTable(e){
@@ -1981,13 +2149,14 @@ function eventFeatures(e){
   F2.push({type:'Feature', geometry:{type:'Point', coordinates:[cx, cy]}, properties:Object.assign({feature:'event summary', type:e.type, priority:classInfo(e.pclass || 'na')[1],
     score:e.score, confidence:e.confidence, status:e.status, states:e.states.join(' '), counties:e.counties.size, impact_area_mi2:e.impactArea, population_impact_area:e.fpPop,
     housing_units_impact_area:e.fpHu, measurements:sevSummary(e), started:iso(e.t0), updated:iso(e.upd)}, base)});
-  for (const f of e.footprints) F2.push({type:'Feature', geometry:f.geom, properties:Object.assign({feature:'footprint', footprint:f.label, basis:f.basis,
+  for (const f of e.footprints) F2.push({type:'Feature', geometry:f.geom, properties:Object.assign({feature:'footprint', footprint:f.label, basis:f.basis, footprint_class:FP_CLASS[f.kind] || f.basis,
     area_mi2:Math.round(f.areaMi*10)/10, counties:f.counties.size, population_est:f.pop != null ? Math.round(f.pop) : null, housing_units_est:f.hu != null ? Math.round(f.hu) : null}, base)});
-  for (const m of e.alerts) if (m.geom) F2.push({type:'Feature', geometry:m.geom, properties:Object.assign({feature:'official warning area (not impact)', product:m.a.event,
+  for (const m of e.alerts) if (m.geom) F2.push({type:'Feature', geometry:m.geom, properties:Object.assign({feature:'official warning area (not impact)', footprint_class:'Official warning polygon (not impact)', product:m.a.event,
     issued:iso(m.a.sent), expires:iso(m.a.expires)}, base)});
   for (const m of e.reports) F2.push({type:'Feature', geometry:{type:'Point', coordinates:[m.lon, m.lat]}, properties:Object.assign({feature:'public storm report',
     report_type:m.r.type, magnitude:m.r.mag, unit:m.r.unit, describes_damage:!!m.damage, city:m.r.city, state:m.r.state, time:iso(m.t1), remark:W.clip(m.r.remark, 400)}, base)});
-  for (const m of e.surveys) F2.push({type:'Feature', geometry:m.geom, properties:Object.assign({feature:'NWS damage survey', rating:m.ef || '', date:iso(m.t0)}, base)});
+  for (const m of e.surveys) F2.push({type:'Feature', geometry:m.geom, properties:Object.assign({feature:'NWS damage survey', footprint_class:'Officially surveyed footprint', rating:m.ef || '', date:iso(m.t0)}, base)});
+  for (const m of e.fcst) F2.push({type:'Feature', geometry:m.geom, properties:Object.assign({feature:'forecast area (SPC outlook)', footprint_class:'Forecast area', outlook_day:m.day, category:m.cat}, base)});
   for (const m of e.fires || []) F2.push({type:'Feature', geometry:{type:'Point', coordinates:[(m.bbox[0] + m.bbox[2])/2, (m.bbox[1] + m.bbox[3])/2]},
     properties:Object.assign({feature:'wildfire incident', fire:m.fire.name, acres:m.fire.acres, contained_pct:m.fire.contained}, base)});
   return F2;
@@ -2003,6 +2172,14 @@ function doExport(kind, e){
     });
     download(`cat-event-${e.id}-counties-${stamp()}.csv`, toCSV(['event_id', 'event_name', 'county_fips', 'county', 'state', 'county_area_mi2', 'intersect_area_mi2', 'pct_of_county',
       'county_population', 'population_in_area_est', 'county_housing_units', 'housing_units_in_area_est', 'impact_footprint_area_mi2', 'max_shaking', 'basis', 'demonstration'], rows), 'text/csv');
+  } else if (kind === 'ev-kml' && e){
+    download(`cat-event-${e.id}-${stamp()}.kml`, eventKml(e), 'application/vnd.google-earth.kml+xml');
+  } else if (kind === 'ev-pdf' && e){
+    download(`cat-event-${e.id}-${stamp()}.pdf`, eventPdf(e), 'application/pdf');
+  } else if (kind === 'events-kml'){
+    download(`cat-events-${tagName()}.kml`, listKml(list), 'application/vnd.google-earth.kml+xml');
+  } else if (kind === 'brief-pdf'){
+    download(`cat-briefing-${tagName()}.pdf`, briefingPdf(buildBriefing()), 'application/pdf');
   } else if (kind === 'ev-geo' && e){
     download(`cat-event-${e.id}-${stamp()}.geojson`, JSON.stringify({type:'FeatureCollection', name:e.name, generated:new Date().toISOString(), notice:NOTICE,
       features:eventFeatures(e)}), 'application/geo+json');
@@ -2032,7 +2209,8 @@ function openExport(){
   const n = filtered().length;
   openModal('Export', `<p class="k-note">Exports the ${n} event${n === 1 ? '' : 's'} currently listed (${esc(periodLabel(C.period).toLowerCase())}${activeFilters().length ? ', filtered: ' + esc(activeFilters().join(', ')) : ''}).
     Public data only. Text that a spreadsheet could treat as a formula is neutralized. ${C.demo ? '<b>Demonstration mode: files are marked DEMO.</b>' : ''}</p>
-    <div class="k-exp"><button data-x="events-csv">Events (CSV)</button><button data-x="counties-csv">Counties of concern (CSV)</button><button data-x="events-geo">Events & footprints (GeoJSON)</button></div>
+    <div class="k-exp"><button data-x="events-csv">Events (CSV)</button><button data-x="counties-csv">Counties of concern (CSV)</button><button data-x="events-geo">Events & footprints (GeoJSON)</button>
+      <button data-x="events-kml">Events & footprints (KML)</button><button data-x="brief-pdf">Daily briefing (PDF)</button></div>
     <p class="k-note">To export one event's counties for exposure analysis, open the event and use the buttons at the bottom of its detail panel.</p>`);
   $$('#kMBody [data-x]').forEach(b => b.addEventListener('click', () => doExport(b.dataset.x)));
 }
@@ -2058,7 +2236,7 @@ function onMapClick(ev){
   lastInteract = Date.now();
   const m = W.map, p = ev.point, pad = 10*W.S;
   const box = [[p.x - pad, p.y - pad], [p.x + pad, p.y + pad]];
-  const layers = ['cat-rep-dot', 'cat-eq-dot', 'cat-trop-pt', 'cat-label', 'cat-obsfp-line', 'cat-obsfp-fill', 'cat-fp-tor', 'cat-fp-hail', 'cat-fire-fill', 'cat-fp-wind', 'cat-shake-fill',
+  const layers = ['cat-rep-dot', 'cat-eq-dot', 'cat-trop-pt', 'cat-label', 'cat-obsfp-line', 'cat-obsfp-fill', 'cat-fp-tor', 'cat-fp-hail', 'cat-mesh-fill', 'cat-fire-fill', 'cat-fp-wind', 'cat-shake-fill',
     'cat-warn-fill', 'cat-evcounty-fill', 'cat-trop-cone', 'cat-fcst-fill'].filter(id => m.getLayer(id) && m.getLayoutProperty(id, 'visibility') !== 'none');
   const hit = m.queryRenderedFeatures(box, {layers}).find(f => f.properties.eid);
   if (hit && hit.properties.eid){ select(hit.properties.eid, false); return; }
@@ -2101,8 +2279,9 @@ function openArea(){
   openModal('Estimated impact area', `<p><b>${M.impact == null ? 'N/A' : fmtN(M.impact) + ' mi²'}</b> — union of estimated or officially surveyed damage footprints, without double-counting overlaps.</p>
     <p class="k-note">This deliberately excludes warning and forecast areas, which show where hazards were expected rather than where damage occurred.
     ${M.warned ? `For reference, active and recent warning polygons cover about ${fmtN(M.warned)} mi².` : ''}</p>
-    <p class="k-note">Footprints counted: NWS-surveyed tornado and damage paths, estimated hail swaths built from public hail reports, mapped wildfire perimeters,
-    NHC tropical wind swaths (50 kt+) and USGS ShakeMap strong-shaking areas (VI+), each clipped to U.S. land. Radar (MRMS) hail swaths need an approved data pipeline and are not used yet.
+    <p class="k-note">Footprints counted: NWS-surveyed tornado and damage paths, radar-estimated hail swaths of 1″ or more (NOAA MRMS MESH), hail swaths estimated from
+    public hail reports (only where no radar swath is available), mapped wildfire perimeters, NHC tropical wind swaths (50 kt+) and USGS ShakeMap strong-shaking areas (VI+),
+    each clipped to U.S. land.
     When no footprint exists the card shows N/A rather than an estimate.</p>
     ${M.impactBy ? `<table class="k-tbl"><thead><tr><th>Footprint type</th><th class="n">Area mi²</th><th class="n">Events</th></tr></thead><tbody>${Object.entries(M.impactBy).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${fmtMi(v.a)}</td><td class="n">${v.n}</td></tr>`).join('')}</tbody></table>` : ''}`);
 }
@@ -2124,8 +2303,8 @@ function openCounty(c){
   $$('#kMBody [data-go]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); closeModal(); select(a.dataset.go, true); }));
 }
 function openSources(){
-  const rows = SOURCES.map(([k, n, host, mins]) => {
-    const s = W.SRC[k] || {}, st = srcStatus(k, mins);
+  const rows = SOURCES.map(([k, n, host, mins, dm]) => {
+    const s = W.SRC[k] || {}, st = srcStatus(k, mins, dm);
     return `<tr><td>${esc(n)}<div class="k-note">${esc(host)}</div></td><td class="k-stat ${st}">${st}</td><td>${esc(when(s.lastAttempt))}</td><td>${esc(when(s.lastSuccess))}</td>
       <td>${esc(when(s.dataTime))}</td><td>${st === 'Cached' ? 'Yes' : st === 'Current' || st === 'Delayed' ? 'No' : '—'}</td><td class="k-note">${esc(s.error || '')}</td></tr>`;
   }).join('');
@@ -2140,11 +2319,13 @@ function openSources(){
 function openMore(){
   openModal('Controls', `<div style="display:grid;gap:.6em">
     <p class="k-note">${esc($('#kRefreshed').textContent)} · ${esc($('#kStatusTxt').textContent)}</p>
+    <button data-a="changes">What's Changed</button><button data-a="alerts">CAT alerts</button><button data-a="brief">Daily briefing</button><button data-a="hist">Event history</button>
     <button data-a="status">Data source status</button><button data-a="refresh">Refresh now</button><button data-a="export">Export events</button>
     <button data-a="present">Presentation mode</button><button data-a="settings">Settings</button></div>`);
   $$('#kMBody [data-a]').forEach(b => b.addEventListener('click', () => {
     const a = b.dataset.a; closeModal();
-    if (a === 'export') openExport(); else if (a === 'status') openSources(); else if (a === 'refresh') refreshAll(false); else if (a === 'present') togglePresent(); else openSettings();
+    if (a === 'changes') openChanges(); else if (a === 'alerts') openAlerts(); else if (a === 'brief') openBriefing(); else if (a === 'hist') openHistory();
+    else if (a === 'export') openExport(); else if (a === 'status') openSources(); else if (a === 'refresh') refreshAll(false); else if (a === 'present') togglePresent(); else openSettings();
   }));
 }
 function openSettings(){
@@ -2158,7 +2339,7 @@ function openSettings(){
     <span>Cycle through significant events</span><input type="checkbox" id="sCycle" ${C.cycle ? 'checked' : ''}>
     <span>Seconds per event</span><input type="number" id="sCycleSec" min="8" max="120" value="${C.cycleSec}">
     <span>Resume after inactivity (seconds)</span><input type="number" id="sResume" min="15" max="600" value="${C.resumeSec}">
-    <span>Sound for new Critical events</span><input type="checkbox" id="sChime" ${C.chime ? 'checked' : ''}>
+    <span>Alert sounds, thresholds and quiet hours</span><button id="sAlerts" type="button">CAT alert settings</button>
     <span>Night dimming (10 PM – 6 AM)</span><input type="checkbox" id="sNight" ${C.night ? 'checked' : ''}>
     <label class="full" style="margin-top:.6em"><b>Testing</b></label>
     <span>Show demonstration data (clearly labeled, replaces live events)</span><input type="checkbox" id="sDemo" ${C.demo ? 'checked' : ''}>
@@ -2168,15 +2349,23 @@ function openSettings(){
       .map(([k, n]) => `<span>${n} weight (%)</span><input type="number" class="sw8" data-w="${k}" min="0" max="100" value="${w[k]}" disabled>`).join('')}
     ${[['crit', 'Critical at or above'], ['high', 'High at or above'], ['elev', 'Elevated at or above']].map(([k, n]) => `<span>${n}</span><input type="number" class="sw8" data-t="${k}" min="1" max="100" value="${t[k]}" disabled>`).join('')}
     <span class="full"><button id="sReset" disabled>Reset scoring to defaults</button></span>
+    <label class="full" style="margin-top:.6em"><b>Event history on this device</b></label>
+    <span>Remove all recorded events, alerts and the review point from this device</span><button id="sClearHist" type="button">Clear history</button>
     <p class="full k-note">Location tools are for public geographic monitoring only. Do not enter confidential insured information. Pins stay on this device and are never included in CAT data.</p>
     <span class="full" style="display:flex;gap:.5em;justify-content:flex-end"><button id="sSave" class="on">Save</button></span></div>`);
   $('#sStart').value = C.startView; $('#sTheme').value = C.theme;
+  $('#sAlerts').addEventListener('click', openAlertSettings);
+  $('#sClearHist').addEventListener('click', () => {
+    if (!confirmTwice($('#sClearHist'))) return;
+    for (const k of [H_KEY, RV_KEY, AS_KEY, LOG_KEY]) try { localStorage.removeItem(k); } catch (e) {}
+    HIST = null; alertLog = null; trackReady = false; closeModal(); infoToast('Event history cleared on this device'); rebuild();
+  });
   $('#sUnlock').addEventListener('change', e => $$('#kMBody .sw8, #sReset').forEach(x => x.disabled = !e.target.checked));
   $('#sReset').addEventListener('click', () => { $$('#kMBody [data-w]').forEach(x => x.value = DEFAULTS.weights[x.dataset.w]); $$('#kMBody [data-t]').forEach(x => x.value = DEFAULTS.thresholds[x.dataset.t]); });
   $('#sSave').addEventListener('click', () => {
     C.startView = $('#sStart').value; C.theme = $('#sTheme').value; C.clock = $('#sClock').checked;
     C.cycle = $('#sCycle').checked; C.cycleSec = clamp(+$('#sCycleSec').value || 20, 8, 120); C.resumeSec = clamp(+$('#sResume').value || 60, 15, 600);
-    C.chime = $('#sChime').checked; C.night = $('#sNight').checked;
+    C.night = $('#sNight').checked;
     const demoWas = C.demo; C.demo = $('#sDemo').checked;
     if ($('#sUnlock').checked){
       $$('#kMBody [data-w]').forEach(x => C.weights[x.dataset.w] = clamp(+x.value || 0, 0, 100));
@@ -2184,9 +2373,16 @@ function openSettings(){
       if (th.crit > th.high && th.high > th.elev) C.thresholds = th;
     }
     saveC(); applyTheme(); closeModal();
-    if (demoWas !== C.demo){ selId = null; detailOpen = false; $('#kDetail').hidden = true; EVENTS = []; lastBuild = 0; }
+    if (demoWas !== C.demo){ selId = null; detailOpen = false; $('#kDetail').hidden = true; EVENTS = []; lastBuild = 0; trackReady = false; alertLog = null; }
     rebuild();
   });
+}
+// two-step confirmation without a browser dialog (dialogs block the board's WebView)
+function confirmTwice(btn){
+  if (btn.dataset.armed === '1') return true;
+  btn.dataset.armed = '1'; const t = btn.textContent; btn.textContent = 'Tap again to confirm';
+  setTimeout(() => { btn.dataset.armed = ''; btn.textContent = t; }, 4000);
+  return false;
 }
 function applyTheme(){ document.body.classList.toggle('cat-light', C.theme === 'light'); }
 
@@ -2218,15 +2414,871 @@ function cycleStep(){
   cycleNext = now + C.cycleSec*1000;
   render();
 }
-let toastTimer = null;
-function notifyCritical(e){
-  const t = document.createElement('div'); t.className = 'k-toast'; t.setAttribute('role', 'alert');
-  t.textContent = `New Critical event: ${e.name}`; document.body.appendChild(t);
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), 12000);
-  if (C.chime) try {
-    const ac = new (window.AudioContext || window.webkitAudioContext)(), o = ac.createOscillator(), g = ac.createGain();
-    o.frequency.value = 880; g.gain.value = .08; o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + .35);
+// ================================================================ Phase 3: monitoring automation and reporting
+// Everything here is kept on this device (localStorage). Demonstration data is handled in memory only and never recorded.
+const RANK = k => ['mon', 'elev', 'high', 'crit'].indexOf(k);
+const PNAME = k => classInfo(k || 'na')[1];
+const MEM = {};
+const pstore = {
+  get(k, d){ return C.demo ? (k in MEM ? MEM[k] : d) : store.get(k, d); },
+  set(k, v){ if (C.demo) MEM[k] = v; else store.set(k, v); }
+};
+const quietNow = (on, from, to) => { if (!on) return false; const h = new Date().getHours(); return from > to ? (h >= from || h < to) : (h >= from && h < to); };
+let periodChangedAt = 0;
+
+// ---------------------------------------------------------------- historical event register (per device)
+// One record per event, keyed by its Weather Wall reference. When regrouping gives an event a new reference (for example after
+// new reports arrive), the new reference is linked to the existing record when the two overlap in place, time and peril.
+const H_KEY = 'cat.hist.v1', H_MAX = 1500, H_DAYS = 400;
+let HIST = null;
+const HIST_DEMO = {v:1, since:Date.now(), ev:{}, al:{}};
+function hist(){
+  if (C.demo) return HIST_DEMO;
+  if (!HIST){ HIST = store.get(H_KEY, null); if (!HIST || !HIST.ev) HIST = {v:1, since:Date.now(), ev:{}, al:{}}; if (!HIST.al) HIST.al = {}; }
+  return HIST;
+}
+let histSaved = 0;
+function saveHist(force){
+  if (C.demo || !HIST) return;
+  const now = Date.now();
+  if (!force && now - histSaved < 60000) return;
+  histSaved = now;
+  const ev = HIST.ev;
+  for (const [k, r] of Object.entries(ev)) if (now - r.last > H_DAYS*86400000) delete ev[k];
+  const ids = Object.keys(ev);
+  if (ids.length > H_MAX){
+    ids.sort((a, b) => RANK(ev[a].peak.c) - RANK(ev[b].peak.c) || ev[a].last - ev[b].last);
+    for (const k of ids.slice(0, ids.length - H_MAX)) delete ev[k];
+  }
+  for (const [a, r] of Object.entries(HIST.al)) if (!ev[r]) delete HIST.al[a];
+  const tries = [
+    () => {},
+    () => { for (const r of Object.values(ev)) if (now - r.last > 30*86400000) delete r.fp; },
+    () => { for (const r of Object.values(ev)) if (RANK(r.peak.c) < 2) delete r.fp; },
+    () => { for (const r of Object.values(ev)){ delete r.fp; r.pts = r.pts.slice(-24); } },
+    () => { for (const r of Object.values(ev)) r.co = (r.co || []).slice(0, 60); }
+  ];
+  for (const t of tries){
+    t();
+    try { localStorage.setItem(H_KEY, JSON.stringify(HIST)); HIST.bytes = null; return; } catch (e) {}
+  }
+}
+const simpGeom = g => {          // small copy of a footprint for the register: 0.01° rounding, at most 80 points per ring
+  const ring = r => { const k = Math.max(1, Math.ceil(r.length/80)), out = []; for (let i = 0; i < r.length; i += k) out.push([Math.round(r[i][0]*100)/100, Math.round(r[i][1]*100)/100]);
+    const a = out[0], b = out[out.length - 1]; if (a[0] !== b[0] || a[1] !== b[1]) out.push(a.slice()); return out.length >= 4 ? out : null; };
+  const polys = polysOf(g).slice(0, 12).map(p => [ring(p[0])]).filter(p => p[0]);
+  if (polys.length) return {type:'MultiPolygon', coordinates:polys};
+  if (g && /LineString/.test(g.type)){ const ls = g.type === 'LineString' ? [g.coordinates] : g.coordinates;
+    return {type:'MultiLineString', coordinates:ls.slice(0, 12).map(l => l.filter((_, i) => i % Math.max(1, Math.ceil(l.length/80)) === 0 || i === l.length - 1).map(c => [Math.round(c[0]*100)/100, Math.round(c[1]*100)/100]))}; }
+  return null;
+};
+const FP_CLASS = {mesh:'Radar-estimated footprint', hail:'Estimated footprint (from public reports)', tornado:'Officially surveyed footprint', damage:'Officially surveyed footprint',
+  fire:'Mapped perimeter (NIFC)', hwind50:'Estimated footprint (NHC wind swath)', hwind64:'Estimated footprint (NHC wind swath)', shake:'Estimated footprint (USGS ShakeMap)'};
+function maxima(e){
+  const S = e.sev, v = x => x && x.v != null && !isNaN(+x.v) ? +x.v : null;
+  return {hail:S.hail && !/Warned/.test(S.hail.ev) ? v(S.hail) : null, mesh:v(S.mesh), gust:S.gust && !/Warned/.test(S.gust.ev) ? v(S.gust) : null,
+    ef:S.ef ? (S.ef.v === 'EFU' ? 0 : +S.ef.v.slice(2)) : null, rain:v(S.rain), snow:v(S.snow), ice:v(S.ice), mag:S.mag ? +S.mag.v : null,
+    mmi:S.mmi ? S.mmi.raw : null, kt:S.tcWind ? S.tcWind.kt : null};
+}
+function snapshotOf(e){
+  return {s:e.score, c:e.pclass || null, n:e.counties.size, a:e.impactArea != null ? Math.round(e.impactArea) : null, d:e.damageReports.length, r:e.reports.length,
+    em:e.sev.emergency || '', ac:e.fires && e.fires.length ? Math.round(e.fires.reduce((a, m) => a + m.fire.acres, 0)) : null, tc:e.storm ? e.storm.cat : null,
+    st:e.status, mx:maxima(e), p:C.period};
+}
+const bboxIoU = (a, b) => {
+  const iw = Math.min(a[2], b[2]) - Math.max(a[0], b[0]), ih = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+  const ar = x => Math.max(1e-4, (x[2] - x[0]))*Math.max(1e-4, (x[3] - x[1]));
+  if (iw < 0 || ih < 0) return 0;
+  return Math.max(1e-8, iw)*Math.max(1e-8, ih)/Math.min(ar(a), ar(b));    // overlap as a share of the smaller box
+};
+function matchRecord(Hh, e, used, now){
+  let best = null, bs = 0;
+  for (const r of Object.values(Hh.ev)){
+    if (used.has(r.id) || r.family !== e.family || now - r.last > 72*3600000 || !r.bbox) continue;
+    if (Math.abs(r.t0 - e.t0) > 36*3600000 && !(e.t0 <= r.last + 6*3600000 && r.t0 <= e.t1 + 6*3600000)) continue;
+    const o = bboxIoU(r.bbox, e.bbox), gap = bboxGap(r.bbox, e.bbox);
+    const point = (x) => x[2] - x[0] < 1e-6 && x[3] - x[1] < 1e-6;
+    const sc = o > 0.01 ? o : (point(r.bbox) || point(e.bbox) || o > 0) && gap < 0.05 ? 0.5 : gap < 0.2 ? 0.2 - gap : 0;   // point events (a quake, a single report) match in place
+    if (sc >= 0.3 && sc > bs){ bs = sc; best = r; }
+  }
+  return best ? best.id : null;
+}
+function escalationReasons(rec, snap, now){
+  const why = [], cur = rec.cur;
+  if (!cur || cur.p !== snap.p) return why;
+  if (snap.c && cur.c && RANK(snap.c) > RANK(cur.c)) why.push(`Priority rose from ${PNAME(cur.c)} to ${PNAME(snap.c)}`);
+  if (snap.em && !cur.em) why.push(snap.em === 'tornado' ? 'Tornado emergency or catastrophic tornado threat issued' : 'Flash flood emergency or catastrophic flood threat issued');
+  if (snap.tc != null && cur.tc != null && snap.tc > cur.tc) why.push(`Hurricane strengthened to Category ${snap.tc}`);
+  const mx = snap.mx, om = cur.mx || {};
+  if (mx.hail != null && (om.hail == null ? mx.hail >= 1.75 : mx.hail >= om.hail + 0.5)) why.push(`Larger hail reported: ${mx.hail}″`);
+  if (mx.gust != null && (om.gust == null ? mx.gust >= 75 : mx.gust >= om.gust + 10)) why.push(`Stronger wind gust reported: ${mx.gust} mph`);
+  if (mx.ef != null && (om.ef == null || mx.ef > om.ef)) why.push(`Tornado rated EF${mx.ef} by survey`);
+  // gradual growth is measured against the state about three hours earlier (same monitoring period only)
+  const ref = (rec.pts || []).find(p => p[0] >= now - 3*3600000 && p[7] === snap.p);
+  if (ref && now - ref[0] > 15*60000){
+    const mins = Math.round((now - ref[0])/60000), span = mins < 90 ? mins + ' min' : Math.round(mins/60) + ' h';
+    if (snap.s != null && ref[1] != null && snap.s - ref[1] >= 10) why.push(`Score up ${snap.s - ref[1]} points in ${span}`);
+    if (snap.a != null && (ref[4] == null ? snap.a >= 25 : snap.a >= ref[4]*1.25 && snap.a - ref[4] >= 20)) why.push(ref[4] == null ? `New estimated footprint (${fmtN(snap.a)} mi²)` : `Footprint grew ${Math.round((snap.a/ref[4] - 1)*100)}% to ${fmtN(snap.a)} mi²`);
+    if (snap.n - ref[3] >= 3 && snap.n >= ref[3]*1.25) why.push(`${snap.n - ref[3]} more counties of concern`);
+    if (snap.d - ref[5] >= 3) why.push(`${snap.d - ref[5]} new damage reports`);
+    if (snap.ac != null && ref[6] != null && snap.ac >= ref[6]*1.2 && snap.ac - ref[6] >= 500) why.push(`Fire grew to ${fmtN(snap.ac)} acres`);
+  }
+  return why;
+}
+// Called after every engine run with the freshly assessed events
+function trackEvents(evs, now, firstBuild){
+  const Hh = hist(), used = new Set();
+  // the period just changed or a period's data is still loading: record a baseline only, never flag escalation
+  const settle = now - periodChangedAt < 90000 || W.dmgLoading || W.dmgHours !== C.period;
+  const order = evs.filter(e => e.family !== 'outlook').sort((a, b) => (Hh.ev[b.id] || Hh.al[b.id] ? 1 : 0) - (Hh.ev[a.id] || Hh.al[a.id] ? 1 : 0));
+  for (const e of order){
+    let rid = Hh.ev[e.id] ? e.id : Hh.al[e.id] && Hh.ev[Hh.al[e.id]] ? Hh.al[e.id] : null;
+    if (rid && used.has(rid)) rid = null;
+    if (!rid) rid = matchRecord(Hh, e, used, now);
+    let rec = rid && Hh.ev[rid], fresh = false;
+    if (!rec){ rid = e.id; rec = Hh.ev[rid] = {id:rid, first:now, t0:e.t0, pts:[], peak:{s:null, c:null, t:now}}; fresh = true; }
+    else if (rid !== e.id) Hh.al[e.id] = rid;
+    used.add(rid);
+    const snap = snapshotOf(e);
+    if (settle || firstBuild) snap.p = -1;              // a baseline that later states are never compared against
+    if (!fresh && !settle && !firstBuild){
+      const why = escalationReasons(rec, snap, now);
+      if (why.length){       // newer reasons replace older ones of the same kind ("8 new damage reports" replaces "5 new damage reports")
+        const kind = x => x.replace(/ in [\d.]+ (min|h)$/, '').replace(/[\d.,″"]+/g, '#'), seen = new Set(why.map(kind));
+        const older = rec.esc && now - rec.esc.t < 3*3600000 ? rec.esc.why.filter(x => !seen.has(kind(x))) : [];
+        rec.esc = {t:now, why:why.concat(older).slice(0, 6)};
+      }
+    }
+    Object.assign(rec, {name:e.name, type:e.type, family:e.family, region:e.region, states:e.states.slice(0, 20), t0:Math.min(rec.t0 || e.t0, e.t0), upd:e.upd, last:now,
+      status:e.status, stage:Math.max(rec.stage || 0, e.historical ? 0 : e.stage), bbox:rec.bbox ? bboxUnion(rec.bbox, e.bbox).map(v => Math.round(v*1000)/1000) : e.bbox.map(v => Math.round(v*1000)/1000),
+      sevTxt:sevSummary(e), dmgChars:e.damageChars, co:[...new Set((rec.co || []).concat([...e.counties.keys()]))].slice(0, 400),
+      area:e.impactArea != null ? Math.max(rec.area || 0, Math.round(e.impactArea)) : rec.area ?? null, pop:e.fpPop ?? e.population ?? rec.pop ?? null,
+      dmg:Math.max(rec.dmg || 0, e.damageReports.length), rep:Math.max(rec.rep || 0, e.reports.length), warn:Math.max(rec.warn || 0, e.alerts.length),
+      sources:[...new Set(e.members.map(m => m.src).concat(rec.sources || []))], cur:snap});
+    if (e.score != null && (rec.peak.s == null || e.score > rec.peak.s)) rec.peak = {s:e.score, c:e.pclass, t:now};
+    if (e.pclass && RANK(e.pclass) > RANK(rec.peak.c)) rec.peak.c = e.pclass;
+    // timeline: [time, score, class rank, counties, impact area, damage reports, fire acres, period]
+    const pt = [now, snap.s, RANK(snap.c), snap.n, snap.a, snap.d, snap.ac, snap.p], last = rec.pts[rec.pts.length - 1];
+    if (!last || now - last[0] > 20*60000 || last.slice(1).join() !== pt.slice(1).join()){
+      if (last && now - last[0] < 5*60000) rec.pts[rec.pts.length - 1] = pt; else rec.pts.push(pt);
+      rec.pts = rec.pts.filter((p, i, a) => now - p[0] < 48*3600000 || i === a.length - 1 || Math.floor(p[0]/10800000) !== Math.floor((a[i + 1] || [0])[0]/10800000)).slice(-120);
+    }
+    const fpKey = e.footprints.map(f => f.key).join('|') + '#' + e.alerts.length;
+    if (rec.fpKey !== fpKey){
+      rec.fpKey = fpKey;
+      rec.fp = e.footprints.map(f => ({k:f.kind, l:f.label, b:f.basis, g:simpGeom(f.geom)})).filter(f => f.g)
+        .concat(e.alerts.filter(m => m.geom && m.kind === 'warning').slice(0, 8).map(m => ({k:'warning', l:m.a.event, b:'Official warning polygon (not impact)', g:simpGeom(m.geom)})).filter(f => f.g));
+    }
+    e.rec = rec; e.recId = rid;
+    e.escalated = !!(rec.esc && now - rec.esc.t < 3*3600000); e.escWhy = e.escalated ? rec.esc.why : [];
+    e.isNew = !firstBuild && now - rec.first < 30*60000 || (fresh && !firstBuild);
+  }
+  saveHist();
+}
+
+// ---------------------------------------------------------------- What's Changed (since the last review on this device)
+const RV_KEY = 'cat.review.v1';
+function reviewEntry(e){
+  return Object.assign(snapshotOf(e), {nm:e.name, al:e.alerts.filter(m => m.kind === 'warning').map(m => m.a.id).slice(0, 120), cf:[...e.counties.keys()].slice(0, 400)});
+}
+function ensureReview(){
+  let R = pstore.get(RV_KEY, null);
+  if (!R || !R.ev){
+    if (!trackReady) return null;      // wait until every core feed has answered before setting the first baseline
+    R = {t:Date.now(), first:true, ev:{}};
+    for (const e of EVENTS) if (e.recId) R.ev[e.recId] = reviewEntry(e);
+    pstore.set(RV_KEY, R);
+  }
+  return R;
+}
+const sigEvent = e => e.pclass === 'crit' || e.pclass === 'high' || e.pclass === 'elev' || e.alerts.some(m => m.kind === 'warning' && m.active);
+function computeChanges(){
+  const R = ensureReview(); if (!R) return null;
+  const out = [], byRec = new Map(EVENTS.filter(e => e.recId).map(e => [e.recId, e]));
+  const add = (kind, e, text, extra) => out.push(Object.assign({kind, rec:e ? e.recId : null, eid:e ? e.id : null, name:e ? e.name : '', cls:e ? e.pclass : null, text, t:e ? e.upd : Date.now()}, extra));
+  const lbl = {hail:['Hail', '″'], mesh:['Radar-estimated hail', '″'], gust:['Wind gust', ' mph'], rain:['Rainfall', '″'], snow:['Snow', '″'], ice:['Ice', '″'], mag:['Magnitude', ''], kt:['Sustained wind', ' kt']};
+  for (const e of EVENTS){
+    if (!e.recId) continue;
+    const o = R.ev[e.recId];
+    if (!o || o.gone){
+      if (sigEvent(e) && e.rec.first > R.t) add('new', e, `New ${PNAME(e.pclass).toLowerCase()} event: ${e.type}${e.score != null ? ' · score ' + e.score : ''}`);
+      continue;
+    }
+    const n = reviewEntry(e);
+    const newWarn = e.alerts.filter(m => m.kind === 'warning' && !o.al.includes(m.a.id));
+    if (newWarn.length) add('warn', e, `${newWarn.length} new warning${newWarn.length > 1 ? 's' : ''}: ${[...new Set(newWarn.map(m => m.a.event))].join(', ')}`);
+    const sv = [];
+    for (const [k, [name, u]] of Object.entries(lbl)){ const a = o.mx && o.mx[k], b = n.mx[k]; if (b != null && (a == null || b > a)) sv.push(`${name} ${a != null ? a + u + ' → ' : ''}${b}${u}`); }
+    if (n.mx.ef != null && (o.mx.ef == null || n.mx.ef > o.mx.ef)) sv.push(`Tornado rated EF${n.mx.ef}`);
+    if (n.em && !o.em) sv.unshift(n.em === 'tornado' ? 'Tornado emergency' : 'Flash flood emergency');
+    if (sv.length) add('sev', e, 'Severity increased: ' + sv.join(' · '));
+    if (n.a != null && (o.a == null ? n.a >= 5 : n.a >= o.a*1.1 && n.a - o.a >= 5)) add('area', e, `Footprint expanded: ${o.a != null ? fmtN(o.a) + ' → ' : ''}${fmtN(n.a)} mi²`);
+    if (n.d > o.d) add('dmg', e, `${n.d - o.d} new damage report${n.d - o.d > 1 ? 's' : ''} (${n.d} total)`);
+    const newCo = n.cf.filter(f => !o.cf.includes(f));
+    if (newCo.length) add('county', e, `${newCo.length} new count${newCo.length > 1 ? 'ies' : 'y'} of concern: ${newCo.slice(0, 6).map(f => { const c = CO.byFips.get(f); return c ? c.name + ' ' + c.st : f; }).join(', ')}${newCo.length > 6 ? ` and ${newCo.length - 6} more` : ''}`);
+    if (n.c !== o.c || (n.s != null && o.s != null && Math.abs(n.s - o.s) >= 8))
+      add('prio', e, `Priority ${o.c ? PNAME(o.c) + (o.s != null ? ' ' + o.s : '') : 'unscored'} → ${n.c ? PNAME(n.c) + (n.s != null ? ' ' + n.s : '') : 'unscored'}`, {up:RANK(n.c) > RANK(o.c) || (n.s || 0) > (o.s || 0)});
+    if ((o.st === 'Active' || o.st === 'Recent') && (e.status === 'Ended' || e.status === 'Historical')) add('sub', e, `Subsided: now ${e.status.toLowerCase()}`);
+  }
+  // events in the review snapshot that are no longer listed, and significant events that began and ended since the review
+  const Hh = hist();
+  for (const [rid, o] of Object.entries(R.ev)){
+    if (o.gone || byRec.has(rid)) continue;
+    const r = Hh.ev[rid];
+    if (o.st === 'Active' || o.st === 'Recent' || o.st === 'Forecast')
+      out.push({kind:'sub', rec:rid, eid:null, name:(r && r.name) || o.nm, cls:o.c, text:'Subsided: no longer in the current monitoring period or feeds', t:(r && r.last) || R.t});
+  }
+  for (const r of Object.values(Hh.ev)){
+    if (r.first <= R.t || byRec.has(r.id) || R.ev[r.id] || RANK(r.peak.c) < 1) continue;
+    out.push({kind:'new', rec:r.id, eid:null, name:r.name, cls:r.peak.c, text:`New event since your last review, now ended (peak ${PNAME(r.peak.c)}${r.peak.s != null ? ' ' + r.peak.s : ''})`, t:r.last});
+  }
+  return {since:R.t, first:!!R.first, items:out, events:new Set(out.map(x => x.rec)).size};
+}
+function markReviewed(rid){
+  const R = ensureReview(); if (!R) return;
+  if (rid == null){
+    const N = {t:Date.now(), ev:{}};
+    for (const e of EVENTS) if (e.recId) N.ev[e.recId] = reviewEntry(e);
+    pstore.set(RV_KEY, N);
+  } else {
+    const e = EVENTS.find(x => x.recId === rid);
+    R.ev[rid] = e ? reviewEntry(e) : Object.assign({}, R.ev[rid] || {}, {gone:true});
+    delete R.first; pstore.set(RV_KEY, R);
+  }
+  renderBadges();
+}
+const CH_LABEL = {new:['New event', '✚'], warn:['New warnings', '⚠'], sev:['Severity up', '▲'], area:['Footprint expanded', '⬈'], dmg:['New damage reports', '✱'],
+  county:['New counties', '⊕'], prio:['Priority change', '◆'], sub:['Subsided', '▽']};
+function openChanges(){
+  const ch = computeChanges();
+  if (!ch){ openModal("What's Changed", '<p class="k-empty">Waiting for the first data refresh before setting a review baseline.</p>'); return; }
+  const groups = new Map();
+  for (const it of ch.items) (groups.get(it.rec) || groups.set(it.rec, []).get(it.rec)).push(it);
+  const order = [...groups.entries()].sort((a, b) => RANK(b[1][0].cls) - RANK(a[1][0].cls) || b[1].length - a[1].length);
+  const html = order.map(([rid, items]) => {
+    const it0 = items[0], [k, , glyph] = classInfo(it0.cls || 'na');
+    return `<div class="k-chg pc-${k}"><div class="hd"><span class="k-badge">${glyph} ${esc(PNAME(it0.cls))}</span>
+      ${it0.eid ? `<a href="#" data-go="${esc(it0.eid)}">${esc(it0.name)}</a>` : `<a href="#" data-hist="${esc(rid)}">${esc(it0.name)}</a>`}
+      <span class="sp"></span><button data-rv="${esc(rid)}">Mark reviewed</button></div>
+      <ul class="k-list2">${items.map(x => `<li><span class="k-chk ${x.kind}${x.up ? ' up' : ''}">${CH_LABEL[x.kind][1]} ${esc(CH_LABEL[x.kind][0])}</span> ${esc(x.text)}</li>`).join('')}</ul></div>`;
+  }).join('');
+  const counts = Object.entries(CH_LABEL).map(([kk, [l]]) => [l, ch.items.filter(x => x.kind === kk).length]).filter(x => x[1]);
+  openModal("What's Changed", `<p><b>Since your last review: ${esc(when(ch.since))}</b> <span class="k-note">(${esc(ago(ch.since))})</span></p>
+    ${ch.first ? '<p class="k-note">This is the first review baseline on this device. Developments are listed from that moment on.</p>' : ''}
+    ${counts.length ? `<p class="k-note">${counts.map(([l, n]) => `${esc(l)}: <b>${n}</b>`).join(' · ')}</p>` : ''}
+    ${html || '<p class="k-empty">No new developments since your last review.</p>'}
+    <div class="k-exp" style="justify-content:flex-end"><button id="kRvAll" class="on">Mark all as reviewed</button></div>
+    <p class="k-note">Marking developments as reviewed only moves your review point; event history is kept. The review point is stored on this device.
+    ${C.demo ? '<b>Demonstration mode: changes are tracked separately and are not saved.</b>' : ''}</p>`);
+  $$('#kMBody [data-go]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); closeModal(); select(a.dataset.go, true); }));
+  $$('#kMBody [data-hist]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); openHistRecord(a.dataset.hist); }));
+  $$('#kMBody [data-rv]').forEach(b => b.addEventListener('click', () => { markReviewed(b.dataset.rv); openChanges(); }));
+  $('#kRvAll').addEventListener('click', () => { markReviewed(null); closeModal(); infoToast('All developments marked as reviewed'); });
+}
+
+// ---------------------------------------------------------------- configurable CAT alerts
+const AL_KEY = 'cat.alertcfg.v1', AS_KEY = 'cat.alertstate.v1', LOG_KEY = 'cat.alertlog.v1';
+const AL_DEF = {enabled:true, sound:false, browser:false, quietOn:false, quietFrom:22, quietTo:6, gapMin:60, digest:3,
+  rules:{critical:{on:true}, escalation:{on:true}, tornado:{on:true}, hail:{on:true, v:1.5}, mesh:{on:true, v:2}, wind:{on:true, v:75}, metro:{on:true, v:250000},
+    rain:{on:true, v:4}, freeze:{on:true, v:20}, fire:{on:true, v:1000, pop:1000}, snow:{on:true, v:12}, ice:{on:true, v:0.25}, quake:{on:true, v:5, mmi:6}},
+  regions:{}};
+const AL_RULES = [
+  ['critical', 'New or escalated Critical event', null], ['escalation', 'Escalation of an existing event', null], ['tornado', 'Tornado warnings, reported or surveyed tornadoes', null],
+  ['hail', 'Reported hail at or above', 'in'], ['mesh', 'Radar-estimated hail (MESH) at or above', 'in'], ['wind', 'Reported wind gust at or above', 'mph'],
+  ['metro', 'Severe weather over an area with at least', 'people'], ['rain', 'Reported rainfall at or above', 'in'],
+  ['freeze', 'Hard freeze or extreme cold warning, lowest reading at or below', '°F'], ['fire', 'Wildfire at or above', 'acres'],
+  ['snow', 'Reported snow at or above', 'in'], ['ice', 'Reported ice accumulation at or above', 'in'], ['quake', 'Earthquake magnitude at or above', 'M']];
+let AL = (() => {
+  const c = Object.assign({}, AL_DEF, store.get(AL_KEY, {}));
+  c.rules = Object.assign({}, AL_DEF.rules, c.rules);
+  for (const k of Object.keys(AL_DEF.rules)) c.rules[k] = Object.assign({}, AL_DEF.rules[k], c.rules[k]);
+  c.regions = Object.assign({}, c.regions);
+  if (C.chime && !store.get(AL_KEY, null)) c.sound = true;          // 2.x setting "Sound for new Critical events" carries over
+  return c;
+})();
+const saveAL = () => store.set(AL_KEY, AL);
+function alertHits(e){
+  if (e.family === 'outlook' || e.status === 'Historical' || e.status === 'Ended') return [];
+  const regs = e.regions.length ? e.regions : ['United States'];
+  const mode = regs.map(r => AL.regions[r] || 'normal');
+  if (mode.every(m => m === 'mute')) return [];
+  const k = mode.includes('normal') ? 1 : 1.25;      // regional adjustment: "higher thresholds" raises every numeric threshold by 25%
+  const R = AL.rules, S = e.sev, mx = maxima(e), hits = [];
+  const on = r => R[r] && R[r].on;
+  const pop = e.fpPop ?? e.population;
+  if (on('critical') && e.pclass === 'crit') hits.push({rule:'critical', lvl:e.score || 80, text:`Critical priority${e.score != null ? ' (score ' + e.score + ')' : ''}`});
+  if (on('escalation') && e.escalated) hits.push({rule:'escalation', lvl:e.rec.esc.t, text:'Escalating: ' + e.escWhy.slice(0, 2).join('; ')});
+  if (on('tornado')){
+    if (mx.ef != null) hits.push({rule:'tornado', lvl:10 + mx.ef, text:`EF${mx.ef} tornado (officially surveyed)`});
+    else if (S.torReports) hits.push({rule:'tornado', lvl:5 + Math.min(4, S.torReports.v), text:`${S.torReports.v} tornado report${S.torReports.v > 1 ? 's' : ''}`});
+    else if (S.torWarn && e.alerts.some(m => m.active && m.a.event === 'Tornado Warning')) hits.push({rule:'tornado', lvl:1 + Math.min(3, S.torWarn.v), text:`Tornado warning${S.torWarn.v > 1 ? 's' : ''} in effect`});
+  }
+  if (on('hail') && mx.hail != null && mx.hail >= R.hail.v*k) hits.push({rule:'hail', lvl:mx.hail, text:`Hail ${mx.hail}″ reported`});
+  if (on('mesh') && mx.mesh != null && mx.mesh >= R.mesh.v*k) hits.push({rule:'mesh', lvl:mx.mesh, text:`Radar-estimated hail ${mx.mesh}″ (MESH)`});
+  if (on('wind')){
+    const g = Math.max(mx.gust || 0, S.tcWind ? S.tcWind.v : 0);
+    if (g && g >= R.wind.v*k) hits.push({rule:'wind', lvl:g, text:mx.gust >= R.wind.v*k ? `Wind gust ${mx.gust} mph reported` : `Sustained hurricane winds ${S.tcWind.v} mph`});
+  }
+  if (on('metro') && ['severe', 'highwind', 'tropical'].includes(e.family) && e.stage >= 2 && pop != null && pop >= R.metro.v*k)
+    hits.push({rule:'metro', lvl:Math.round(pop/1000), text:`Severe weather over about ${fmtN(pop)} people`});
+  if (on('rain') && mx.rain != null && mx.rain >= R.rain.v*k) hits.push({rule:'rain', lvl:mx.rain, text:`Rainfall ${mx.rain}″ reported`});
+  if (on('freeze') && e.family === 'freeze' && e.alertTypes.some(t => /Hard Freeze Warning|Extreme Cold Warning|Freeze Warning/.test(t))){
+    const lo = S.minTemp ? S.minTemp.v : null, th = R.freeze.v - (k > 1 ? 5 : 0);
+    if (lo == null || lo <= th) hits.push({rule:'freeze', lvl:lo == null ? 1 : 100 - lo, text:`Hard freeze warning${lo != null ? `, lowest reading ${lo}°F` : ''}`});
+  }
+  if (on('fire') && e.fires && e.fires.length){
+    const ac = e.fires.reduce((a, m) => a + m.fire.acres, 0), near = pop != null && pop >= R.fire.pop;
+    if (ac >= R.fire.v*k && (near || e.alertTypes.includes('Fire Warning'))) hits.push({rule:'fire', lvl:ac, text:`Wildfire ${fmtN(ac)} acres${pop != null ? ` near about ${fmtN(pop)} people` : ''}`});
+  }
+  if (on('snow') && mx.snow != null && mx.snow >= R.snow.v*k) hits.push({rule:'snow', lvl:mx.snow, text:`Snow ${mx.snow}″ reported`});
+  if (on('ice') && ((mx.ice != null && mx.ice >= R.ice.v*k) || e.alertTypes.includes('Ice Storm Warning')))
+    hits.push({rule:'ice', lvl:mx.ice || 0.01, text:mx.ice != null ? `Ice ${mx.ice}″ reported` : 'Ice Storm Warning'});
+  if (on('quake') && e.quake && (e.quake.mag >= R.quake.v*(k > 1 ? 1.05 : 1) || (mx.mmi && mx.mmi >= R.quake.mmi)))
+    hits.push({rule:'quake', lvl:e.quake.mag, text:`M${e.quake.mag.toFixed(1)} earthquake${mx.mmi ? ', shaking ' + W.ROMAN[W.mmiK(mx.mmi) - 1] : ''}`});
+  return hits;
+}
+let alertLog = null;
+const getLog = () => alertLog || (alertLog = pstore.get(LOG_KEY, []));
+const saveLog = () => { alertLog = getLog().slice(-300); pstore.set(LOG_KEY, alertLog); };
+function evaluateAlerts(evs, now){
+  if (!AL.enabled) return;
+  const state = pstore.get(AS_KEY, null), firstEver = !state, st = state || {};
+  const fired = [];
+  for (const e of evs){
+    if (!e.recId) continue;
+    e.alertHits = alertHits(e);
+    for (const h of e.alertHits){
+      const key = e.recId + '|' + h.rule, prev = st[key];
+      const worse = !prev || h.lvl > prev.lvl*(h.rule === 'escalation' ? 1 : 1.1) + (h.rule === 'escalation' ? 0 : 0.001);
+      if (!worse) continue;
+      if (prev && now - prev.t < AL.gapMin*60000 && h.rule !== 'critical') continue;
+      st[key] = {lvl:h.lvl, t:now};
+      fired.push({id:hash(key + now), t:now, rec:e.recId, eid:e.id, rule:h.rule, text:h.text, name:e.name, cls:e.pclass, ack:false, demo:!!e.demo});
+    }
+  }
+  for (const k of Object.keys(st)) if (now - st[k].t > 14*86400000) delete st[k];
+  pstore.set(AS_KEY, st);
+  if (!fired.length) return;
+  getLog().push(...fired); saveLog();
+  const quiet = quietNow(AL.quietOn, AL.quietFrom, AL.quietTo);
+  if (quiet) return;
+  if (firstEver){ alertToast([], `${new Set(fired.map(f => f.rec)).size} events meet your CAT alert thresholds. Open Alerts to review them.`); return; }
+  const byEv = [...new Map(fired.map(f => [f.rec, fired.filter(g => g.rec === f.rec)])).values()];
+  alertToast(byEv.length <= AL.digest ? byEv : [], byEv.length > AL.digest ? `${byEv.length} events triggered CAT alerts. Open Alerts to review them.` : '');
+  if (AL.sound) chime(fired.some(f => f.cls === 'crit') ? 2 : 1);
+  if (AL.browser && !W.IN_APP && 'Notification' in window && Notification.permission === 'granted' && document.hidden){
+    try { new Notification('CAT Assessment Wall', {body:byEv.slice(0, 3).map(g => g[0].name + ': ' + g.map(x => x.text).join('; ')).join('\n'), tag:'cat-alert'}); } catch (err) {}
+  }
+}
+function chime(n){
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    for (let i = 0; i < n; i++){ const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = i ? 660 : 880; g.gain.value = .09;
+      o.connect(g); g.connect(ac.destination); o.start(ac.currentTime + i*.45); o.stop(ac.currentTime + i*.45 + .32); }
+    setTimeout(() => ac.close && ac.close(), 2000);
   } catch (err) {}
+}
+let alertToastTimer = null;
+function alertToast(groups, summary){
+  let t = $('#kAlertToast');
+  if (!t){ t = document.createElement('div'); t.id = 'kAlertToast'; t.className = 'k-atoast'; t.setAttribute('role', 'alert'); document.body.appendChild(t); }
+  t.innerHTML = `<div class="hd"><b>CAT alert</b><span class="k-note">${esc(new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}))} · supplements official warnings</span></div>` +
+    (summary ? `<p>${esc(summary)}</p>` : groups.map(g => `<p class="pc-${g[0].cls || 'na'}"><b>${esc(g[0].name)}</b><br>${g.map(x => esc(x.text)).join('<br>')}</p>`).join('')) +
+    '<div class="bt"><button data-t="ack">Acknowledge</button><button data-t="view">View alerts</button></div>';
+  t.hidden = false;
+  $$('[data-t]', t).forEach(b => b.addEventListener('click', () => {
+    if (b.dataset.t === 'ack'){ for (const x of getLog()) x.ack = true; saveLog(); } else openAlerts();
+    t.hidden = true; renderBadges(); render();
+  }));
+  clearTimeout(alertToastTimer); alertToastTimer = setTimeout(() => { t.hidden = true; }, 90000);
+}
+const unackedFor = rid => getLog().some(x => !x.ack && x.rec === rid && !!x.demo === !!C.demo);
+function openAlerts(){
+  const log = getLog().filter(x => !!x.demo === !!C.demo).slice().reverse();
+  const un = log.filter(x => !x.ack).length;
+  const rows = log.slice(0, 120).map(x => `<div class="k-rep ${x.ack ? 'ack' : ''}"><b class="pc-${x.cls || 'na'}" style="color:var(--pi)">${x.ack ? '' : '● '}${esc(x.name)}</b>
+    <span class="k-note">${esc(when(x.t))} · ${esc((AL_RULES.find(r => r[0] === x.rule) || [0, x.rule])[1])}${x.ack ? ' · acknowledged' : ''}</span>
+    <div>${esc(x.text)} ${EVENTS.some(e => e.id === x.eid) ? `<a href="#" data-go="${esc(x.eid)}">Open event</a>` : `<a href="#" data-hist="${esc(x.rec)}">History</a>`}
+    ${x.ack ? '' : `<button data-ack="${esc(x.id)}" style="margin-left:.5em">Acknowledge</button>`}</div></div>`).join('');
+  const quiet = quietNow(AL.quietOn, AL.quietFrom, AL.quietTo);
+  openModal(`CAT alerts${un ? ' (' + un + ' new)' : ''}`, `<p class="k-note">${AL.enabled ? 'Alerts are on.' : '<b>Alerts are off.</b>'} ${quiet ? 'Quiet hours now: alerts are recorded silently.' : ''}
+    Alerts are checked each time data refreshes while this page is open. They are not delivered when the app or browser is closed.
+    <b>CAT alerts supplement, and do not replace, official emergency warnings.</b></p>
+    <div class="k-exp"><button id="kAckAll" ${un ? '' : 'disabled'}>Acknowledge all</button><button id="kAlCfg">Alert settings</button></div>
+    ${rows || '<p class="k-empty">No CAT alerts yet.</p>'}`);
+  $('#kAckAll').addEventListener('click', () => { for (const x of getLog()) if (!!x.demo === !!C.demo) x.ack = true; saveLog(); renderBadges(); render(); openAlerts(); });
+  $('#kAlCfg').addEventListener('click', openAlertSettings);
+  $$('#kMBody [data-ack]').forEach(b => b.addEventListener('click', () => { const x = getLog().find(y => y.id === b.dataset.ack); if (x) x.ack = true; saveLog(); renderBadges(); render(); openAlerts(); }));
+  $$('#kMBody [data-go]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); closeModal(); select(a.dataset.go, true); }));
+  $$('#kMBody [data-hist]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); openHistRecord(a.dataset.hist); }));
+}
+function openAlertSettings(){
+  const R = AL.rules;
+  const ruleRow = ([k, label, unit]) => `<span><label><input type="checkbox" data-ar="${k}" ${R[k].on ? 'checked' : ''}> ${esc(label)}</label></span>
+    <span>${unit ? `<input type="number" step="any" min="0" data-av="${k}" value="${R[k].v}" aria-label="${esc(label)}"> ${esc(unit)}` : ''}
+    ${k === 'fire' ? `<br><span class="k-note">near at least</span> <input type="number" min="0" data-ap="fire" value="${R.fire.pop}"> people` : ''}
+    ${k === 'quake' ? `<br><span class="k-note">or shaking intensity</span> <input type="number" min="3" max="10" data-ap="quake" value="${R.quake.mmi}">` : ''}</span>`;
+  const notify = typeof Notification !== 'undefined' && !W.IN_APP;
+  openModal('CAT alert settings', `<div class="k-form k-alform">
+    <span><b>CAT alerts on</b></span><input type="checkbox" id="aOn" ${AL.enabled ? 'checked' : ''}>
+    <span>Alert sound${W.IN_APP ? ' (SMART Board speaker)' : ''}</span><input type="checkbox" id="aSound" ${AL.sound ? 'checked' : ''}>
+    <span>Browser notifications while this page is open in another tab${notify ? '' : ' <span class="k-note">(not available here)</span>'}</span><input type="checkbox" id="aBrowser" ${AL.browser ? 'checked' : ''} ${notify ? '' : 'disabled'}>
+    <span>Quiet hours (no sound or pop-ups; alerts are still recorded)</span><input type="checkbox" id="aQuiet" ${AL.quietOn ? 'checked' : ''}>
+    <span>Quiet from / until (hour, 0–23)</span><span><input type="number" min="0" max="23" id="aQf" value="${AL.quietFrom}"> – <input type="number" min="0" max="23" id="aQt" value="${AL.quietTo}"></span>
+    <span>Repeat an alert for the same event no sooner than (minutes, unless it gets worse past the threshold again)</span><input type="number" min="5" max="1440" id="aGap" value="${AL.gapMin}">
+    <span>Show events individually up to (more become one summary)</span><input type="number" min="1" max="8" id="aDig" value="${AL.digest}">
+    <label class="full" style="margin-top:.6em"><b>Screening thresholds</b> <span class="k-note">(suggested defaults from the specification; all adjustable)</span></label>
+    ${AL_RULES.map(ruleRow).join('')}
+    <p class="full k-note">Freeze duration (for example below 20°F for 12 hours) is not measured yet: the freeze alert uses NWS hard freeze and extreme cold warnings, whose criteria include duration, plus the lowest current station reading.
+    Rainfall uses public rain reports. Radar-estimated hail (MESH) often runs larger than hail on the ground, so its default threshold is higher.</p>
+    <label class="full" style="margin-top:.6em"><b>Regional adjustments</b></label>
+    ${REGIONS.map(r => `<span>${esc(r)}</span><select data-reg="${esc(r)}"><option value="normal">Normal thresholds</option><option value="higher">Higher thresholds (+25%)</option><option value="mute">Muted</option></select>`).join('')}
+    <p class="full k-note">On the website, browser notifications need your permission (the browser will ask). Nothing is sent when the page is closed: there is no background service.
+    CAT alerts supplement, and do not replace, official emergency warning systems.</p>
+    <span class="full" style="display:flex;gap:.5em;justify-content:flex-end"><button id="aTest">Test sound</button><button id="aReset">Restore defaults</button><button id="aSave" class="on">Save</button></span></div>`);
+  $$('#kMBody [data-reg]').forEach(s2 => { s2.value = AL.regions[s2.dataset.reg] || 'normal'; });
+  $('#aTest').addEventListener('click', () => chime(2));
+  $('#aReset').addEventListener('click', () => { AL = JSON.parse(JSON.stringify(AL_DEF)); saveAL(); openAlertSettings(); });
+  $('#aSave').addEventListener('click', async () => {
+    AL.enabled = $('#aOn').checked; AL.sound = $('#aSound').checked; AL.quietOn = $('#aQuiet').checked;
+    AL.quietFrom = clamp(Math.round(+$('#aQf').value || 0), 0, 23); AL.quietTo = clamp(Math.round(+$('#aQt').value || 0), 0, 23);
+    AL.gapMin = clamp(+$('#aGap').value || 60, 5, 1440); AL.digest = clamp(Math.round(+$('#aDig').value || 3), 1, 8);
+    $$('#kMBody [data-ar]').forEach(x => { AL.rules[x.dataset.ar].on = x.checked; });
+    $$('#kMBody [data-av]').forEach(x => { const v = +x.value; if (v > 0 || (x.dataset.av === 'freeze' && !isNaN(v))) AL.rules[x.dataset.av].v = v; });
+    $$('#kMBody [data-ap]').forEach(x => { const v = +x.value; if (!isNaN(v)) AL.rules[x.dataset.ap][x.dataset.ap === 'quake' ? 'mmi' : 'pop'] = v; });
+    $$('#kMBody [data-reg]').forEach(s2 => { if (s2.value === 'normal') delete AL.regions[s2.dataset.reg]; else AL.regions[s2.dataset.reg] = s2.value; });
+    const wantBrowser = $('#aBrowser').checked;
+    if (wantBrowser && typeof Notification !== 'undefined' && Notification.permission !== 'granted'){
+      try { await Notification.requestPermission(); } catch (e) {}
+      if (Notification.permission !== 'granted'){ AL.browser = false; saveAL(); infoToast('The browser did not allow notifications. In-page alerts still work.'); closeModal(); return; }
+    }
+    AL.browser = wantBrowser; saveAL(); closeModal(); infoToast('Alert settings saved'); rebuild();
+  });
+}
+
+// ---------------------------------------------------------------- header badges
+function renderBadges(){
+  if (!built) return;
+  const ch = computeChanges(), n = ch ? ch.events : 0;
+  const b = $('#kChanges'); if (b){ b.classList.toggle('hot', n > 0); $('.bdg', b).textContent = n ? String(n) : ''; $('.bdg', b).hidden = !n;
+    b.setAttribute('aria-label', `What's Changed: ${n} event${n === 1 ? '' : 's'} with new developments`); }
+  const un = getLog().filter(x => !x.ack && !!x.demo === !!C.demo).length, a = $('#kAlerts');
+  if (a){ a.classList.toggle('hot', un > 0); $('.bdg', a).textContent = un ? String(un) : ''; $('.bdg', a).hidden = !un; a.setAttribute('aria-label', `CAT alerts: ${un} not acknowledged`); }
+}
+
+// ---------------------------------------------------------------- escalation & priority history (event detail)
+function histChart(rec){
+  const pts = (rec && rec.pts || []).filter(p => p[1] != null);
+  if (pts.length < 2) return '<p class="k-note">Priority history appears after the event has been tracked through a few refreshes.</p>';
+  const Wd = 560, Ht = 190, L = 46, Rr = 14, T = 14, B = 34, t0 = pts[0][0], t1 = Math.max(pts[pts.length - 1][0], t0 + 60000);
+  const X = t => L + (t - t0)/(t1 - t0)*(Wd - L - Rr), Y = s => T + (1 - s/100)*(Ht - T - B);
+  const th = C.thresholds;
+  const band = (lo, hi, col) => `<rect x="${L}" y="${Y(hi)}" width="${Wd - L - Rr}" height="${Y(lo) - Y(hi)}" fill="${col}" opacity=".13"/>`;
+  const path = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join('');
+  const fmtT = t => new Date(t).toLocaleString([], {month:'numeric', day:'numeric', hour:'numeric'});
+  return `<svg class="k-hchart" viewBox="0 0 ${Wd} ${Ht}" role="img" aria-label="Priority score over time, from ${esc(fmtT(t0))} to ${esc(fmtT(t1))}">
+    ${band(th.crit, 100, PCOLOR.crit)}${band(th.high, th.crit, PCOLOR.high)}${band(th.elev, th.high, PCOLOR.elev)}${band(0, th.elev, PCOLOR.mon)}
+    ${[0, th.elev, th.high, th.crit, 100].map(v => `<text x="${L - 6}" y="${Y(v) + 5}" text-anchor="end">${v}</text>`).join('')}
+    <path d="${path}" fill="none" stroke="currentColor" stroke-width="3"/>
+    ${pts.map(p => `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="3.5" fill="${PCOLOR[['mon', 'elev', 'high', 'crit'][p[2]] || 'na']}"/>`).join('')}
+    <text x="${L}" y="${Ht - 8}">${esc(fmtT(t0))}</text><text x="${Wd - Rr}" y="${Ht - 8}" text-anchor="end">${esc(fmtT(t1))}</text></svg>`;
+}
+function escalationHtml(e){
+  const r = e.rec; if (!r) return '';
+  const pts = r.pts || [], last = pts[pts.length - 1] || [];
+  return `<h3>Escalation monitoring & priority history</h3>
+    ${e.escalated ? `<div class="k-reco" style="border-color:var(--p-high)"><b>▲ Escalating</b> (detected ${esc(ago(r.esc.t))})<ul class="k-list2">${e.escWhy.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`
+      : '<p class="k-note">No escalation in the last 3 hours.</p>'}
+    ${histChart(r)}
+    <dl class="k-kv">${[['First recorded on this device', when(r.first)], ['Peak priority', `${PNAME(r.peak.c)}${r.peak.s != null ? ' ' + r.peak.s : ''} (${when(r.peak.t)})`],
+      ['Counties of concern', `${last[3] ?? '—'} now · ${(r.co || []).length} over the event's life`], ['Damage reports', `${e.damageReports.length} now · ${r.dmg} peak`]]
+      .map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
+    <p class="k-note">Escalation compares the event with its state about three hours earlier: priority class, score (+10), footprint (+25%), counties (+3), damage reports (+3),
+    larger hail or stronger gusts, surveyed EF rating, hurricane category, fire growth and new emergencies.</p>`;
+}
+
+// ---------------------------------------------------------------- historical event register (UI)
+const HP = {period:'7d', from:'', to:'', q:'', state:'all', fam:'all', pri:'all'};
+function histRange(){
+  const now = Date.now(), day = 86400000;
+  if (HP.period === 'custom'){
+    const a = Date.parse(HP.from + 'T00:00'), b = Date.parse(HP.to + 'T23:59:59');
+    return [isNaN(a) ? 0 : a, isNaN(b) ? now : b];
+  }
+  if (HP.period === 'ytd') return [new Date(new Date().getFullYear(), 0, 1).getTime(), now];
+  return [now - ({'24h':1, '3d':3, '7d':7, '30d':30}[HP.period] || 7)*day, now];
+}
+function histRows(){
+  const [a, b] = histRange(), q = HP.q.trim().toLowerCase();
+  const live = new Map(EVENTS.filter(e => e.recId).map(e => [e.recId, e]));
+  return Object.values(hist().ev).filter(r => {
+    if (r.last < a || r.t0 > b) return false;
+    if (HP.state !== 'all' && !(r.states || []).includes(HP.state)) return false;
+    if (HP.fam !== 'all' && r.family !== HP.fam) return false;
+    if (HP.pri !== 'all' && (HP.pri === 'ch' ? RANK(r.peak.c) < 2 : r.peak.c !== HP.pri)) return false;
+    if (q){
+      const hay = [r.id, r.name, r.type, (r.states || []).join(' '), Object.keys(hist().al).filter(k => hist().al[k] === r.id).join(' ')].join(' ').toLowerCase();
+      const coHit = (r.co || []).some(f => f.includes(q) || ((CO.byFips.get(f) || {}).name || '').toLowerCase().includes(q));
+      if (!hay.includes(q) && !coHit) return false;
+    }
+    return true;
+  }).sort((x, y) => RANK(y.peak.c) - RANK(x.peak.c) || (y.peak.s ?? -1) - (x.peak.s ?? -1) || y.last - x.last).map(r => ({r, live:live.get(r.id)}));
+}
+function openHistory(){
+  const Hh = hist(), n = Object.keys(Hh.ev).length;
+  const sts = [...new Set(Object.values(Hh.ev).flatMap(r => r.states || []))].sort();
+  const rows = histRows();
+  const per = [['24h', '24 hours'], ['3d', '3 days'], ['7d', '7 days'], ['30d', '30 days'], ['ytd', 'Year to date'], ['custom', 'Custom']];
+  let bytes = 0; try { bytes = (localStorage.getItem(H_KEY) || '').length; } catch (e) {}
+  openModal('Event history', `<p class="k-note">${C.demo ? '<b>Demonstration mode: demonstration events are never recorded; showing this session only.</b> ' : ''}
+    Kept by this device (Weather Wall records) since <b>${esc(when(Hh.since))}</b>: ${n} event${n === 1 ? '' : 's'}${bytes ? `, ${Math.round(bytes/1024)} KB` : ''}.
+    Events are recorded only while CAT Assessment Wall is open on this device. There is no external archive yet, so earlier events, and events that happened while this
+    device was off, are not included. A shared archive across devices is planned for Phase 4.</p>
+    <div class="k-chips" id="hPer">${per.map(([k, l]) => `<button data-hp="${k}" class="${HP.period === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="k-hfil" ${HP.period === 'custom' ? '' : 'hidden'} id="hCustom"><label>From <input type="date" id="hFrom" value="${esc(HP.from)}"></label><label>To <input type="date" id="hTo" value="${esc(HP.to)}"></label></div>
+    <div class="k-hfil"><input type="search" id="hQ" placeholder="Search name, reference, county or FIPS" value="${esc(HP.q)}" aria-label="Search history">
+      <select id="hSt" aria-label="State"><option value="all">All states</option>${sts.map(s2 => `<option ${HP.state === s2 ? 'selected' : ''}>${s2}</option>`).join('')}</select>
+      <select id="hFam" aria-label="Event type"><option value="all">All types</option>${Object.entries(FAMILY).filter(([k]) => k !== 'outlook').map(([k, v]) => `<option value="${k}" ${HP.fam === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
+      <select id="hPri" aria-label="Peak priority"><option value="all">Any peak priority</option><option value="ch" ${HP.pri === 'ch' ? 'selected' : ''}>Critical + High</option>
+        ${PCLASS.map(([k, l]) => `<option value="${k}" ${HP.pri === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <p class="k-note">${rows.length} event${rows.length === 1 ? '' : 's'} match. <a href="#" id="hCsv">Export these (CSV)</a></p>
+    <div style="overflow:auto"><table class="k-tbl"><thead><tr><th>Started</th><th>Event</th><th>Peak</th><th>States</th><th class="n">Counties</th><th>Last seen</th></tr></thead><tbody>
+    ${rows.slice(0, 300).map(({r, live}) => `<tr><td>${esc(when(r.t0))}</td><td><a href="#" data-hr="${esc(r.id)}">${esc(r.name)}</a><div class="k-note">${esc(r.id)} · ${esc(r.type || '')}</div></td>
+      <td class="pc-${r.peak.c || 'na'}"><b style="color:var(--pi)">${esc(PNAME(r.peak.c))}${r.peak.s != null ? ' ' + r.peak.s : ''}</b></td><td>${esc((r.states || []).join(', '))}</td>
+      <td class="n">${(r.co || []).length}</td><td>${live ? '<span class="k-tag new">Live</span>' : esc(ago(r.last))}</td></tr>`).join('')}</tbody></table></div>
+    ${rows.length > 300 ? '<p class="k-note">Showing the first 300. Narrow the search to see others.</p>' : ''}`);
+  const re = () => openHistory();
+  $$('#kMBody [data-hp]').forEach(b => b.addEventListener('click', () => { HP.period = b.dataset.hp; re(); }));
+  const deb = (() => { let t; return () => { clearTimeout(t); t = setTimeout(() => { const pos = $('#hQ').selectionStart; HP.q = $('#hQ').value; re(); const q2 = $('#hQ'); q2.focus(); try { q2.setSelectionRange(pos, pos); } catch (e) {} }, 350); }; })();
+  $('#hQ').addEventListener('input', deb);
+  for (const [id, k] of [['#hSt', 'state'], ['#hFam', 'fam'], ['#hPri', 'pri']]) $(id).addEventListener('change', ev => { HP[k] = ev.target.value; re(); });
+  for (const [id, k] of [['#hFrom', 'from'], ['#hTo', 'to']]) $(id).addEventListener('change', ev => { HP[k] = ev.target.value; re(); });
+  $$('#kMBody [data-hr]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); const live = EVENTS.find(e => e.recId === a.dataset.hr);
+    if (live){ closeModal(); select(live.id, true); } else openHistRecord(a.dataset.hr); }));
+  $('#hCsv').addEventListener('click', ev => { ev.preventDefault(); exportHistory(rows.map(x => x.r)); });
+}
+function openHistRecord(rid){
+  const r = hist().ev[rid];
+  if (!r){ openModal('Event history', '<p class="k-empty">This event is not in this device\'s history.</p>'); return; }
+  const live = EVENTS.find(e => e.recId === rid);
+  const co = (r.co || []).map(f => CO.byFips.get(f)).filter(Boolean).sort((a, b) => a.st.localeCompare(b.st) || a.name.localeCompare(b.name));
+  openModal(r.name, `<p class="k-note">Historical record kept by this device (Weather Wall), not an external archive. Source records came from:
+    ${esc((r.sources || []).map(x => SRC_NAME[x] || x).join(', '))}.</p>
+    <dl class="k-kv">${[['Reference', r.id], ['Type', r.type], ['Started', when(r.t0)], ['Last update', when(r.upd)], ['Last seen', when(r.last)],
+      ['Status when last seen', r.status], ['Peak priority', `${PNAME(r.peak.c)}${r.peak.s != null ? ' ' + r.peak.s : ''} (${when(r.peak.t)})`],
+      ['States', (r.states || []).join(', ')], ['Counties of concern', `${co.length}`], ['Largest impact area', r.area != null ? fmtN(r.area) + ' mi²' : 'N/A'],
+      ['Damage reports (peak)', r.dmg], ['Measurements', r.sevTxt || '—'],
+      ['Potential damage', (r.dmgChars || []).map(p => DAMAGE[p] ? DAMAGE[p].label : p).join(', ')]].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(String(b ?? '—'))}</dd>`).join('')}</dl>
+    ${r.esc ? `<p class="k-note"><b>Last escalation (${esc(when(r.esc.t))}):</b> ${esc(r.esc.why.join('; '))}</p>` : ''}
+    <h3>Priority history</h3>${histChart(r)}
+    ${co.length ? `<h3>Counties</h3><p class="k-note">${co.slice(0, 80).map(c => esc(c.name + ' ' + c.st + ' (' + c.fips + ')')).join(', ')}${co.length > 80 ? ` and ${co.length - 80} more` : ''}</p>` : ''}
+    <div class="k-exp">${live ? '<button id="hrLive" class="on">Open live event</button>' : ''}<button data-hx="csv">Counties (CSV)</button><button data-hx="geo">GeoJSON</button><button data-hx="kml">KML</button></div>
+    <p class="k-note">Stored footprints are simplified copies (about 1 km precision) of the event's footprints and warning polygons. Public information only.</p>`);
+  if (live) $('#hrLive').addEventListener('click', () => { closeModal(); select(live.id, true); });
+  $$('#kMBody [data-hx]').forEach(b => b.addEventListener('click', () => exportHistRecord(r, b.dataset.hx)));
+}
+const SRC_NAME = {alert:'NWS warnings and watches', lsr:'NWS storm reports', survey:'NWS damage surveys', river:'NWS river gauges', quake:'USGS earthquakes', spc:'SPC outlooks',
+  nhc:'National Hurricane Center', fire:'NIFC wildfire perimeters', rivfc:'NWS river forecasts', mesh:'NOAA MRMS MESH radar'};
+function exportHistory(recs){
+  const rows = recs.map(r => [r.id, r.name, r.type, FAMILY[r.family] ? FAMILY[r.family].label : r.family, PNAME(r.peak.c), r.peak.s, iso(r.t0), iso(r.upd), iso(r.last), r.status,
+    (r.states || []).join(' '), (r.co || []).length, (r.co || []).join(' '), r.area, r.pop != null ? Math.round(r.pop) : null, r.dmg, r.rep, r.sevTxt,
+    (r.dmgChars || []).map(p => DAMAGE[p] ? DAMAGE[p].label : p).join('; '), 'Weather Wall records on this device']);
+  download(`cat-history-${stamp()}.csv`, toCSV(['event_id', 'event_name', 'type', 'family', 'peak_priority', 'peak_score', 'started_utc', 'updated_utc', 'last_seen_utc', 'status',
+    'states', 'counties', 'county_fips', 'max_impact_area_mi2', 'population_est', 'damage_reports', 'storm_reports', 'measurements', 'potential_damage', 'record_source'], rows), 'text/csv');
+}
+function histFeatures(r){
+  const base = {event_id:r.id, event_name:r.name, record_source:'Weather Wall records on this device (simplified geometry)'};
+  return (r.fp || []).map(f => ({type:'Feature', geometry:f.g, properties:Object.assign({feature:f.k === 'warning' ? 'official warning area (not impact)' : 'footprint', footprint:f.l,
+    basis:f.b, footprint_class:f.k === 'warning' ? 'Official warning polygon (not impact)' : FP_CLASS[f.k] || f.b}, base)}))
+    .concat([{type:'Feature', geometry:{type:'Point', coordinates:[(r.bbox[0] + r.bbox[2])/2, (r.bbox[1] + r.bbox[3])/2]}, properties:Object.assign({feature:'event summary',
+      type:r.type, peak_priority:PNAME(r.peak.c), peak_score:r.peak.s, started:iso(r.t0), last_seen:iso(r.last), states:(r.states || []).join(' '), counties:(r.co || []).length,
+      measurements:r.sevTxt}, base)}]);
+}
+function exportHistRecord(r, kind){
+  if (kind === 'csv'){
+    const rows = (r.co || []).map(f => { const c = CO.byFips.get(f); return [r.id, r.name, f, c ? c.name : '', c ? c.st : STATE_FIPS[f.slice(0, 2)] || '', popOf(f), huOf(f), PNAME(r.peak.c), r.peak.s, 'Weather Wall records on this device']; });
+    download(`cat-history-${r.id}-counties-${stamp()}.csv`, toCSV(['event_id', 'event_name', 'county_fips', 'county', 'state', 'county_population', 'county_housing_units', 'peak_priority', 'peak_score', 'record_source'], rows), 'text/csv');
+  } else if (kind === 'geo'){
+    download(`cat-history-${r.id}-${stamp()}.geojson`, JSON.stringify({type:'FeatureCollection', name:r.name, generated:new Date().toISOString(), notice:NOTICE, features:histFeatures(r)}), 'application/geo+json');
+  } else {
+    const feats = histFeatures(r);
+    download(`cat-history-${r.id}-${stamp()}.kml`, window.CATX.kml({name:r.name + ' (history)', description:NOTICE + ' Simplified geometry from records kept on this device.', styles:KML_STYLES,
+      folders:[{name:'Event', features:feats.map(f => ({name:f.properties.footprint || f.properties.event_name, geom:f.geometry, style:kmlStyleOf(f.properties.footprint_class || 'summary'),
+        description:f.properties.basis || '', data:f.properties}))}]}), 'application/vnd.google-earth.kml+xml');
+  }
+}
+
+// ---------------------------------------------------------------- KML exports
+const KML_STYLES = {
+  radar:{color:'#be4bdb', fillOpacity:.4}, est:{color:'#4dabf7', fillOpacity:.35}, survey:{color:'#8c6e4e', fillOpacity:.6, width:3}, fire:{color:'#ff6b35', fillOpacity:.45},
+  warning:{color:'#ff6b76', fillOpacity:.12, width:2}, forecast:{color:'#f9c74f', fillOpacity:.08, width:2}, county:{color:'#f9c74f', fillOpacity:.05, width:1},
+  report:{color:'#1c7ed6', scale:.7, label:0}, damage:{color:'#e03131', scale:.8, label:0}, summary:{color:'#ffffff', scale:1.1, label:1}, user:{color:'#9fd3ff', fillOpacity:.15}
+};
+const kmlStyleOf = cls => /^Radar/.test(cls) ? 'radar' : /surveyed/i.test(cls) ? 'survey' : /perimeter/i.test(cls) ? 'fire' : /^Estimated/.test(cls) ? 'est'
+  : /warning/i.test(cls) ? 'warning' : /Forecast/.test(cls) ? 'forecast' : 'summary';
+function eventKmlFolders(e, withCounties){
+  const base = {event_id:e.id, event_name:e.name, priority:PNAME(e.pclass), score:e.score, demonstration:e.demo ? 'yes' : 'no'};
+  const cx = (e.bbox[0] + e.bbox[2])/2, cy = (e.bbox[1] + e.bbox[3])/2;
+  const folders = [];
+  folders.push({name:'Event summary', features:[{name:e.name, style:'summary', geom:{type:'Point', coordinates:[cx, cy]},
+    description:`${e.type}. ${PNAME(e.pclass)}${e.score != null ? ' ' + e.score + '/100' : ''}. ${sevSummary(e)}`,
+    data:Object.assign({type:e.type, status:e.status, confidence:e.confidence, started_utc:iso(e.t0), updated_utc:iso(e.upd), states:e.states.join(' '), counties:e.counties.size,
+      impact_area_mi2:e.impactArea != null ? Math.round(e.impactArea*10)/10 : '', potential_damage:e.damageChars.map(p => DAMAGE[p].label).join('; '), recommended_action:recommend(e).join(' ')}, base)}]});
+  folders.push({name:'Footprints', description:'Radar-estimated, estimated, officially surveyed and mapped footprints. Estimates are not verified damage boundaries.',
+    features:e.footprints.map(f => { const cls = FP_CLASS[f.kind] || f.basis; return {name:f.label, style:kmlStyleOf(cls), geom:f.geom, description:`${cls}. ${f.basis}.`,
+      data:Object.assign({footprint_class:cls, basis:f.basis, area_mi2:Math.round((f.areaMi || 0)*10)/10, counties:f.counties ? f.counties.size : '',
+        population_est:f.pop != null ? Math.round(f.pop) : '', housing_units_est:f.hu != null ? Math.round(f.hu) : ''}, base)}; })
+      .concat(e.surveys.filter(m => /LineString/.test(m.geom.type)).map(m => ({name:(m.ef || 'Tornado') + ' surveyed track', style:'survey', geom:m.geom,
+        description:'Officially surveyed footprint (NWS Damage Assessment Toolkit).', data:Object.assign({footprint_class:'Officially surveyed footprint', rating:m.ef || '', date_utc:iso(m.t0)}, base)})))});
+  folders.push({name:'Official warning areas (not impact)', description:'Where hazards were expected. Not where damage occurred.',
+    features:e.alerts.filter(m => m.geom).map(m => ({name:m.a.event, style:'warning', geom:m.geom, description:`Official warning polygon (not impact). ${m.a.sender}. Issued ${when(m.a.sent)}.`,
+      data:Object.assign({footprint_class:'Official warning polygon (not impact)', product:m.a.event, issued_utc:iso(m.a.sent), expires_utc:iso(m.a.expires)}, base)}))});
+  folders.push({name:'Forecast areas', features:e.fcst.map(m => ({name:'SPC Day ' + m.day + ' outlook (' + m.cat + ')', style:'forecast', geom:m.geom,
+    description:'Forecast area (SPC categorical outlook). Not an impact area.', data:Object.assign({footprint_class:'Forecast area', outlook_day:m.day, category:m.cat}, base)}))});
+  folders.push({name:'Public storm reports', features:e.reports.map(m => ({name:m.r.type + (m.r.mag != null ? ' ' + m.r.mag + ' ' + String(m.r.unit).toLowerCase() : ''),
+    style:m.damage ? 'damage' : 'report', geom:{type:'Point', coordinates:[m.lon, m.lat]}, description:W.clip(m.r.remark || '', 400),
+    data:Object.assign({report_type:m.r.type, magnitude:m.r.mag, unit:m.r.unit, describes_damage:m.damage ? 'yes' : 'no', evidence:evidenceOf(m.r), city:m.r.city, state:m.r.state, time_utc:iso(m.t1)}, base)}))});
+  if (withCounties && CO.ready) folders.push({name:'Counties of concern', description:'Geographic intersection only, not verified damage.',
+    features:[...e.counties.values()].map(x => ({name:`${x.c.name}, ${x.c.st} (${x.c.fips})`, style:'county', geom:x.c.geom,
+      data:Object.assign({county_fips:x.c.fips, county:x.c.name, state:x.c.st, intersect_area_mi2:x.area != null ? Math.round(Math.min(x.area, x.c.area)*10)/10 : '', basis:x.basis, county_population:popOf(x.c.fips)}, base)}))});
+  return folders;
+}
+function eventKml(e){
+  return window.CATX.kml({name:`${e.demo ? 'DEMO ' : ''}${e.name} (${e.id})`, description:NOTICE, styles:KML_STYLES, folders:eventKmlFolders(e, true)});
+}
+function listKml(list){
+  return window.CATX.kml({name:`CAT Assessment Wall events${C.demo ? ' (DEMO)' : ''}`, description:`${NOTICE} ${periodLabel(C.period)}. Filters: ${activeFilters().join(', ') || 'none'}.`,
+    styles:KML_STYLES, folders:list.filter(e => e.family !== 'outlook' || list.length < 40).map(e => {
+      const fs = eventKmlFolders(e, false);
+      return {name:`${PNAME(e.pclass)}${e.score != null ? ' ' + e.score : ''} · ${e.name}`, features:fs.flatMap(F2 => F2.name === 'Public storm reports' && fs.length > 30 ? [] : F2.features)};
+    })});
+}
+
+// ---------------------------------------------------------------- PDF event report
+function pdfMapLayers(e){
+  const L = [];
+  const st = (window.US_STATES && window.US_STATES.features) || [];
+  L.push({geoms:st.map(f => f.geometry), fill:'#ffffff', alpha:1, stroke:'#9aa7b4', width:.6});
+  if (CO.ready){
+    const co = [...e.counties.values()].map(x => x.c.geom);
+    L.push({geoms:co, fill:'#f9c74f', alpha:.22, stroke:'#c99a1d', width:.35});
+  }
+  L.push({geoms:st.map(f => f.geometry), stroke:'#6b7785', width:.8});
+  L.push({geoms:e.fcst.map(m => m.geom), stroke:'#d9a400', width:1, dash:[4, 3]});
+  L.push({geoms:e.alerts.filter(m => m.geom).map(m => m.geom), fill:'#e03131', alpha:.1, stroke:'#c92a2a', width:.9, dash:[1.5, 2]});
+  for (const f of e.footprints) L.push({geoms:[f.geom], fill:f.color, alpha:.45, stroke:f.color, width:.8});
+  L.push({geoms:e.surveys.map(m => m.geom), stroke:'#5c3d1e', width:1.6});
+  if (e.reports.length) L.push({points:e.reports.filter(m => !m.damage).map(m => [m.lon, m.lat]), color:'#4fb3ff', r:2.2});
+  if (e.damageReports.length) L.push({points:e.damageReports.map(m => [m.lon, m.lat]), color:'#1c4ed8', stroke:'#ffffff', r:2.8});
+  if (e.quake) L.push({points:[[e.quake.lon, e.quake.lat]], color:'#c92a2a', r:4});
+  return L;
+}
+function eventPdf(e){
+  const P = new window.CATX.Pdf({title:`CAT event report ${e.id}`, footer:`CAT Assessment Wall · ${e.id} · generated ${new Date().toLocaleString()} · Public information only. Not an insured-loss estimate or coverage determination.`});
+  if (e.demo) P.para('DEMONSTRATION EVENT: simulated data for testing. Not live.', {size:12, bold:true, color:'#b3001b'});
+  P.para('CAT Assessment Wall · National Catastrophe Intelligence', {size:9, color:'#5a6672', gap:0});
+  P.h1(e.name);
+  P.para(`${PNAME(e.pclass)}${e.score != null ? ' priority, ' + e.score + '/100' : ' (unscored)'} · ${e.status} · ${(STAGES[e.historical ? 6 : e.stage] || ['', ''])[0]} · Confidence: ${e.confidence}`, {size:11, bold:true, color:PCOLOR[e.pclass || 'na']});
+  P.h2('Event overview');
+  P.kv([['Reference', `${e.id} (Weather Wall reference, not an industry catastrophe number)`], ['Type', e.type], ['Perils', [...e.perils].map(p => DAMAGE[p] ? DAMAGE[p].label : p).join(', ')],
+    ['Started', when(e.t0)], ['Last update', when(e.upd)], ['States', e.states.join(', ')], ['Counties of concern', String(e.counties.size)],
+    ['Estimated impact area', e.impactArea != null ? fmtMi(e.impactArea) + ' mi² (estimated/surveyed footprints only)' : 'N/A (no estimated or surveyed footprint)'],
+    ['Population in impact area', e.fpPop != null ? fmtN(e.fpPop) + ' (Census ACS, approximate)' : '—'], ['Report generated', new Date().toLocaleString()]]);
+  const b = e.bbox, padX = Math.max(.35, (b[2] - b[0])*.25), padY = Math.max(.25, (b[3] - b[1])*.25);
+  P.h2('Event map');
+  P.map([b[0] - padX, b[1] - padY, b[2] + padX, b[3] + padY], pdfMapLayers(e), {height:290,
+    caption:'Shaded yellow: counties of concern. Red dotted: official warning areas (not impact). Colored fills: estimated or surveyed footprints. Dashed: forecast areas. Dots: public storm reports (dark = describes damage). Boundaries: U.S. Census.'});
+  P.h2('Priority classification');
+  P.table([{h:'Factor', w:.3}, {h:'Weight', w:.12, right:true}, {h:'Score', w:.12, right:true}, {h:'Basis', w:.46}],
+    [['sev', 'Physical severity'], ['pop', 'Population & density'], ['ext', 'Geographic extent'], ['dmg', 'Damage evidence'], ['esc', 'Escalation potential']]
+      .map(([k, n]) => [n, C.weights[k] + '%', e.factors[k] == null ? 'missing' : String(Math.round(e.factors[k]*100)), e.why[k] || '']));
+  if (e.overrides.length) P.para('Override applied: ' + e.overrides.join('; '), {size:9});
+  P.para('Priority reflects public catastrophe monitoring, not predicted insured losses.', {size:9, color:'#5a6672'});
+  if (e.escalated) P.para('Escalating: ' + e.escWhy.join('; '), {size:10, bold:true, color:'#c2410c'});
+  P.h2('Severity measurements');
+  const sv = Object.values(e.sev).filter(v => v && typeof v === 'object' && v.label);
+  if (sv.length) P.table([{h:'Measurement', w:.38}, {h:'Value', w:.27}, {h:'Evidence', w:.35}], sv.map(v => [v.label, v.v == null ? 'Unavailable' : String(v.v) + (v.unit ? ' ' + v.unit : ''), v.ev || '']));
+  else P.para('None available yet.');
+  P.h2('Potential damage characteristics');
+  for (const p of e.damageChars) P.bullet(`${DAMAGE[p].label}: potential ${dmgText(p)}.`);
+  const ops = [...new Set(e.damageChars.flatMap(p => DAMAGE[p].ops))];
+  if (ops.length) P.para('Possible operational impact: ' + ops.join(', ').toLowerCase() + '.', {size:9});
+  P.para('Typical damage for these perils. Not verified damage unless a public report below describes it.', {size:9, color:'#5a6672'});
+  P.h2('Recommended action');
+  for (const r of recommend(e)) P.bullet(r);
+  P.para('Public monitoring guidance only. Does not determine coverage, insured losses or claim eligibility.', {size:9, color:'#5a6672'});
+  P.h2(`Counties of concern (${e.counties.size})`);
+  const cos = [...e.counties.values()].sort((a, b2) => (b2.area || 0) - (a.area || 0) || a.c.name.localeCompare(b2.c.name));
+  if (cos.length) P.table([{h:'County', w:.28}, {h:'State', w:.08}, {h:'FIPS', w:.1}, {h:'Area mi²', w:.13, right:true}, {h:'% of county', w:.13, right:true}, {h:'Population', w:.14, right:true}, {h:'Basis', w:.14}],
+    cos.slice(0, 150).map(x => [x.c.name, x.c.st, x.c.fips, x.area != null ? fmtN(Math.min(x.area, x.c.area)) : '—', x.area != null ? Math.max(1, Math.round(Math.min(100, x.area/x.c.area*100))) + '%' : '—',
+      popOf(x.c.fips) != null ? fmtN(popOf(x.c.fips)) : '—', x.basis]));
+  if (cos.length > 150) P.para(`Showing 150 of ${cos.length} counties. The CSV export lists all of them.`, {size:9});
+  P.h2(`Public damage reports (${e.damageReports.length} of ${e.reports.length} storm reports)`);
+  const reps = e.damageReports.slice().sort((a, b2) => b2.t1 - a.t1).slice(0, 40);
+  if (reps.length) for (const m of reps) P.bullet(`${m.r.type}${m.r.mag != null ? ' ' + m.r.mag + ' ' + String(m.r.unit).toLowerCase() : ''} · ${m.r.city}${m.r.state ? ', ' + m.r.state : ''} · ${when(m.t1)} · ${evidenceOf(m.r)}${m.r.remark ? ': ' + W.clip(m.r.remark, 220) : ''}`, {size:9});
+  else P.para('No public reports describing damage are linked to this event.', {size:10});
+  if (e.surveys.length){ P.h2('Official damage surveys'); for (const m of e.surveys){ const p = m.f.properties || {}; P.bullet(`${m.ef || p.efscale || 'Damage'} · ${p.length ? (+p.length).toFixed(1) + ' mi long' : ''}${p.width ? ' · ' + Math.round(p.width) + ' yd wide' : ''} · ${when(m.t0)}`, {size:9}); } }
+  P.h2('Data sources');
+  const srcs = [...new Set(e.members.concat(e.related).map(m => SRC_NAME[m.src]).filter(Boolean))];
+  P.para(srcs.join(' · ') + '. Population and housing: U.S. Census Bureau ACS 2019–2023 5-year. County boundaries: U.S. Census (us-atlas).', {size:9});
+  const ts = SOURCES.filter(([kk]) => W.SRC[kk] && W.SRC[kk].lastSuccess).map(([kk, n]) => `${n}: ${when(W.SRC[kk].lastSuccess)}`);
+  if (ts.length) P.para('Last successful refresh: ' + ts.join(' · '), {size:8, color:'#5a6672'});
+  P.h2('Limitations');
+  for (const x of eventLimits(e)) P.bullet(x, {size:9});
+  P.bullet(NOTICE, {size:9});
+  return P.output();
+}
+
+// ---------------------------------------------------------------- daily CAT intelligence briefing (deterministic templates)
+function outlookStates(geom){
+  if (!CO.ready || !geom) return [];
+  const st = new Map();
+  for (const [x, y, a] of sampleGeom(geom, 0.25)){ const c = countyAt(x, y); if (c) st.set(c.st, (st.get(c.st) || 0) + a); }
+  return [...st.entries()].sort((a, b) => b[1] - a[1]).map(x => x[0]);
+}
+function spcThreat(day){
+  const j = W.spc[day]; if (!j || j.failed) return {day, txt:`SPC Day ${day} outlook unavailable.`, cat:null};
+  const order = ['TSTM', 'MRGL', 'SLGT', 'ENH', 'MDT', 'HIGH'], name = {MRGL:'Marginal', SLGT:'Slight', ENH:'Enhanced', MDT:'Moderate', HIGH:'High'};
+  const fs = (j.features || []).filter(f => f.geometry && order.indexOf(f.properties && f.properties.LABEL) >= 1);
+  if (!fs.length) return {day, txt:`SPC Day ${day}: no severe-weather risk areas (thunderstorms only or none).`, cat:null};
+  const top = fs.reduce((a, f) => order.indexOf(f.properties.LABEL) > order.indexOf(a.properties.LABEL) ? f : a);
+  const sts = outlookStates(top.geometry), slg = fs.filter(f => order.indexOf(f.properties.LABEL) >= 2);
+  const slgSt = [...new Set(slg.flatMap(f => outlookStates(f.geometry)))];
+  return {day, cat:top.properties.LABEL, txt:`SPC Day ${day}: highest risk ${name[top.properties.LABEL]}${sts.length ? ' over ' + sts.slice(0, 6).join(', ') : ''}.` +
+    (slgSt.length && top.properties.LABEL !== 'MRGL' ? ` Slight risk or higher across ${slgSt.slice(0, 12).join(', ')}${slgSt.length > 12 ? ' and others' : ''}.` : '')};
+}
+function buildBriefing(){
+  const now = Date.now(), evs = EVENTS.filter(e => e.family !== 'outlook'), Hh = hist();
+  const cnt = k => evs.filter(e => e.pclass === k).length;
+  const top = evs.filter(e => e.score != null).sort(sorters.priority);
+  const M = metrics(EVENTS), per = periodLabel(C.period).toLowerCase();
+  const lsrOK = (W.dmg.ok && W.dmg.ok.lsr) || C.demo;
+  const S = [];
+  // executive summary
+  const ex = [`As of ${new Date(now).toLocaleString([], {weekday:'long', month:'long', day:'numeric', hour:'numeric', minute:'2-digit'})}, CAT Assessment Wall is tracking ` +
+    `${evs.length} event${evs.length === 1 ? '' : 's'} in the ${per}: ${cnt('crit')} Critical, ${cnt('high')} High, ${cnt('elev')} Elevated and ${cnt('mon')} Monitor.`];
+  if (top[0]) ex.push(`The highest-priority event is ${top[0].name} (${PNAME(top[0].pclass)} ${top[0].score}${top[0].escalated ? ', escalating' : ''}).`);
+  ex.push(`${M.counties != null ? M.counties + ' counties of concern' : 'Counties of concern unavailable'}; ${lsrOK ? (M.damage || 0) + ' public damage report' + (M.damage === 1 ? '' : 's') : 'damage reports unavailable (storm report feed down)'}; ` +
+    `estimated impact area ${M.impact != null ? fmtN(M.impact) + ' mi²' : 'N/A'}.`);
+  const d1 = spcThreat(1); if (d1.cat) ex.push(d1.txt);
+  const ch = computeChanges(); if (ch && ch.items.length) ex.push(`${ch.events} event${ch.events === 1 ? ' has' : 's have'} new developments since the last review (${when(ch.since)}).`);
+  S.push({h:'Executive summary', p:ex});
+  // overnight / previous 24 hours (current events and events recorded on this device)
+  const live = new Map(evs.filter(e => e.recId).map(e => [e.recId, e]));
+  const over = Object.values(Hh.ev).filter(r => r.last >= now - 24*3600000 && RANK(r.peak.c) >= 1 && !(C.demo && !r.id.startsWith('DEMO')))
+    .sort((a, b) => RANK(b.peak.c) - RANK(a.peak.c) || (b.peak.s ?? -1) - (a.peak.s ?? -1)).slice(0, 15);
+  S.push({h:'Overnight events (previous 24 hours)', b:over.length ? over.map(r => { const e = live.get(r.id);
+    return `${r.name}: peak ${PNAME(r.peak.c)}${r.peak.s != null ? ' ' + r.peak.s : ''}. ${r.type}${r.states && r.states.length ? ' · ' + r.states.slice(0, 6).join(', ') : ''}${r.sevTxt ? ' · ' + r.sevTxt.split('; ').slice(0, 2).join('; ') : ''}. Now ${e ? e.status.toLowerCase() + (e.pclass ? ', ' + PNAME(e.pclass) + (e.score != null ? ' ' + e.score : '') : '') : 'no longer listed'}.`; })
+    : ['No Elevated, High or Critical events recorded on this device in the previous 24 hours.'],
+    note:`Based on events recorded on this device since ${when(Hh.since)}.`});
+  // events requiring attention
+  const att = top.filter(e => e.pclass === 'crit' || e.pclass === 'high');
+  S.push({h:'Events requiring attention (Critical and High)', b:att.length ? att.slice(0, 12).map(e => `${e.name}: ${PNAME(e.pclass)} ${e.score}${e.escalated ? ' (escalating: ' + e.escWhy[0] + ')' : ''}. ${e.type}. ${sevLine(e) || 'Severity measurements pending'}. ` +
+    `${e.counties.size} count${e.counties.size === 1 ? 'y' : 'ies'} of concern${e.impactArea != null ? ', ' + fmtMi(e.impactArea) + ' mi² footprint' : ''}. ${recommend(e)[0]}`) : ['No Critical or High priority events at this time.']});
+  // potential damage
+  const pd = new Map();
+  for (const e of top.filter(e => RANK(e.pclass) >= 1)) for (const p of e.damageChars) (pd.get(p) || pd.set(p, []).get(p)).push(e);
+  S.push({h:'Potential damage', b:pd.size ? [...pd.entries()].sort((a, b) => b[1].length - a[1].length).map(([p, list]) =>
+    `${DAMAGE[p].label} (${list.length} event${list.length > 1 ? 's' : ''}: ${list.slice(0, 3).map(e => e.region).join(', ')}${list.length > 3 ? '…' : ''}): potential ${dmgText(p)}.`)
+    : ['No Elevated or higher events, so no damage characteristics to summarize.'], note:'Typical damage for these perils, not verified damage.'});
+  // geographic concerns
+  const sig = top.filter(e => RANK(e.pclass) >= 1), stc = new Map(), coSet = new Map(), metros = new Set();
+  for (const e of sig){ for (const s2 of e.states) stc.set(s2, (stc.get(s2) || 0) + 1); for (const x of e.counties.values()) coSet.set(x.c.fips, x.c); }
+  if (CO.ready) for (const [n, lat, lon] of W.CITIES){ const c = countyAt(lon, lat); if (c && coSet.has(c.fips)) metros.add(n); }
+  const bigCo = [...coSet.values()].filter(c => popOf(c.fips) != null).sort((a, b) => popOf(b.fips) - popOf(a.fips)).slice(0, 12);
+  S.push({h:'Geographic concerns', b:sig.length ? [
+    `States: ${[...stc.entries()].sort((a, b) => b[1] - a[1]).map(([s2, n]) => s2 + (n > 1 ? ' (' + n + ')' : '')).join(', ') || '—'}.`,
+    `Counties of concern in Elevated or higher events: ${coSet.size}. Most populous: ${bigCo.map(c => `${c.name} ${c.st} (${fmtN(popOf(c.fips))})`).join(', ') || '—'}.`,
+    `Metropolitan areas within counties of concern: ${[...metros].join(', ') || 'none of the tracked major cities'}.`] : ['No Elevated or higher events.'],
+    note:'Geographic intersection only. It does not mean property was damaged.'});
+  // developing threats 24/48/72 h
+  const watches = [...new Map(evs.flatMap(e => e.alerts.concat(e.related)).filter(m => m.kind === 'watch' && m.active).map(m => [m.a.id, m])).values()];
+  const wTxt = [...new Set(watches.map(m => m.a.event))].map(t => { const ws = watches.filter(m => m.a.event === t);
+    const sts = [...new Set(ws.flatMap(m => m.counties.map(f => (CO.byFips.get(f) || {}).st)).filter(Boolean))];
+    return `${ws.length} ${t}${ws.length > 1 ? 'es' : ''}${sts.length ? ' (' + sts.slice(0, 8).join(', ') + ')' : ''}, latest expiry ${when(Math.max(...ws.map(m => m.a.expires)))}`; });
+  const storms = evs.filter(e => e.storm);
+  const rivfc = evs.filter(e => e.rivfc && e.rivfc.length);
+  const d2 = spcThreat(2), d3 = spcThreat(3);
+  S.push({h:'Developing threats', sub:[
+    ['Next 24 hours', [d1.txt].concat(wTxt.length ? ['Active watches: ' + wTxt.join('; ') + '.'] : ['No active watches.'],
+      storms.map(e => `${e.storm.kind} ${e.storm.name}: ${e.storm.kt ? Math.round(e.storm.kt*1.15078/5)*5 + ' mph sustained' : 'intensity unavailable'}; follow each NHC advisory.`),
+      rivfc.length ? [`River flooding forecast at ${rivfc.reduce((a, e) => a + e.rivfc.length, 0)} gauge(s) (${[...new Set(rivfc.flatMap(e => e.states))].join(', ') || 'see events'}).`] : [])],
+    ['24 to 48 hours', [d2.txt]], ['48 to 72 hours', [d3.txt]]],
+    note:'Forecasts from the Storm Prediction Center (severe storms only), NWS watches, NHC and NWS river forecasts. Winter, flood and heat forecasts beyond active watches are not included.'});
+  // recommended actions
+  const ra = [];
+  for (const e of att.slice(0, 8)) ra.push(`${e.name}: ${recommend(e).slice(0, 2).join(' ')}`);
+  if (ch && ch.items.length) ra.push(`Review What's Changed (${ch.events} event${ch.events === 1 ? '' : 's'} with new developments).`);
+  if (d1.cat && ['ENH', 'MDT', 'HIGH'].includes(d1.cat)) ra.push('Review the developing severe-storm threat in the SPC Day 1 risk area.');
+  if (!ra.length) ra.push('Continue monitoring.');
+  S.push({h:'Recommended actions', b:ra, note:'Neutral monitoring guidance only. Does not determine coverage, insured losses or claim eligibility.'});
+  const src = SOURCES.map(([k, n, , m, dm]) => [n, srcStatus(k, m, dm)]).filter(x => x[1] !== 'Pending' && x[1] !== 'Current');
+  return {title:'Daily CAT Intelligence Briefing', when:now, demo:C.demo, period:per, sections:S,
+    limits:[NOTICE, 'CAT alerts and this briefing supplement, and do not replace, official emergency warnings.',
+      src.length ? 'Data sources not current at generation time: ' + src.map(x => `${x[0]} (${x[1]})`).join('; ') + '.' : 'All monitored data sources were current at generation time.']};
+}
+function briefingHtml(B){
+  const list = a => `<ul class="k-list2">${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+  return `<div class="k-brief">${B.demo ? '<div class="k-demo">DEMONSTRATION DATA — not live</div>' : ''}
+    <p class="k-note">Generated ${esc(new Date(B.when).toLocaleString())} · monitoring period: ${esc(B.period)} · built from structured public data (no AI)</p>
+    ${B.sections.map(s2 => `<h3>${esc(s2.h)}</h3>${s2.p ? s2.p.map(x => `<p>${esc(x)}</p>`).join('') : ''}${s2.b ? list(s2.b) : ''}
+      ${s2.sub ? s2.sub.map(([h, a]) => `<p><b>${esc(h)}</b></p>${list(a)}`).join('') : ''}${s2.note ? `<p class="k-note">${esc(s2.note)}</p>` : ''}`).join('')}
+    <h3>Limitations</h3>${list(B.limits)}</div>`;
+}
+function briefingText(B){
+  const L = [`${B.title.toUpperCase()}${B.demo ? ' (DEMONSTRATION DATA)' : ''}`, `Generated ${new Date(B.when).toLocaleString()} · ${B.period}`, ''];
+  for (const s2 of B.sections){
+    L.push(s2.h.toUpperCase());
+    (s2.p || []).forEach(x => L.push(x)); (s2.b || []).forEach(x => L.push('- ' + x));
+    (s2.sub || []).forEach(([h, a]) => { L.push(h + ':'); a.forEach(x => L.push('  - ' + x)); });
+    if (s2.note) L.push('(' + s2.note + ')');
+    L.push('');
+  }
+  L.push('LIMITATIONS'); B.limits.forEach(x => L.push('- ' + x));
+  return L.join('\n');
+}
+function briefingPdf(B){
+  const P = new window.CATX.Pdf({title:B.title, footer:`CAT Assessment Wall · Daily briefing · ${new Date(B.when).toLocaleString()} · Public information only.`});
+  if (B.demo) P.para('DEMONSTRATION DATA: simulated events for testing. Not live.', {size:12, bold:true, color:'#b3001b'});
+  P.para('CAT Assessment Wall · National Catastrophe Intelligence', {size:9, color:'#5a6672', gap:0});
+  P.h1(B.title);
+  P.para(`Generated ${new Date(B.when).toLocaleString()} · monitoring period: ${B.period}`, {size:10, color:'#3a4654'});
+  // national overview map: priority events
+  const evs = EVENTS.filter(e => e.family !== 'outlook' && RANK(e.pclass) >= 1);
+  const st = (window.US_STATES && window.US_STATES.features) || [];
+  const layers = [{geoms:st.map(f => f.geometry), fill:'#ffffff', alpha:1, stroke:'#9aa7b4', width:.5}];
+  for (const k of ['elev', 'high', 'crit']){
+    const es = evs.filter(e => e.pclass === k);
+    layers.push({geoms:es.flatMap(e => e.footprints.map(f => f.geom).concat(e.alerts.filter(m => m.geom).map(m => m.geom))), fill:PCOLOR[k], alpha:.45, stroke:PCOLOR[k], width:.5});
+    if (CO.ready) layers.push({geoms:es.flatMap(e => [...e.counties.values()].map(x => x.c.geom)), fill:PCOLOR[k], alpha:.25});
+    layers.push({points:es.map(e => [(e.bbox[0] + e.bbox[2])/2, (e.bbox[1] + e.bbox[3])/2]), color:PCOLOR[k], r:3.2});
+  }
+  P.map([-124.8, 24.4, -66.9, 49.4], layers, {height:250, caption:'Lower 48: Elevated (yellow), High (orange) and Critical (red) events with their counties, footprints and warning areas.'});
+  for (const s2 of B.sections){
+    P.h2(s2.h);
+    (s2.p || []).forEach(x => P.para(x));
+    (s2.b || []).forEach(x => P.bullet(x));
+    (s2.sub || []).forEach(([h, a]) => { P.para(h, {bold:true, gap:1}); a.forEach(x => P.bullet(x)); });
+    if (s2.note) P.para(s2.note, {size:8.5, color:'#5a6672'});
+  }
+  P.h2('Limitations'); B.limits.forEach(x => P.bullet(x, {size:9}));
+  return P.output();
+}
+function openBriefing(){
+  const B = buildBriefing();
+  openModal(B.title, briefingHtml(B) + `<div class="k-exp" style="justify-content:flex-end"><button data-b="copy">Copy text</button><button data-b="print">Print</button><button data-b="pdf" class="on">Download PDF</button></div>`);
+  $$('#kMBody [data-b]').forEach(b => b.addEventListener('click', async () => {
+    const k = b.dataset.b;
+    if (k === 'copy'){
+      const txt = briefingText(B);
+      try { await navigator.clipboard.writeText(txt); infoToast('Briefing copied as text'); }
+      catch (e) { const ta = document.createElement('textarea'); ta.value = txt; ta.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(ta); ta.select();
+        let ok = false; try { ok = document.execCommand('copy'); } catch (e2) {} ta.remove(); infoToast(ok ? 'Briefing copied as text' : 'Copying is not available here'); }
+    } else if (k === 'print'){
+      if (W.IN_APP){ infoToast('Printing is not available in the board app. Use the website, or Download PDF there.'); return; }
+      document.body.classList.add('cat-printing'); setTimeout(() => { window.print(); setTimeout(() => document.body.classList.remove('cat-printing'), 500); }, 50);
+    } else download(`cat-briefing-${tagName()}.pdf`, briefingPdf(B), 'application/pdf');
+  }));
 }
 
 // ---------------------------------------------------------------- view switching
@@ -2283,7 +3335,7 @@ function hide(){
   }
 }
 function setPeriod(h){
-  C.period = h; saveC();
+  C.period = h; saveC(); periodChangedAt = Date.now();
   W.loadDamage(h);
   W.loadQuakes(h <= 24 ? 'day' : h <= 168 ? 'week' : 'month');
   rebuild();
@@ -2301,6 +3353,8 @@ async function refreshAll(quiet){
   if (!quiet || stale(P2.nhc && P2.nhc.time, 15)) jobs.push(loadTropical().then(rebuild));
   if (!quiet || stale(P2.fires && P2.fires.time, 30)) jobs.push(loadFires().then(rebuild));
   if (!quiet || stale(P2.rivfc && P2.rivfc.time, 30)) jobs.push(loadRiverForecast().then(rebuild));
+  if (!quiet || stale(P2.mesh && P2.mesh.time, 10) || (W.SRC.mesh && W.SRC.mesh.ok === false && stale(W.SRC.mesh.lastAttempt, 10))) jobs.push(loadMesh().then(rebuild));
+  if (!quiet || !W.spcTime[3] || Date.now() - W.spcTime[3] > 60*60000) jobs.push(W.loadSpc(3));   // day 3 is used by the daily briefing
   if (quiet || refreshing) return;
   // manual refresh: show progress until every source has answered, then rebuild and confirm
   refreshing = true;
