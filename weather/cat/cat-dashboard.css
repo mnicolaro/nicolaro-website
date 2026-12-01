@@ -216,3 +216,6 @@ body.cat-present .k-ev .nm{font-size:1.1em}
 @media (prefers-reduced-motion:reduce){ #cat *{transition:none!important;animation:none!important} }
 /* map credits sit bottom-right in the CAT map so they don't cover the map tools */
 body.cat .maplibregl-ctrl-top-left{top:auto;left:auto;bottom:.4em;right:.4em}
+#cat button.busy svg{animation:kspin 1s linear infinite}
+@keyframes kspin{to{transform:rotate(360deg)}}
+#cat #kClear{border-color:var(--m-amber);color:var(--m-amber);font-weight:700}

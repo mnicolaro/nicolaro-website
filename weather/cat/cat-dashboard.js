@@ -12,6 +12,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
+const BUILD = '2.0.1';
 
 // ---------------------------------------------------------------- utilities
 const $ = (s, r = document) => r.querySelector(s);
@@ -60,7 +61,7 @@ const DEFAULTS = {
   cycle:true, cycleSec:20, resumeSec:60, chime:false, night:false, nightFrom:22, nightTo:6, demo:false,
   weights:{sev:35, pop:25, ext:15, dmg:15, esc:10},
   thresholds:{crit:80, high:65, elev:40},
-  layers:{labels:true, warnings:true, forecast:true, surveys:true, dmgrep:true, hail:true, tornado:true, wind:true, flood:true, winter:true,
+  layers:{statenames:true, labels:true, warnings:true, forecast:true, surveys:true, dmgrep:true, hail:true, tornado:true, wind:true, flood:true, winter:true,
     quakes:true, radar:false, counties:false, states:true, pins:false},
   opacity:0.55
 };
@@ -858,7 +859,7 @@ function build(){
     </div>
     <aside class="k-side" aria-label="National event monitoring">
       <div class="k-reghead">
-        <div class="row1"><h2>National event monitoring</h2><select id="kSort" aria-label="Sort events">
+        <div class="row1"><h2>National event monitoring</h2><button id="kClear" hidden>Clear filters ✕</button><select id="kSort" aria-label="Sort events">
           <option value="priority">Priority</option><option value="recent">Most recent</option><option value="severity">Severity</option>
           <option value="extent">Geographic extent</option><option value="reports">Public reports</option><option value="type">Event type</option></select></div>
         <div class="k-chips" id="kPeriod" role="group" aria-label="Monitoring period">${PERIODS.map(([h, l]) => `<button data-h="${h}">${l}</button>`).join('')}</div>
@@ -896,6 +897,10 @@ function wire(){
   $('#mArea').addEventListener('click', openArea);
   $('#mDmg').addEventListener('click', () => { C.layers.dmgrep = true; saveC(); applyLayers(); openReports(); });
   $('#kSort').addEventListener('change', e => { F.sort = e.target.value; render(); });
+  $('#kClear').addEventListener('click', () => {
+    for (const [id, k] of [['#fPri', 'priority'], ['#fPer', 'peril'], ['#fReg', 'region'], ['#fSt', 'state'], ['#fStat', 'status']]){ F[k] = 'all'; $(id).value = 'all'; }
+    render();
+  });
   for (const [id, k] of [['#fPri', 'priority'], ['#fPer', 'peril'], ['#fReg', 'region'], ['#fSt', 'state'], ['#fStat', 'status']])
     $(id).addEventListener('change', e => { F[k] = e.target.value; F.limit = 60; render(); });
   $('#kPeriod').addEventListener('click', e => { const b = e.target.closest('[data-h]'); if (!b) return; setPeriod(+b.dataset.h); });
@@ -905,7 +910,7 @@ function wire(){
   $('#kZoomEv').addEventListener('click', () => zoomToEvent(selId));
   $('#kLayersBtn').addEventListener('click', () => { layersOpen = !layersOpen; renderLayers(); });
   $$('#cat [data-area]').forEach(b => b.addEventListener('click', () => { $$('#cat [data-area]').forEach(x => x.classList.toggle('on', x === b)); fitArea(b.dataset.area); }));
-  $('#kRefresh').addEventListener('click', refreshAll);
+  $('#kRefresh').addEventListener('click', () => refreshAll(false));
   $('#kStatus').addEventListener('click', openSources);
   $('#kSettings').addEventListener('click', openSettings);
   $('#kPresent').addEventListener('click', togglePresent);
@@ -954,6 +959,9 @@ function render(){
   fs.innerHTML = '<option value="all">All states</option>' + sts.map(s => `<option>${s}</option>`).join('');
   fs.value = sts.includes(cur) ? cur : 'all';
   $$('#kPeriod [data-h]').forEach(b => b.classList.toggle('on', +b.dataset.h === C.period));
+  const active = ['priority', 'peril', 'region', 'state', 'status'].filter(k => F[k] !== 'all');
+  $('#kClear').hidden = !active.length;
+  $('#kClear').textContent = active.length ? `Clear filters (${active.length}) ✕` : '';
   // demo banner
   let banner = $('#kDemoBanner');
   if (C.demo && !banner){ banner = document.createElement('div'); banner.id = 'kDemoBanner'; banner.className = 'k-demo';
@@ -976,7 +984,11 @@ function renderCards(list){
   const loaded = C.demo || (W.SRC.alerts && W.SRC.alerts.everOk);
   setCard('#mPri', loaded ? M.priority : (W.SRC.alerts && W.SRC.alerts.ok === false ? 'Unavailable' : 'Loading…'), `Critical and High · ${per}`, M.priority > 0);
   $('#mPri').classList.toggle('sel', F.priority === 'ch');
-  setCard('#mCo', M.counties == null ? (CO.failed ? 'Unavailable' : 'Loading…') : M.counties, 'Unique counties in event footprints');
+  const selEv = selId && EVENTS.find(e => e.id === selId);
+  if (selEv && CO.ready) setCard('#mCo', selEv.counties.size, `Selected event · ${M.counties} nationally`);
+  else setCard('#mCo', M.counties == null ? (CO.failed ? 'Unavailable' : 'Loading…') : M.counties,
+    CO.ready ? `Unique counties in event footprints · ${CO.list.length.toLocaleString()} counties loaded` : 'Loading county boundaries…');
+  $('#mCo').classList.toggle('sel', !!selEv);
   setCard('#mArea', M.impact == null ? 'N/A' : fmtN(M.impact),
     M.impact == null ? (M.warned ? `No estimated footprint yet · warned area ≈ ${fmtN(M.warned)} mi²` : 'No estimated footprints available') : 'Surveyed/estimated footprints only');
   setCard('#mDmg', M.damage == null ? (W.SRC.lsr && W.SRC.lsr.ok === false ? 'Unavailable' : 'Loading…') : M.damage, `Public reports describing damage · ${per}`);
@@ -1007,7 +1019,7 @@ function renderList(list){
   if (!sorted.length){
     const src = W.SRC.alerts;
     L.innerHTML = `<div class="k-empty">${!C.demo && (!src || !src.everOk) ? 'Waiting for data sources…' :
-      EVENTS.length ? 'No events match these filters.' : `No qualifying events in the ${periodLabel(C.period).toLowerCase()}. Data sources are being monitored.`}</div>`;
+      EVENTS.length ? `No events match these filters (${EVENTS.length} events hidden). Tap “Clear filters” to show everything.` : `No qualifying events in the ${periodLabel(C.period).toLowerCase()}. Data sources are being monitored.`}</div>`;
     return;
   }
   L.innerHTML = sorted.slice(0, F.limit).map(rowHtml).join('') +
@@ -1078,6 +1090,12 @@ function addLayers(){
     m.addSource(id, {type:'geojson', data:empty});
   const below = 'mask', lines = 'city-dot';
   const op = () => C.opacity;
+  m.addSource('cat-states-lbl', {type:'geojson', data:stateLabels()});
+  m.addLayer({id:'cat-state-names', type:'symbol', source:'cat-states-lbl', layout:{visibility:'none',
+    'text-field':['step', ['zoom'], ['case', ['==', ['get','small'], 1], ['get','ab'], ['get','name']], 6, ['get','name']],
+    'text-font':['Noto Sans Bold'], 'text-size':['interpolate', ['linear'], ['zoom'], 3, 11*S, 5, 15*S, 7, 22*S],
+    'text-letter-spacing':.22, 'text-max-width':8, 'text-allow-overlap':true, 'text-ignore-placement':true},
+    paint:{'text-color':'#b8c7d6', 'text-opacity':.28}}, below);
   m.addLayer({id:'cat-county-line', type:'line', source:'cat-counties', layout:{visibility:'none'}, paint:{'line-color':'#2c3b49', 'line-width':.5*S}}, lines);
   m.addLayer({id:'cat-fcst-fill', type:'fill', source:'cat-fcst', layout:{visibility:'none'}, paint:{'fill-color':['get','color'], 'fill-opacity':.1*op()/.55}}, below);
   m.addLayer({id:'cat-evcounty-fill', type:'fill', source:'cat-evcounty', layout:{visibility:'none'}, paint:{'fill-color':['get','color'], 'fill-opacity':.3*op()/.55}}, below);
@@ -1109,7 +1127,33 @@ function addLayers(){
     paint:{'text-color':'#eef3f8', 'text-halo-color':'rgba(8,13,20,.95)', 'text-halo-width':2.2*S}});
   if (CO.ready) m.getSource('cat-counties').setData({type:'FeatureCollection', features:CO.list.map(c => ({type:'Feature', geometry:c.geom, properties:{f:c.fips}}))});
 }
+// faint state names, drawn under all event data so anything can cover them
+const STATE_ABBR = {Alabama:'AL',Alaska:'AK',Arizona:'AZ',Arkansas:'AR',California:'CA',Colorado:'CO',Connecticut:'CT',Delaware:'DE','District of Columbia':'DC',
+  Florida:'FL',Georgia:'GA',Hawaii:'HI',Idaho:'ID',Illinois:'IL',Indiana:'IN',Iowa:'IA',Kansas:'KS',Kentucky:'KY',Louisiana:'LA',Maine:'ME',Maryland:'MD',
+  Massachusetts:'MA',Michigan:'MI',Minnesota:'MN',Mississippi:'MS',Missouri:'MO',Montana:'MT',Nebraska:'NE',Nevada:'NV','New Hampshire':'NH','New Jersey':'NJ',
+  'New Mexico':'NM','New York':'NY','North Carolina':'NC','North Dakota':'ND',Ohio:'OH',Oklahoma:'OK',Oregon:'OR',Pennsylvania:'PA','Rhode Island':'RI',
+  'South Carolina':'SC','South Dakota':'SD',Tennessee:'TN',Texas:'TX',Utah:'UT',Vermont:'VT',Virginia:'VA',Washington:'WA','West Virginia':'WV',
+  Wisconsin:'WI',Wyoming:'WY','Puerto Rico':'PR'};
+const SMALL_STATES = new Set(['CT','DE','DC','MD','MA','NH','NJ','RI','VT','HI','PR']);
+const LABEL_AT = {FL:[-81.6,28.4], MI:[-84.7,43.4], LA:[-92.2,31.0], ID:[-114.7,44.1], MD:[-76.8,39.1], KY:[-85.3,37.5], VA:[-78.6,37.5], MA:[-71.9,42.3],
+  NY:[-75.3,42.9], CA:[-119.6,37.0], TX:[-99.3,31.3], AK:[-152,64], HI:[-157.3,20.6], WV:[-80.6,38.6], NC:[-79.3,35.5], TN:[-86.3,35.85], OK:[-97.4,35.5],
+  MN:[-94.4,46.0], NJ:[-74.5,40.15], DE:[-75.5,38.95], RI:[-71.5,41.65], CT:[-72.7,41.6], NH:[-71.6,43.7], VT:[-72.7,44.0], DC:[-77.0,38.9], PR:[-66.5,18.2]};
+function stateLabels(){
+  const feats = [];
+  for (const f of (window.US_STATES && window.US_STATES.features) || []){
+    const name = f.properties.name, ab = STATE_ABBR[name]; if (!ab) continue;
+    let at = LABEL_AT[ab];
+    if (!at){       // centroid of the largest ring
+      let best = null, ba = 0;
+      for (const p of polysOf(f.geometry)){ const a = ringArea(p[0]); if (a > ba){ ba = a; best = p[0]; } }
+      let x = 0, y = 0; for (const c of best) { x += c[0]; y += c[1]; } at = [x/best.length, y/best.length];
+    }
+    feats.push({type:'Feature', geometry:{type:'Point', coordinates:at}, properties:{name:name.toUpperCase(), ab, small:SMALL_STATES.has(ab) ? 1 : 0}});
+  }
+  return {type:'FeatureCollection', features:feats};
+}
 const CAT_LAYERS = {
+  statenames:['cat-state-names'],
   labels:['cat-label'], warnings:['cat-warn-fill', 'cat-warn-line', 'cat-evcounty-fill', 'cat-evcounty-line', 'cat-evcounty-wline'], forecast:['cat-fcst-fill', 'cat-fcst-line'],
   surveys:['cat-obsfp-fill', 'cat-obsfp-line'], quakes:['cat-eq-dot'], counties:['cat-county-line'], states:['state-line']
 };
@@ -1192,7 +1236,7 @@ function renderLayers(){
   const pend = (t, why) => `<div class="pend"><span>${t}</span><em>${why}</em></div>`;
   P.innerHTML = `<h4>Events</h4>${cb('labels', 'Active catastrophe events (labels)')}${cb('warnings', 'Weather watches & warnings')}${cb('forecast', 'Forecast threats (SPC outlook)')}${cb('surveys', 'Surveyed tornado / damage paths')}
     <h4>Public reports</h4>${cb('dmgrep', 'Reported storm damage')}${cb('hail', 'Hail reports')}${cb('tornado', 'Tornado reports')}${cb('wind', 'Wind reports')}${cb('flood', 'Flash flooding & river gauges')}${cb('winter', 'Winter storms / freeze reports')}
-    <h4>Other hazards & context</h4>${cb('quakes', 'Earthquakes')}${cb('radar', 'Weather radar (latest)')}${cb('counties', 'County boundaries')}${cb('states', 'State boundaries')}${cb('pins', 'My pins (private to this device)')}
+    <h4>Other hazards & context</h4>${cb('quakes', 'Earthquakes')}${cb('statenames', 'State names')}${cb('radar', 'Weather radar (latest)')}${cb('counties', 'County boundaries')}${cb('states', 'State boundaries')}${cb('pins', 'My pins (private to this device)')}
     <h4>Overlay opacity</h4><input type="range" min="0.15" max="1" step="0.05" value="${C.opacity}" id="kOpacity" aria-label="Overlay opacity">
     <h4>Coming in later phases</h4>${pend('Estimated hail swaths', 'Phase 2')}${pend('Hurricane tracks & wind probabilities', 'Phase 2')}${pend('Storm surge', 'Phase 2')}
     ${pend('Rainfall accumulation', 'Phase 2')}${pend('Wildfire activity & perimeters', 'Phase 2')}${pend('Earthquake shaking areas', 'Phase 2')}${pend('Population density', 'Phase 2')}
@@ -1347,6 +1391,8 @@ function openModal(title, html){ $('#kMTitle').textContent = title; $('#kMBody')
 function closeModal(){ $('#kModal').hidden = true; }
 function openCounties(){
   const M = CAT._metrics; if (!M || !M.countyMap) return;
+  const selEv = selId && EVENTS.find(e => e.id === selId);
+  if (selEv){ openEventCounties(selEv, M); return; }
   const rows = [...M.countyMap.values()].sort((a, b) => a.c.st.localeCompare(b.c.st) || a.c.name.localeCompare(b.c.name)).map(x => {
     const top = x.evs.slice().sort((a, b) => (b.score ?? -1) - (a.score ?? -1))[0];
     return `<tr><td>${esc(x.c.name)}</td><td>${esc(x.c.st)}</td><td>${x.c.fips}</td><td class="n">${popOf(x.c.fips) != null ? fmtN(popOf(x.c.fips)) : '—'}</td>
@@ -1355,6 +1401,18 @@ function openCounties(){
   openModal(`Counties of concern (${M.countyMap.size})`, rows ? `<p class="k-note">Counties intersecting current event footprints (${esc(periodLabel(C.period).toLowerCase())}, current filters). Each county counted once. Intersection is geographic only.</p>
     <div style="overflow:auto"><table class="k-tbl"><thead><tr><th>County</th><th>State</th><th>FIPS</th><th class="n">Population</th><th>Highest-priority event</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="k-empty">No counties of concern for the current filters.</p>');
   $$('#kMBody [data-go]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); closeModal(); select(a.dataset.go, true); }));
+}
+function openEventCounties(e, M){
+  const rows = [...e.counties.values()].sort((a, b) => (b.area || 0) - (a.area || 0) || a.c.name.localeCompare(b.c.name)).map(x => {
+    const pct = x.area != null ? Math.min(100, x.area/x.c.area*100) : null, p = popOf(x.c.fips);
+    return `<tr><td>${esc(x.c.name)}</td><td>${esc(x.c.st)}</td><td>${x.c.fips}</td><td class="n">${x.area != null ? fmtN(Math.min(x.area, x.c.area)) : '—'}</td>
+      <td class="n">${pct != null ? (pct < 1 ? '<1' : Math.round(pct)) + '%' : '—'}</td><td class="n">${p != null ? fmtN(p) : '—'}</td><td class="k-note">${esc(x.basis)}</td></tr>`;
+  }).join('');
+  openModal(`Counties of concern — ${e.name} (${e.counties.size})`, `<p class="k-note">Counties intersecting this event's footprint. Geographic intersection only, not verified damage.
+    National total for the current filters: ${M.counties}. <a href="#" id="kAllCo">Show all ${M.counties} counties</a></p>
+    ${rows ? `<div style="overflow:auto"><table class="k-tbl"><thead><tr><th>County</th><th>State</th><th>FIPS</th><th class="n">Area mi²</th><th class="n">% of county</th><th class="n">Population</th><th>Basis</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : '<p class="k-empty">No counties identified for this event yet.</p>'}`);
+  $('#kAllCo').addEventListener('click', ev => { ev.preventDefault(); const keep = selId; selId = null; openCounties(); selId = keep; });
 }
 function openArea(){
   const M = CAT._metrics || {};
@@ -1388,7 +1446,11 @@ function openSources(){
   }).join('');
   openModal('Data source status', `<div style="overflow:auto"><table class="k-tbl k-src"><thead><tr><th>Source</th><th>Status</th><th>Last attempt</th><th>Last success</th><th>Data time</th><th>Cached</th><th>Error</th></tr></thead><tbody>${rows}</tbody></table></div>
     <p class="k-note">Current = refreshed on schedule · Delayed = older than expected · Cached = last refresh failed, showing earlier data · Unavailable = no data yet.
-    A failed request is never treated as "no events".</p>`);
+    A failed request is never treated as "no events".</p>
+    <p class="k-note">Diagnostics: build ${BUILD} · ${W.IN_APP ? 'board app' : 'web browser'} · counties loaded: ${CO.ready ? CO.list.length : CO.failed ? 'failed' : 'loading'}
+    · population: ${CO.pop ? Object.keys(CO.pop).length + ' counties' : 'not loaded'} · events: ${EVENTS.length} (${filtered().length} after filters)
+    · counties of concern: ${CAT._metrics ? CAT._metrics.counties : '—'} · filters: ${esc(Object.entries(F).filter(([k, v]) => v !== 'all' && k !== 'sort' && k !== 'limit').map(([k, v]) => k + '=' + v).join(', ') || 'none')}
+    · period: ${C.period} h · warnings archived: ${ARCH.size}</p>`);
 }
 function openMore(){
   openModal('Controls', `<div style="display:grid;gap:.6em">
@@ -1541,13 +1603,27 @@ function setPeriod(h){
   W.loadQuakes(h <= 24 ? 'day' : h <= 168 ? 'week' : 'month');
   rebuild();
 }
-function refreshAll(quiet){
-  const h = C.period;
-  if (W.dmgHours !== h || !W.dmg.time || Date.now() - W.dmg.time > 4*60000 || !quiet) W.loadDamage(h);
+let refreshing = false;
+async function refreshAll(quiet){
+  const h = C.period, jobs = [];
+  if (W.dmgHours !== h || !W.dmg.time || Date.now() - W.dmg.time > 4*60000 || !quiet) jobs.push(W.loadDamage(h));
   const wq = h <= 24 ? 'day' : h <= 168 ? 'week' : 'month';
-  if (W.eqWin !== wq || !W.eqTime || Date.now() - W.eqTime > 4*60000 || !quiet) W.loadQuakes(wq);
-  for (const d of [1, 2]) if (!W.spcTime[d] || Date.now() - W.spcTime[d] > 20*60000 || !quiet) W.loadSpc(d);
-  if (!quiet) W.loadAlerts();
+  if (W.eqWin !== wq || !W.eqTime || Date.now() - W.eqTime > 4*60000 || !quiet) jobs.push(W.loadQuakes(wq));
+  for (const d of [1, 2]) if (!W.spcTime[d] || Date.now() - W.spcTime[d] > 20*60000 || !quiet) jobs.push(W.loadSpc(d));
+  if (!quiet) jobs.push(W.loadAlerts());
+  if (!quiet && !CO.pop) jobs.push(loadPopulation());
+  if (quiet || refreshing) return;
+  // manual refresh: show progress until every source has answered, then rebuild and confirm
+  refreshing = true;
+  const b = $('#kRefresh'), lbl = $('span', b);
+  b.disabled = true; b.classList.add('busy'); lbl.textContent = 'Refreshing…';
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  await Promise.race([Promise.all(jobs.map(j => Promise.resolve(j).catch(() => null))), wait(30000)]);
+  for (let i = 0; i < 60 && (W.dmgLoading); i++) await wait(250);    // a refresh already in progress
+  rebuild(); await wait(450);
+  lbl.textContent = 'Refreshed ' + new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+  b.classList.remove('busy'); b.disabled = false; refreshing = false;
+  setTimeout(() => { if (!refreshing) lbl.textContent = 'Refresh'; }, 4000);
 }
 function startTimers(){
   stopTimers();
