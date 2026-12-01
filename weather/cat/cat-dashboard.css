@@ -219,3 +219,18 @@ body.cat .maplibregl-ctrl-top-left{top:auto;left:auto;bottom:.4em;right:.4em}
 #cat button.busy svg{animation:kspin 1s linear infinite}
 @keyframes kspin{to{transform:rotate(360deg)}}
 #cat #kClear{border-color:var(--m-amber);color:var(--m-amber);font-weight:700}
+
+/* 2.0.2 — make filtering obvious */
+.k-fbar{display:flex;align-items:center;gap:.6em;margin:.45em 0 .1em;padding:.45em .6em;border-radius:.5em;
+  background:rgba(240,170,40,.16);background:color-mix(in srgb, var(--m-amber) 16%, transparent);border:1px solid var(--m-amber);color:var(--k-ink);font-size:.88em}
+.k-fbar[hidden]{display:none}
+.k-fbar .t{flex:1;min-width:0;font-weight:600}
+#cat .k-fbar button{flex:none;background:var(--m-amber);color:#1a1300;border:0;font-weight:800;padding:.35em .8em;border-radius:.4em}
+#cat .k-fpill{position:absolute;left:50%;top:.6em;transform:translateX(-50%);z-index:4;background:var(--m-amber);color:#1a1300;border:0;
+  font-weight:800;font-size:.9em;padding:.4em .9em;border-radius:2em;box-shadow:0 .2em .8em rgba(0,0,0,.45);white-space:nowrap;max-width:92%;overflow:hidden;text-overflow:ellipsis}
+.k-fpill[hidden]{display:none}
+.k-toast.info{top:auto;bottom:1.2em;background:#23303d;color:#fff;border:1px solid var(--m-amber);font-weight:700;max-width:90vw;text-align:center}
+.k-toast.info[hidden]{display:none}
+body:not(.cat) #kInfoToast{display:none}
+@media (max-width:1023px){ #cat .k-fpill{top:4.2em;font-size:.82em} }
+@media (max-width:599px){ #cat .k-fpill{top:7.6em} }

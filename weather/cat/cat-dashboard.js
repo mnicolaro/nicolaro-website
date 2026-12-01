@@ -12,7 +12,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '2.0.1';
+const BUILD = '2.0.2';
 
 // ---------------------------------------------------------------- utilities
 const $ = (s, r = document) => r.querySelector(s);
@@ -204,7 +204,7 @@ const roundGeom = g => {
 // ---------------------------------------------------------------- counties (Census boundaries via us-atlas) + population
 const CO = {list:[], byFips:new Map(), grid:new Map(), ready:false, failed:false, pop:null};
 function loadScript(src){
-  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src)); document.head.appendChild(s); });
 }
 async function loadCounties(){
   if (CO.ready || CO.loading) return CO.loading;
@@ -237,20 +237,17 @@ function countyAt(lon, lat){
   for (const c of cand) if (lon >= c.bbox[0] && lon <= c.bbox[2] && lat >= c.bbox[1] && lat <= c.bbox[3] && inGeom([lon, lat], c.geom)) return c;
   return null;
 }
+// County population is bundled (data/county-pop.js): ACS 2019-2023 5-year, public domain.
+// The live api.census.gov request never succeeded from browsers, so there is no network dependency now.
 async function loadPopulation(){
-  const cached = store.get('cat.pop', null);
-  if (cached && Date.now() - cached.t < 30*86400000){ CO.pop = cached.d; W.srcMark('census', true, null, cached.t); return; }
-  for (const yr of [2023, 2022]){
-    try {
-      const r = await W.xfetch(`https://api.census.gov/data/${yr}/acs/acs5?get=B01003_001E&for=county:*&in=state:*`);
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const rows = await r.json(), d = {};
-      for (let i = 1; i < rows.length; i++) d[rows[i][1] + rows[i][2]] = +rows[i][0];
-      CO.pop = d; store.set('cat.pop', {t:Date.now(), d, yr});
-      W.srcMark('census', true, null, Date.now());
-      return;
-    } catch (e) { W.srcMark('census', false, e); }
-  }
+  if (CO.pop) return;
+  try {
+    if (!window.US_COUNTY_POP) await loadScript('data/county-pop.js');
+    const P = window.US_COUNTY_POP; if (!P || !P.d) throw new Error('Population file missing');
+    CO.pop = P.d; CO.popInfo = P;
+    try { localStorage.removeItem('cat.pop'); } catch (e) {}
+    W.srcMark('census', true, null, Date.now());
+  } catch (e) { W.srcMark('census', false, e); }
 }
 const popOf = fips => CO.pop && CO.pop[fips] != null ? CO.pop[fips] : null;
 
@@ -855,13 +852,15 @@ function build(){
       </div>
       <div class="k-layers" id="kLayers" hidden></div>
       <div class="k-caption" id="kCaption" hidden></div>
+      <button class="k-fpill" id="kFPill" hidden></button>
       <div class="k-legend" id="kLegend"></div>
     </div>
     <aside class="k-side" aria-label="National event monitoring">
       <div class="k-reghead">
-        <div class="row1"><h2>National event monitoring</h2><button id="kClear" hidden>Clear filters ✕</button><select id="kSort" aria-label="Sort events">
+        <div class="row1"><h2>National event monitoring</h2><button id="kClear" hidden>Reset filters ✕</button><select id="kSort" aria-label="Sort events">
           <option value="priority">Priority</option><option value="recent">Most recent</option><option value="severity">Severity</option>
           <option value="extent">Geographic extent</option><option value="reports">Public reports</option><option value="type">Event type</option></select></div>
+        <div class="k-fbar" id="kFBar" role="status" hidden><span class="t"></span><button id="kReset">Reset to default</button></div>
         <div class="k-chips" id="kPeriod" role="group" aria-label="Monitoring period">${PERIODS.map(([h, l]) => `<button data-h="${h}">${l}</button>`).join('')}</div>
         <div class="row2">
           <select id="fPri" aria-label="Priority filter"><option value="all">All priorities</option><option value="ch">Critical + High</option>
@@ -892,15 +891,18 @@ function build(){
 
 function wire(){
   $$('#cat [data-view]').forEach(b => b.addEventListener('click', () => b.dataset.view === 'weather' ? hide() : show()));
-  $('#mPri').addEventListener('click', () => { F.priority = F.priority === 'ch' ? 'all' : 'ch'; $('#fPri').value = F.priority; closeDetail(); render(); });
+  $('#mPri').addEventListener('click', () => {
+    F.priority = F.priority === 'ch' ? 'all' : 'ch'; $('#fPri').value = F.priority; F.limit = 60;
+    infoToast(F.priority === 'ch' ? 'Filter on: showing Critical and High events only. Tap the card again or Reset to undo.' : 'Filter off: showing all events.');
+    closeDetail();
+  });
   $('#mCo').addEventListener('click', openCounties);
   $('#mArea').addEventListener('click', openArea);
   $('#mDmg').addEventListener('click', () => { C.layers.dmgrep = true; saveC(); applyLayers(); openReports(); });
   $('#kSort').addEventListener('change', e => { F.sort = e.target.value; render(); });
-  $('#kClear').addEventListener('click', () => {
-    for (const [id, k] of [['#fPri', 'priority'], ['#fPer', 'peril'], ['#fReg', 'region'], ['#fSt', 'state'], ['#fStat', 'status']]){ F[k] = 'all'; $(id).value = 'all'; }
-    render();
-  });
+  $('#kClear').addEventListener('click', resetFilters);
+  $('#kReset').addEventListener('click', resetFilters);
+  $('#kFPill').addEventListener('click', resetFilters);
   for (const [id, k] of [['#fPri', 'priority'], ['#fPer', 'peril'], ['#fReg', 'region'], ['#fSt', 'state'], ['#fStat', 'status']])
     $(id).addEventListener('change', e => { F[k] = e.target.value; F.limit = 60; render(); });
   $('#kPeriod').addEventListener('click', e => { const b = e.target.closest('[data-h]'); if (!b) return; setPeriod(+b.dataset.h); });
@@ -949,6 +951,35 @@ function sevLine(e){
 }
 function dmgShort(e){ const d = DAMAGE[e.primary] || DAMAGE[e.damageChars[0]]; return d ? d.dmg.slice(0, 4).join(', ') : ''; }
 
+const FILTER_LABEL = {
+  priority:{ch:'Critical + High', crit:'Critical', high:'High', elev:'Elevated', mon:'Monitor'},
+};
+function activeFilters(){
+  const out = [];
+  if (F.priority !== 'all') out.push((FILTER_LABEL.priority[F.priority] || F.priority) + ' only');
+  if (F.peril !== 'all') out.push(F.peril === 'forecast' ? 'Forecast threats' : (FAMILY[F.peril] ? FAMILY[F.peril].label : F.peril));
+  if (F.region !== 'all') out.push(F.region);
+  if (F.state !== 'all') out.push(F.state);
+  if (F.status !== 'all') out.push(F.status);
+  return out;
+}
+// Back to the default view: all filters off, priority sort, default period, nothing selected.
+function resetFilters(){
+  for (const [id, k] of [['#fPri', 'priority'], ['#fPer', 'peril'], ['#fReg', 'region'], ['#fSt', 'state'], ['#fStat', 'status']]){ F[k] = 'all'; $(id).value = 'all'; }
+  F.sort = 'priority'; $('#kSort').value = 'priority'; F.limit = 60;
+  const periodChanged = C.period !== DEFAULTS.period;
+  if (periodChanged) setPeriod(DEFAULTS.period);
+  infoToast('Filters reset to default' + (periodChanged ? ` · period ${periodLabel(DEFAULTS.period).toLowerCase()}` : ''));
+  if (detailOpen || selId) closeDetail(); else render();
+}
+let infoTimer = null;
+function infoToast(msg){
+  let t = $('#kInfoToast');
+  if (!t){ t = document.createElement('div'); t.id = 'kInfoToast'; t.className = 'k-toast info'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(infoTimer); infoTimer = setTimeout(() => { t.hidden = true; }, 5000);
+}
+
 function render(){
   if (!built || !CAT.active) return;
   renderHeader();
@@ -959,9 +990,14 @@ function render(){
   fs.innerHTML = '<option value="all">All states</option>' + sts.map(s => `<option>${s}</option>`).join('');
   fs.value = sts.includes(cur) ? cur : 'all';
   $$('#kPeriod [data-h]').forEach(b => b.classList.toggle('on', +b.dataset.h === C.period));
-  const active = ['priority', 'peril', 'region', 'state', 'status'].filter(k => F[k] !== 'all');
-  $('#kClear').hidden = !active.length;
-  $('#kClear').textContent = active.length ? `Clear filters (${active.length}) ✕` : '';
+  const active = activeFilters();
+  $('#kClear').hidden = true;   // superseded by the amber filter bar below the heading
+  const fb = $('#kFBar'), pill = $('#kFPill');
+  fb.hidden = pill.hidden = !active.length;
+  if (active.length){
+    $('.t', fb).textContent = `Filtered: ${active.join(' · ')} — showing ${list.length} of ${EVENTS.length} events`;
+    pill.textContent = `Filtered view · ${list.length} of ${EVENTS.length} events · Reset ✕`;
+  }
   // demo banner
   let banner = $('#kDemoBanner');
   if (C.demo && !banner){ banner = document.createElement('div'); banner.id = 'kDemoBanner'; banner.className = 'k-demo';
@@ -984,6 +1020,7 @@ function renderCards(list){
   const loaded = C.demo || (W.SRC.alerts && W.SRC.alerts.everOk);
   setCard('#mPri', loaded ? M.priority : (W.SRC.alerts && W.SRC.alerts.ok === false ? 'Unavailable' : 'Loading…'), `Critical and High · ${per}`, M.priority > 0);
   $('#mPri').classList.toggle('sel', F.priority === 'ch');
+  if (F.priority === 'ch') $('#mPri .s').textContent = 'FILTER ON · tap to show all';
   const selEv = selId && EVENTS.find(e => e.id === selId);
   if (selEv && CO.ready) setCard('#mCo', selEv.counties.size, `Selected event · ${M.counties} nationally`);
   else setCard('#mCo', M.counties == null ? (CO.failed ? 'Unavailable' : 'Loading…') : M.counties,
@@ -1033,7 +1070,7 @@ const SOURCES = [
   ['dat', 'NWS Damage Assessment Toolkit surveys', 'services.dat.noaa.gov', 15], ['rivers', 'NWS river gauges', 'mapservices.weather.noaa.gov', 15],
   ['quakes', 'USGS earthquakes', 'earthquake.usgs.gov', 10], ['spc1', 'SPC Day 1 outlook', 'spc.noaa.gov', 60], ['spc2', 'SPC Day 2 outlook', 'spc.noaa.gov', 120],
   ['radar', 'NEXRAD radar mosaic (IEM)', 'mesonet.agron.iastate.edu', 15], ['obs', 'NWS surface observations', 'mapservices.weather.noaa.gov', 30],
-  ['counties', 'Census county boundaries (bundled)', 'us-atlas · Census cartographic boundaries', 0], ['census', 'Census ACS county population', 'api.census.gov', 0]
+  ['counties', 'Census county boundaries (bundled)', 'us-atlas · Census cartographic boundaries', 0], ['census', 'Census county population (bundled)', 'ACS 2019–2023 5-year · public domain', 0]
 ];
 function srcStatus(key, mins){
   const s = W.SRC[key];
@@ -1331,7 +1368,7 @@ function renderDetail(){
       ${e.warnedArea != null ? row('Warning polygon area', fmtN(e.warnedArea) + ' mi² <span class="k-ev-tag">Official warning — not impact</span>') : ''}
       ${e.countyAlertArea != null ? row('County-based alert area', fmtN(e.countyAlertArea) + ' mi² <span class="k-ev-tag">Whole counties</span>') : ''}
       ${e.forecastArea != null ? row('Forecast threat area', fmtN(e.forecastArea) + ' mi² <span class="k-ev-tag">Forecast</span>') : ''}
-      ${row('Population (approx.)', e.population != null ? fmtN(e.population) + ' <span class="k-ev-tag">Census ACS</span>' : '<span class="k-note">Unavailable</span>')}
+      ${row('Population (approx.)', e.population != null ? fmtN(e.population) + ' <span class="k-ev-tag">Census ACS 2023</span>' : '<span class="k-note">Unavailable</span>')}
       ${row('Public building counts', '<span class="k-note">Not yet available (Phase 4)</span>')}
       ${row('Cities & communities', cities.length ? esc(cities.slice(0, 18).join(', ')) + (cities.length > 18 ? ` and ${cities.length - 18} more` : '') : '<span class="k-note">None identified in map data</span>')}</dl>
     ${coRows ? `<div style="overflow:auto"><table class="k-tbl"><thead><tr><th>County</th><th>State</th><th>FIPS</th><th class="n">Area mi²</th><th class="n">% of county</th><th class="n">Population</th></tr></thead><tbody>${coRows}</tbody></table></div>
@@ -1434,7 +1471,7 @@ function openReports(){
 function openCounty(c){
   const evs = EVENTS.filter(e => e.counties.has(c.fips));
   openModal(`${c.name} County, ${c.st}`, `<dl class="k-kv"><dt>FIPS</dt><dd>${c.fips}</dd><dt>Area</dt><dd>${fmtN(c.area)} mi²</dd>
-    <dt>Population</dt><dd>${popOf(c.fips) != null ? fmtN(popOf(c.fips)) + ' <span class="k-ev-tag">Census ACS</span>' : '<span class="k-note">Unavailable</span>'}</dd></dl>
+    <dt>Population</dt><dd>${popOf(c.fips) != null ? fmtN(popOf(c.fips)) + ` <span class="k-ev-tag">${CO.popInfo && (CO.popInfo.fallbackFips||[]).includes(c.fips) ? 'Census 2019 estimate' : 'Census ACS 2023'}</span>` : '<span class="k-note">Unavailable</span>'}</dd></dl>
     <h3>Events affecting this county</h3>${evs.length ? `<ul class="k-list2">${evs.map(e => `<li><a href="#" data-go="${esc(e.id)}">${esc(e.name)}</a> — ${esc(classInfo(e.pclass || 'na')[1])}${e.score != null ? ' ' + e.score : ''}</li>`).join('')}</ul>` : '<p class="k-note">None in the current period.</p>'}`);
   $$('#kMBody [data-go]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); closeModal(); select(a.dataset.go, true); }));
 }
