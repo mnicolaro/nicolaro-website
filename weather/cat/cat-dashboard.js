@@ -14,7 +14,12 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '2.1.0';
+const BUILD = '2.1.2';
+// Shared files are resolved from this script's own address, never from the page address: switching views changes the
+// address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
+const SELF = (document.currentScript && document.currentScript.src) || '';
+const asset = p => { try { return new URL(p, SELF ? new URL('..', SELF) : location.href).href; } catch (e) { return p; } };
+const VQ = /^https?:/.test(location.protocol) ? '?v=' + BUILD : '';   // cache-busting on the website only
 
 // ---------------------------------------------------------------- utilities
 const $ = (s, r = document) => r.querySelector(s);
@@ -215,7 +220,7 @@ async function loadCounties(){
   if (CO.ready || CO.loading) return CO.loading;
   CO.loading = (async () => {
     try {
-      if (!window.US_COUNTIES_TOPO) await loadScript('data/counties-10m.js');
+      if (!window.US_COUNTIES_TOPO) await loadScript(asset('data/counties-10m.js') + VQ);
       const topo = window.US_COUNTIES_TOPO;
       const fc = window.topojson.feature(topo, topo.objects.counties);
       for (const f of fc.features){
@@ -247,7 +252,7 @@ function countyAt(lon, lat){
 async function loadPopulation(){
   if (CO.pop) return;
   try {
-    if (!window.US_COUNTY_POP) await loadScript('data/county-pop.js');
+    if (!window.US_COUNTY_POP) await loadScript(asset('data/county-pop.js') + VQ);
     const P = window.US_COUNTY_POP; if (!P || !P.d) throw new Error('Population file missing');
     CO.pop = P.d; CO.hu = P.hu || null; CO.popInfo = P;
     try { localStorage.removeItem('cat.pop'); } catch (e) {}
@@ -1575,7 +1580,7 @@ function addLayers(){
   m.addSource('cat-states-lbl', {type:'geojson', data:stateLabels()});
   m.addLayer({id:'cat-state-names', type:'symbol', source:'cat-states-lbl', layout:{visibility:'none',
     'text-field':['step', ['zoom'], ['case', ['==', ['get','small'], 1], ['get','ab'], ['get','name']], 6, ['get','name']],
-    'text-font':['Noto Sans Bold'], 'text-size':['interpolate', ['linear'], ['zoom'], 3, 11*S, 5, 15*S, 7, 22*S],
+    'text-font':['Noto Sans Bold'], 'text-size':['interpolate', ['linear'], ['zoom'], 3, 5.5*S, 5, 7.5*S, 7, 11*S],
     'text-letter-spacing':.22, 'text-max-width':8, 'text-allow-overlap':true, 'text-ignore-placement':true},
     paint:{'text-color':'#b8c7d6', 'text-opacity':.28}}, below);
   m.addLayer({id:'cat-county-line', type:'line', source:'cat-counties', layout:{visibility:'none'}, paint:{'line-color':'#2c3b49', 'line-width':.5*S}}, lines);
