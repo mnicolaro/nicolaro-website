@@ -242,3 +242,60 @@ body:not(.cat) #kInfoToast{display:none}
 .k-layers label.sub{display:flex;align-items:center;gap:.5em;padding-left:1.8em;font-size:.92em;color:var(--k-dim)}
 .k-layers label.sub select{min-height:0;padding:.15em .4em}
 #cat #kExport{flex:none}
+
+/* 3.0 — Phase 3: What's Changed, CAT alerts, briefing, history */
+#cat .k-iconbtn{position:relative}
+.bdg{display:inline-flex;align-items:center;justify-content:center;min-width:1.5em;height:1.5em;padding:0 .35em;border-radius:1em;font-size:.8em;font-weight:800;
+  background:var(--m-amber);color:#1a1300;font-variant-numeric:tabular-nums}
+.bdg[hidden]{display:none}
+#cat .k-hl.hot{border-color:var(--m-amber);color:var(--k-ink);box-shadow:0 0 0 1px var(--m-amber) inset}
+#cat #kAlerts.hot .bdg{background:var(--m-red);color:#fff}
+.k-tag.alert{border-color:var(--m-red);color:var(--m-red);font-weight:800}
+#cat .k-ev.alerting{box-shadow:inset .35em 0 0 var(--m-red)}
+.k-chg{border:1px solid var(--k-line);border-left:.3em solid var(--pc);border-radius:.5em;padding:.5em .8em;margin:.5em 0;background:var(--k-panel2)}
+.k-chg .hd{display:flex;align-items:center;gap:.6em;flex-wrap:wrap;margin-bottom:.25em}
+.k-chg .hd a{font-weight:700}
+.k-chg .sp{flex:1}
+.k-chk{display:inline-block;font-size:.78em;font-weight:700;border:1px solid var(--k-line);border-radius:1em;padding:0 .55em;margin-right:.3em;color:var(--k-dim)}
+.k-chk.new,.k-chk.warn,.k-chk.sev,.k-chk.prio.up,.k-chk.dmg{border-color:#ff9a5c;color:#ff9a5c}
+.k-chk.area,.k-chk.county{border-color:var(--m-amber);color:var(--m-amber)}
+.k-chk.sub{border-color:#2ec4b6;color:#2ec4b6}
+.k-atoast{position:fixed;right:1em;bottom:1em;z-index:26;width:min(28em,calc(100vw - 2em));background:#1b1012;color:#fff;border:2px solid var(--m-red,#ff6b76);border-radius:.7em;
+  padding:.7em .9em;box-shadow:0 .6em 2em rgba(0,0,0,.6);font-family:Roboto,"Segoe UI",Helvetica,Arial,sans-serif;font-size:clamp(14px,.62vw + 7px,34px)}
+.k-atoast[hidden]{display:none}
+.k-atoast .hd{display:flex;justify-content:space-between;gap:.6em;align-items:baseline}
+.k-atoast .hd b{color:#ff6b76;letter-spacing:.06em;text-transform:uppercase}
+.k-atoast .k-note{color:#c9a9ad;font-size:.8em}
+.k-atoast p{margin:.45em 0}
+.k-atoast .bt{display:flex;gap:.5em;justify-content:flex-end}
+.k-atoast button{font:inherit;min-height:2.4em;padding:.3em .9em;border-radius:.45em;border:1px solid #ff6b76;background:#2b1418;color:#fff;font-weight:700;cursor:pointer}
+@media (pointer:coarse){ .k-atoast button{min-height:48px} }
+@media (max-width:599px){ .k-atoast{left:.5em;right:.5em;bottom:max(.5em,env(safe-area-inset-bottom));width:auto} }
+body:not(.cat) .k-atoast{display:none}
+#cat svg.k-hchart,.k-modal svg.k-hchart{width:100%;max-width:44em;height:auto;color:var(--k-accent);margin:.4em 0;display:block}
+.k-hchart text{font-size:15px;fill:var(--k-dim);font-family:inherit}
+.k-hfil{display:flex;gap:.5em;flex-wrap:wrap;margin:.5em 0}
+.k-hfil[hidden]{display:none}
+.k-hfil input[type=search]{flex:2 1 14em}
+.k-hfil select{flex:1 1 9em}
+.k-rep.ack{opacity:.62}
+.k-brief h3{color:var(--k-ink)}
+.k-brief p{margin:.35em 0}
+.k-alform input[type=number]{width:6.5em}
+.k-alform label{display:flex;align-items:center;gap:.5em}
+.k-alform input[type=checkbox]{width:1.3em;height:1.3em;min-height:0}
+/* header: secondary buttons show icons only below 2200 px (labels stay as tooltips and screen-reader names) */
+@media (max-width:2199px){ .k-head .lbl-xl{display:none} }
+@media (max-width:1439px){ .k-head .lbl-lg{display:none} }
+@media (min-width:600px) and (max-width:2199px){ #cat .k-meta{gap:.35em} #cat .k-meta .k-iconbtn{padding-left:.6em;padding-right:.6em} }
+/* printing the daily briefing: only the briefing sheet */
+@media print{
+  body.cat-printing > *:not(#cat){display:none!important}
+  body.cat-printing #cat{position:static;display:block;padding:0}
+  body.cat-printing #cat > *:not(#kModal){display:none!important}
+  body.cat-printing #kModal{position:static;background:none;padding:0;display:block}
+  body.cat-printing .k-sheet{border:0;box-shadow:none;max-height:none;width:100%;background:#fff;color:#000}
+  body.cat-printing .k-dhead button,body.cat-printing .k-exp{display:none!important}
+  body.cat-printing .k-dbody{overflow:visible}
+  body.cat-printing *{color:#000!important;background:transparent!important}
+}
