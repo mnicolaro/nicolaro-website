@@ -1870,7 +1870,7 @@ window.WW = {
   get radar(){ return loops.radar; }, nowIndex,
   get pins(){ return pins; },
   CITIES, LSR_CATS, lsrCat, efNum, efColor, POWER_RE, MMI, mmiK, ROMAN, PAGER, ALERT_COLORS, SPC_CATS, inUSArea,
-  SRC, srcMark, emit: wwEmit
+  SRC, srcMark, emit: wwEmit, iemTiles: p => iemTiles(p)
 };
 if (!window.maplibregl) fatal('Map library failed to load.');
 else init();

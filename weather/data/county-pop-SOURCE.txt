@@ -12,3 +12,7 @@ from the Johns Hopkins CSSE UID_ISO_FIPS_LookUp_Table.csv on GitHub.
 
 Not included: Puerto Rico municipios and island territories (population shows as unavailable).
 Update roughly yearly by regenerating data/county-pop.js.
+
+Housing units per county (added in 2.1): ACS 2019-2023 5-year total housing units (table B25001),
+from the same dataset (HU_Tot column). Not available for Connecticut's former counties, Valdez-Cordova AK,
+Puerto Rico or the island territories.

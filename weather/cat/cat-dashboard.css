@@ -234,3 +234,11 @@ body.cat .maplibregl-ctrl-top-left{top:auto;left:auto;bottom:.4em;right:.4em}
 body:not(.cat) #kInfoToast{display:none}
 @media (max-width:1023px){ #cat .k-fpill{top:4.2em;font-size:.82em} }
 @media (max-width:599px){ #cat .k-fpill{top:7.6em} }
+
+/* 2.1 — Phase 2 */
+.k-exp{display:flex;flex-wrap:wrap;gap:.5em;margin:.4em 0}
+#cat .k-exp button,.k-modal .k-exp button{font-weight:700;border-color:var(--m-blue)}
+.k-tbl .lg-sw{display:inline-block;width:.9em;height:.9em;border-radius:.2em;vertical-align:-.1em;margin-right:.2em}
+.k-layers label.sub{display:flex;align-items:center;gap:.5em;padding-left:1.8em;font-size:.92em;color:var(--k-dim)}
+.k-layers label.sub select{min-height:0;padding:.15em .4em}
+#cat #kExport{flex:none}
