@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.0.0';
+const BUILD = '3.1.0';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -76,7 +76,7 @@ const DEFAULTS = {
   thresholds:{crit:80, high:65, elev:40},
   layers:{statenames:true, labels:true, warnings:true, forecast:true, surveys:true, dmgrep:true, hail:true, tornado:true, wind:true, flood:true, winter:true,
     quakes:true, radar:false, counties:false, states:true, pins:false,
-    hailswath:true, mesh:true, fires:true, tropical:true, shake:true, rain:false, density:false},
+    hailswath:true, mesh:true, evac:true, fires:true, tropical:true, shake:true, rain:false, density:false},
   rainH:24,
   opacity:0.55
 };
@@ -124,7 +124,7 @@ const FAMILY = {   // grouping rules: max gap between footprints (degrees), time
   severe:{label:'Severe storms', d:1.0, t:4, span:5, hrs:18}, flood:{label:'Flooding', d:1.0, t:24, span:5, hrs:96}, winter:{label:'Winter storm', d:2.5, t:36, span:14},
   freeze:{label:'Freeze', d:3, t:48}, tropical:{label:'Tropical', d:4, t:72}, highwind:{label:'High wind', d:2, t:24, span:10},
   heat:{label:'Extreme heat', d:3, t:72}, wildfire:{label:'Wildfire', d:0.5, t:168}, quake:{label:'Earthquake', d:0.5, t:72},
-  outlook:{label:'Forecast threat', d:0, t:0}
+  outlook:{label:'Forecast threat', d:0, t:0}, evac:{label:'Evacuation', d:0.5, t:72}
 };
 // NWS products considered by CAT: [peril, family, kind]
 const ALERTS = {
@@ -141,7 +141,9 @@ const ALERTS = {
   'Tropical Storm Warning':['hurricane','tropical','warning'], 'Tropical Storm Watch':['hurricane','tropical','watch'],
   'Storm Surge Warning':['surge','tropical','warning'], 'Storm Surge Watch':['surge','tropical','watch'], 'Extreme Wind Warning':['hurricane','tropical','warning'],
   'High Wind Warning':['wind','highwind','warning'], 'Excessive Heat Warning':['heat','heat','warning'], 'Extreme Heat Warning':['heat','heat','warning'],
-  'Fire Warning':['wildfire','wildfire','warning']
+  'Fire Warning':['wildfire','wildfire','warning'],
+  // 3.1: protective-action messages from local officials, relayed nationally by the NWS (IPAWS event codes EVI and SPW)
+  'Evacuation Immediate':['evac','evac','warning'], 'Shelter In Place Warning':['shelter','evac','warning']
 };
 const PCLASS = [['crit','Critical','◆'], ['high','High','▲'], ['elev','Elevated','●'], ['mon','Monitor','○']];
 const classOf = s => s == null ? null : s >= C.thresholds.crit ? 'crit' : s >= C.thresholds.high ? 'high' : s >= C.thresholds.elev ? 'elev' : 'mon';
@@ -331,7 +333,7 @@ function loadRiverForecast(){
 //   cell features: {kind:'cell', id, max_in, area_mi2}  connected areas of 1 inch or more (for events and footprints)
 const MESH_URL = /^https?:/.test(location.protocol) ? asset('mesh/mrms-mesh-1440.geojson') : 'https://www.nicolaro.com/weather/mesh/mrms-mesh-1440.geojson';
 const MESH_BANDS = [0.75, 1, 1.5, 2, 2.5, 3];
-const meshColor = v => v >= 3 ? '#c2255c' : v >= 2.5 ? '#e64980' : v >= 2 ? '#be4bdb' : v >= 1.5 ? '#7950f2' : v >= 1 ? '#4dabf7' : '#99e9f2';
+const meshColor = v => hailColor(v);
 function loadMesh(){
   return once('mesh', async () => {
     try {
@@ -346,6 +348,38 @@ function loadMesh(){
         cells:feats.filter(f => f.properties.kind === 'cell' && +f.properties.max_in >= 1).map(f => Object.assign(f, {bbox:bboxOf(f.geometry)})), time:Date.now()};
       W.srcMark('mesh', true, null, valid || Date.now());
     } catch (e) { W.srcMark('mesh', false, e); }
+  });
+}
+// ---------------------------------------------------------------- 3.1: evacuations
+// California Active Evacuation Zones (Cal OES): public aggregation of county and Genasys zones, refreshed by Cal OES every 5–10 minutes.
+// Nationally, evacuation orders also arrive as NWS-relayed "Evacuation Immediate" and "Shelter In Place Warning" messages (see ALERTS).
+const EVAC_URL = 'https://services.arcgis.com/BLN4oKB0N1YSgvY8/arcgis/rest/services/CA_EVACUATIONS_CalOESHosted_view/FeatureServer/0/query' +
+  '?where=1%3D1&outFields=COUNTY,CITY,ZONE_NAME,ZONE_ID,STATUS,EVENT_TYPE,CRITICAL_INFO,PUBLIC_INFO,EDIT_DATE&outSR=4326&geometryPrecision=5&resultRecordCount=2000&f=geojson';
+const evacStatus = s => { s = String(s || '').toLowerCase();
+  return /lift|normal|clear|repopul|reopen|all clear/.test(s) ? null : /shelter/.test(s) ? 'shelter' : /order|mandatory/.test(s) ? 'order'
+    : /warning|voluntary/.test(s) ? 'warning' : /advis|closure|closed/.test(s) ? 'advisory' : s ? 'advisory' : null; };
+const EVAC_NAME = {order:'Evacuation order', warning:'Evacuation warning', shelter:'Shelter in place', advisory:'Advisory / closure'};
+const EVAC_COLOR = {order:'#ff4d6d', warning:'#ffd43b', shelter:'#74c0fc', advisory:'#adb5bd'};
+function loadEvac(){
+  return once('evac', async () => {
+    try {
+      const r = await W.xfetch(EVAC_URL, {cache:'no-store'});
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      if (j.error) throw new Error(j.error.message || 'Service error');
+      if (!fcOK(j)) throw new Error('Unexpected response');
+      const zones = [];
+      for (const f of j.features){
+        const p = f.properties || {}, st = evacStatus(p.STATUS);
+        if (!st || !f.geometry || !/Polygon/.test(f.geometry.type)) continue;
+        const g = roundGeom(f.geometry);
+        zones.push({id:String(p.ZONE_ID || p.ZONE_NAME || hash(JSON.stringify(g).slice(0, 200))), status:st, raw:String(p.STATUS || ''), name:String(p.ZONE_NAME || p.ZONE_ID || 'Zone'),
+          county:String(p.COUNTY || ''), city:String(p.CITY || ''), type:String(p.EVENT_TYPE || ''), info:W.clip(String(p.CRITICAL_INFO || p.PUBLIC_INFO || ''), 300),
+          upd:+p.EDIT_DATE || null, geom:g, bbox:bboxOf(g), state:'CA', src:'Cal OES California Active Evacuation Zones'});
+      }
+      P2.evac = {zones, time:Date.now()};
+      W.srcMark('evac', true, null, Math.max(0, ...zones.map(z => z.upd || 0)) || Date.now());
+    } catch (e) { W.srcMark('evac', false, e); }
   });
 }
 // USGS ShakeMap intensity contours for one earthquake → closed polygons by intensity
@@ -641,6 +675,13 @@ function addPhase2Obs(O, since, now, demo){
     O.push({uid:'RF:' + (p.gaugelid || p.location) , src:'rivfc', f, family:'flood', peril:'flood', kind:'forecast', river:String(p.status).toLowerCase(),
       t0:now, t1:now, upd:now, bbox:[lon, lat, lon, lat], lon, lat, counties:null, demo:!!demo});
   }
+  // 3.1: evacuation zones (California, Cal OES)
+  const evz = demo ? src.evac : P2.evac && P2.evac.zones;
+  for (const z of evz || []){
+    const t = z.upd || now;
+    O.push({uid:'Z:' + z.state + ':' + z.id, src:'evacz', z, family:'evac', peril:z.status === 'shelter' ? 'shelter' : 'evac', kind:'zone', t0:Math.min(t, now), t1:now, upd:t,
+      bbox:z.bbox, geom:z.geom, counties:null, demo:!!demo});
+  }
   // Phase 3: radar-estimated hail cells (MRMS MESH 24-hour maximum, 1 inch or more)
   const mesh = demo ? src.mesh : P2.mesh;
   if (mesh && (demo || !mesh.valid || now - mesh.valid < 6*3600000)){
@@ -660,7 +701,8 @@ function addPhase2Obs(O, since, now, demo){
 const watchLike = o => o.kind === 'watch' || o.src === 'rivfc';
 function groupObservations(O){
   const parent = O.map((_, i) => i);
-  const comp = O.map(o => ({keys:o.key ? [o.key] : [], bbox:o.bbox, t0:o.src === 'mesh' ? Infinity : o.t0, t1:o.src === 'mesh' ? -Infinity : o.t1}));
+  const attachOnly = o => o.src === 'mesh' || o.family === 'evac';     // joined to events afterwards, never by time span
+  const comp = O.map(o => ({keys:o.key ? [o.key] : [], bbox:o.bbox, t0:attachOnly(o) ? Infinity : o.t0, t1:attachOnly(o) ? -Infinity : o.t1}));
   const find = i => { while (parent[i] !== i){ parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
   const unite = (a, b, rule) => {
     a = find(a); b = find(b); if (a === b) return;
@@ -671,7 +713,7 @@ function groupObservations(O){
     if (rule.hrs && Math.max(A.t1, B.t1) - Math.min(A.t0, B.t0) > rule.hrs*3600000) return;
     parent[b] = a; A.keys = [...new Set(A.keys.concat(B.keys))]; A.bbox = bb; A.t0 = Math.min(A.t0, B.t0); A.t1 = Math.max(A.t1, B.t1);
   };
-  const strong = o => !watchLike(o) && o.family !== 'outlook' && o.src !== 'mesh';
+  const strong = o => !watchLike(o) && o.family !== 'outlook' && o.src !== 'mesh' && o.family !== 'evac';
   const byFam = {};
   O.forEach((o, i) => { if (strong(o)) (byFam[o.family] || (byFam[o.family] = [])).push(i); });
   for (const [fam, idx] of Object.entries(byFam)){
@@ -704,9 +746,20 @@ function groupObservations(O){
     if (best >= 0) unite(best, i, {}); else loose.push(i);
   }
   const keepLoose = loose.filter(i => O[i].maxIn >= 1.5 || O[i].areaMi >= 50);
+  // 3.1: evacuation orders and zones join the closest event (any hazard) within about 25 miles that was active in the last 3 days
+  const evacIdx = []; O.forEach((o, i) => { if (o.family === 'evac' && !watchLike(o)) evacIdx.push(i); });
+  const strongIdx = []; O.forEach((o, i) => { if (strong(o)) strongIdx.push(i); });
+  const evLoose = [];
+  for (const i of evacIdx){
+    const a = O[i]; let best = -1, bd = 1e9;
+    for (const j of strongIdx){ const b = O[j]; if (b.t1 < a.t1 - 72*3600000) continue; const d = bboxGap(a.bbox, b.bbox); if (d <= 0.35 && d < bd){ bd = d; best = j; } }
+    if (best >= 0) unite(best, i, {}); else evLoose.push(i);
+  }
+  for (let x = 0; x < evLoose.length; x++) for (let y = x + 1; y < evLoose.length; y++)
+    if (bboxGap(O[evLoose[x]].bbox, O[evLoose[y]].bbox) <= 0.5) unite(evLoose[x], evLoose[y], {});
   for (let x = 0; x < keepLoose.length; x++) for (let y = x + 1; y < keepLoose.length; y++)
     if (bboxGap(O[keepLoose[x]].bbox, O[keepLoose[y]].bbox) <= 0.5) unite(keepLoose[x], keepLoose[y], {});
-  const meshKeep = new Set(meshIdx.filter(i => !loose.includes(i)).concat(keepLoose));
+  const meshKeep = new Set(meshIdx.filter(i => !loose.includes(i)).concat(keepLoose, evacIdx));
   const groups = new Map();
   O.forEach((o, i) => { if (!strong(o) && !meshKeep.has(i)) return; const r = find(i); (groups.get(r) || groups.set(r, []).get(r)).push(o); });
   const evs = [...groups.values()].map(members => ({members}));
@@ -736,10 +789,20 @@ function groupObservations(O){
 }
 
 // ---------------------------------------------------------------- Phase 2: footprints per event
-const hailColor = s => s >= 2.5 ? '#e64980' : s >= 1.75 ? '#be4bdb' : '#4dabf7';
+// 3.0.1 map colours: priority keeps red / orange / amber / grey. Hazard layers use hues that never repeat a priority colour:
+// hail size = one cool ramp (radar or report-based), hurricane wind = teal, shaking = sand to brown, wildfire = hatched.
+const HAIL_RAMP = [[0.75, '#a5d8ff'], [1, '#4dabf7'], [1.5, '#5c7cfa'], [2, '#9775fa'], [2.5, '#cc5de8'], [3, '#f06595']];
+const hailColor = s => { let c = HAIL_RAMP[0][1]; for (const [v, col] of HAIL_RAMP) if (s >= v) c = col; return c; };
+const HAIL_STEP = ['step', ['get','min_in'], HAIL_RAMP[0][1]].concat(HAIL_RAMP.slice(1).flat());
+const shakeColor = v => v >= 7 ? '#9c6644' : v >= 6 ? '#c8a27c' : '#e6ccb2';
+const WIND50 = '#38d9a9', WIND64 = '#099268', FIRE = '#ff6b35';
 const mmiColor = v => (W.MMI[Math.max(0, Math.min(W.MMI.length - 1, W.mmiK(v) - 1))] || [0, '#ffd43b'])[1];
 function buildFootprints(ev, M){
   const fps = [];
+  // 3.1: evacuation zones. Not an impact footprint (no damage is implied): used for counties, people in zones and the map.
+  const ez = M.filter(m => m.src === 'evacz');
+  if (ez.length) fps.push({kind:'evac', noImpact:true, label:'Evacuation zones', basis:'Official (local authorities, via Cal OES)', basisShort:'evacuation zone', est:false,
+    geom:{type:'MultiPolygon', coordinates:ez.flatMap(m => polysOf(m.geom))}, step:0.01, key:'evac:' + hash(ez.map(m => m.uid + ':' + m.z.status).join('|')), color:EVAC_COLOR.order});
   // Phase 3: radar-estimated hail swath (NOAA MRMS MESH, 24-hour maximum). When present it replaces the report-based estimate.
   const mc = M.filter(m => m.src === 'mesh');
   if (mc.length){
@@ -789,9 +852,9 @@ function buildFootprints(ev, M){
   for (const m of M.filter(m => m.src === 'nhc')){
     const s = m.storm;
     if (s.sw50) fps.push({kind:'hwind50', label:'Damaging wind swath (50 kt / 58 mph+)', basis:'Estimated (NHC wind swath)', basisShort:'wind swath (estimated)', est:true,
-      geom:s.sw50, step:0.1, key:'sw50:' + s.key + ':' + s.adv, color:'#f59f00'});
+      geom:s.sw50, step:0.1, key:'sw50:' + s.key + ':' + s.adv, color:WIND50});
     if (s.sw64) fps.push({kind:'hwind64', label:'Hurricane-force wind swath (64 kt / 74 mph+)', basis:'Estimated (NHC wind swath)', basisShort:'wind swath (estimated)', est:true,
-      geom:s.sw64, step:0.1, key:'sw64:' + s.key + ':' + s.adv, color:'#e03131'});
+      geom:s.sw64, step:0.1, key:'sw64:' + s.key + ':' + s.adv, color:WIND64});
   }
   // Earthquake strong-shaking area (USGS ShakeMap intensity VI and above)
   const qm = M.filter(m => m.src === 'quake').sort((a, b) => b.q.mag - a.q.mag)[0];
@@ -799,7 +862,7 @@ function buildFootprints(ev, M){
   if (sh && sh.polys.length){
     const strong = sh.polys.filter(p => p.v >= 6);
     if (strong.length) fps.push({kind:'shake', label:'Strong shaking area (intensity VI+)', basis:'Estimated (USGS ShakeMap)', basisShort:'ShakeMap VI+ (estimated)', est:true,
-      geom:{type:'MultiPolygon', coordinates:strong.map(p => p.geom.coordinates)}, step:qm.q.mag >= 6.8 ? 0.04 : 0.02, key:'shake:' + qm.q.id + ':' + sh.t, color:mmiColor(6),
+      geom:{type:'MultiPolygon', coordinates:strong.map(p => p.geom.coordinates)}, step:qm.q.mag >= 6.8 ? 0.04 : 0.02, key:'shake:' + qm.q.id + ':' + sh.t, color:shakeColor(6),
       valueAt:(x, y) => { let v = null; for (const p of sh.polys) if (x >= p.bbox[0] && x <= p.bbox[2] && y >= p.bbox[1] && y <= p.bbox[3] && (v == null || p.v > v) && inGeom([x, y], p.geom)) v = p.v; return v; }});
   }
   return fps;
@@ -810,20 +873,21 @@ function assess(ev, outlooks){
   const M = ev.members, now = Date.now();
   ev.related = ev.related || [];
   const first = M.reduce((a, b) => (a.t0 <= b.t0 ? a : b));
-  ev.family = M.find(m => m.kind !== 'watch')?.family || M[0].family;
+  ev.family = M.find(m => m.kind !== 'watch' && m.family !== 'evac')?.family || M.find(m => m.kind !== 'watch')?.family || M[0].family;
   ev.demo = M.some(m => m.demo);
   ev.t0 = Math.min(...M.map(m => m.t0)); ev.t1 = Math.max(...M.map(m => m.t1)); ev.upd = Math.max(...M.map(m => m.upd || m.t1));
   ev.bbox = M.map(m => m.bbox).reduce(bboxUnion);
   ev.alerts = M.filter(m => m.src === 'alert'); ev.reports = M.filter(m => m.src === 'lsr');
   ev.surveys = M.filter(m => m.src === 'survey'); ev.rivers = M.filter(m => m.src === 'river');
   ev.quakes = M.filter(m => m.src === 'quake'); ev.fcst = M.filter(m => m.src === 'spc'); ev.mesh = M.filter(m => m.src === 'mesh');
+  ev.evacZones = M.filter(m => m.src === 'evacz'); ev.evacAlerts = M.filter(m => m.src === 'alert' && m.family === 'evac');
   ev.perils = new Set(M.map(m => m.peril));
   if (ev.alerts.some(m => m.a.event === 'Severe Thunderstorm Warning' && m.a.hail >= 1)) ev.perils.add('hail');
-  ev.active = ev.alerts.some(m => m.active) || ev.fcst.some(m => m.t1 > now) || M.some(m => m.src === 'nhc' || m.src === 'fire');
+  ev.active = ev.alerts.some(m => m.active) || ev.fcst.some(m => m.t1 > now) || M.some(m => m.src === 'nhc' || m.src === 'fire' || m.src === 'evacz');
   ev.relatedActive = ev.related.some(m => m.active);
   ev.damageReports = ev.reports.filter(m => m.damage);
   const dayKey = new Date(ev.t0).toISOString().slice(0, 10).replace(/-/g, '');
-  const code = {severe:'SVR', flood:'FLD', winter:'WIN', freeze:'FRZ', tropical:'TRP', highwind:'WND', heat:'HET', wildfire:'FIR', quake:'EQK', outlook:'OTL'}[ev.family] || 'EVT';
+  const code = {evac:'EVC', severe:'SVR', flood:'FLD', winter:'WIN', freeze:'FRZ', tropical:'TRP', highwind:'WND', heat:'HET', wildfire:'FIR', quake:'EQK', outlook:'OTL'}[ev.family] || 'EVT';
   const named = M.find(m => m.key);
   ev.id = (ev.demo ? 'DEMO-' : 'WW-') + dayKey + '-' + code + '-' + hash(named ? named.key : first.uid);
 
@@ -845,16 +909,22 @@ function assess(ev, outlooks){
       for (const [x, y, a] of sampleGeom(m.geom, 0.15)){ forecastCells.set(cellKey(x, y), a); if (CO.ready) add(countyAt(x, y), a, 'forecast area'); }
     } else if (m.src === 'survey'){
       if (CO.ready) for (const [x, y] of (m.skind === 'poly' ? sampleGeom(m.geom, 0.01) : sampleLine(m.geom))) add(countyAt(x, y), null, 'surveyed path');
-    } else if (m.src === 'nhc' || m.src === 'fire' || m.src === 'mesh'){
+    } else if (m.src === 'nhc' || m.src === 'fire' || m.src === 'mesh' || m.src === 'evacz'){
       // counties come from the mapped footprint below (fire perimeter, wind swath); the forecast cone is context only
     } else if (m.lon != null && CO.ready) add(countyAt(m.lon, m.lat), null, m.src === 'quake' ? 'epicenter' : m.src === 'river' ? 'river gauge' : 'storm report');
   }
   // ---- Phase 2: estimated and surveyed footprints → impact area, counties, population, housing units
   ev.reports = ev.reports || []; ev.surveys = ev.surveys || [];
+  ev.evacPop = ev.evacHu = ev.evacArea = null;
   const fps = ev.footprints = buildFootprints(ev, M);
   const fpCounty = new Map();
   for (const fp of fps){
     analyzeFootprint(fp);
+    if (fp.noImpact){                                // evacuation zones: counties and people in zones, never impact area
+      ev.evacPop = fp.pop; ev.evacHu = fp.hu; ev.evacArea = fp.areaMi;
+      for (const r of fp.counties.values()) if (!counties.has(r.c.fips)) counties.set(r.c.fips, {c:r.c, area:r.area, basis:'evacuation zone'});
+      continue;
+    }
     if (fp.area != null) footprintCells.set('fp:' + fp.key, fp.areaMi); else for (const [k2, v] of fp.cells) footprintCells.set(k2, v);
     for (const r of fp.counties.values()){
       const x = counties.get(r.c.fips);
@@ -946,6 +1016,15 @@ function assess(ev, outlooks){
   }
   // ---- Phase 2 measurements
   const fpOf = k => ev.footprints.find(f => f.kind === k);
+  // 3.1 evacuations
+  const ezc = st => ev.evacZones.filter(m => m.z.status === st).length;
+  const evOrders = ezc('order') + ev.evacAlerts.filter(m => m.peril === 'evac').length, evShelter = ezc('shelter') + ev.evacAlerts.filter(m => m.peril === 'shelter').length;
+  ev.evacOrders = evOrders;
+  if (ev.evacZones.length || ev.evacAlerts.length){
+    const parts = [evOrders && `${evOrders} evacuation order${evOrders > 1 ? 's' : ''}`, ezc('warning') && `${ezc('warning')} evacuation warning zone${ezc('warning') > 1 ? 's' : ''}`,
+      evShelter && `${evShelter} shelter-in-place`, ezc('advisory') && `${ezc('advisory')} advisory zone${ezc('advisory') > 1 ? 's' : ''}`].filter(Boolean);
+    S.evac = {v:parts.join(', '), unit:'', ev:'Official (local authorities)', label:'Evacuations'};
+  }
   const meshFp = fpOf('mesh');
   if (meshFp){
     S.mesh = {v:Math.round(meshFp.max*100)/100, unit:'in', ev:'Radar-estimated (MRMS MESH)', label:'Radar-estimated maximum hail'};
@@ -998,7 +1077,7 @@ function assess(ev, outlooks){
   // ---- lifecycle
   const landSwath = ev.footprints.some(f => (f.kind === 'hwind50' || f.kind === 'hwind64') && f.areaMi > 0);
   const stage = ev.surveys.length ? 5 : ev.damageReports.length ? 4 : (ev.reports.length || ev.rivers.length || ev.quakes.length || ev.fires.length || ev.mesh.length || landSwath) ? 3 : ev.alerts.length ? 2 : 1;
-  ev.stage = stage;
+  ev.stage = ev.family === 'evac' ? Math.max(stage, 2) : stage;
   ev.historical = !ev.active && now - ev.upd > 48*3600000;
   ev.status = ev.family === 'outlook' || M.every(watchLike) && M.some(m => m.src === 'rivfc') ? 'Forecast' : ev.active ? 'Active' : now - ev.upd < 6*3600000 ? 'Recent' : ev.historical ? 'Historical' : 'Ended';
 
@@ -1016,7 +1095,7 @@ function assess(ev, outlooks){
     snow:ev.alertTypes.includes('Blizzard Warning') ? 'Blizzard' : 'Winter storm', ice:'Ice storm',
     freeze:ev.alertTypes.some(t => /Extreme Cold|Wind Chill/.test(t)) ? 'Extreme cold' : 'Hard freeze',
     hurricane:ev.alertTypes.includes('Hurricane Warning') ? 'Hurricane' : 'Tropical storm', surge:'Storm surge',
-    heat:'Extreme heat', wildfire:'Wildfire', quake:ev.quake ? 'M' + ev.quake.mag.toFixed(1) + ' earthquake' : 'Earthquake'
+    heat:'Extreme heat', wildfire:'Wildfire', evac:'Evacuations', shelter:'Shelter in place', quake:ev.quake ? 'M' + ev.quake.mag.toFixed(1) + ' earthquake' : 'Earthquake'
   }[ev.primary] || FAMILY[ev.family].label;
   const topFire = ev.fires.slice().sort((a, b) => b.fire.acres - a.fire.acres)[0];
   const fireName = topFire && (/\b(fire|complex)$/i.test(topFire.fire.name) ? topFire.fire.name : topFire.fire.name + ' Fire');
@@ -1024,6 +1103,7 @@ function assess(ev, outlooks){
     : topFire ? `${fireName}${ev.fires.length > 1 ? ' + ' + (ev.fires.length - 1) + ' more' : ''} — ${topFire.fire.state || ev.region}`
     : M.every(watchLike) && M.some(m => m.src === 'rivfc') ? `${ev.region} — River flooding forecast`
     : ev.family === 'outlook' ? `${ev.region} — Severe storm risk` : M.every(m => m.src === 'mesh') ? `${ev.region} — Radar-estimated hail`
+    : ev.family === 'evac' ? `${ev.evacZones[0] && ev.evacZones[0].z.county ? ev.evacZones[0].z.county.replace(/ County$/i, '') + ' County, ' + ev.evacZones[0].z.state : ev.region} — ${ev.evacOrders ? 'Evacuation orders' : 'Evacuations'}`
     : ev.family === 'quake' && ev.quake
     ? `${ev.quake.place.replace(/^\d+ km [NSEW]+ of /, '')} — ${pname}` : `${ev.region} — ${pname}`;
   ev.type = ev.family === 'outlook' ? 'Forecast threat · ' + S.outlook.v : DAMAGE[ev.primary] ? DAMAGE[ev.primary].label : FAMILY[ev.family].label;
@@ -1082,6 +1162,8 @@ function score(ev){
       sev = max(v, ev.alertTypes.length ? .6 : null, ev.reports.length ? .5 : null);
       why.sev = 'Mapped fire size (reduced as containment rises), Fire Warnings (evacuations) and wildfire reports'; break;
     }
+    case 'evac': sev = max(ev.evacOrders ? .75 : null, S.evac && /shelter/.test(S.evac.v) ? .6 : null, S.evac ? .45 : null);
+      why.sev = 'Evacuation orders (highest), shelter-in-place, then evacuation warnings and advisories issued by local officials'; break;
     case 'quake': sev = max(S.mmi ? interp(S.mmi.raw, [[4, .2], [5, .35], [6, .55], [7, .72], [8, .88], [9, 1]]) : null,
       S.mag ? interp(+S.mag.v, [[4, .25], [5, .45], [6, .7], [7, .9], [7.5, 1]]) : null,
       S.pager ? ({green:.2, yellow:.6, orange:.9, red:1})[S.pager.raw] : null);
@@ -1124,7 +1206,8 @@ function score(ev){
   if (S.contained && S.contained.v < 25) x = Math.min(1, x + .2);
   if (ev.storm) x = Math.max(x, ev.storm.coneGeom ? .85 : .7);
   if (ev.rivfc && ev.rivfc.length) x = Math.min(1, x + .1);
-  f.esc = x; why.esc = 'Active warnings, recent reports, emergencies, active watches nearby and higher SPC risk over the area';
+  if (ev.evacOrders) x = Math.max(x == null ? 0 : x, .9);           // officials ordering evacuations signals expected harm
+  f.esc = x; why.esc = 'Active warnings, recent reports, emergencies, evacuation orders, active watches nearby and higher SPC risk over the area';
 
   const w = C.weights, keys = ['sev', 'pop', 'ext', 'dmg', 'esc'], total = keys.reduce((s, k) => s + (+w[k] || 0), 0) || 1;
   let num = 0, den = 0;
@@ -1245,7 +1328,7 @@ function demoObservations(){
   return O;
 }
 // Phase 2 demonstration data: a hurricane, a wildfire perimeter, a ShakeMap and river forecasts (never mixed with live data)
-const DEMO_P2 = {storms:[], fires:[], rivfc:[], mesh:null};
+const DEMO_P2 = {storms:[], fires:[], rivfc:[], mesh:null, evac:[]};
 function demoPhase2(O, now, ell){
   const h = 3600000;
   const ring = (cx, cy, r) => ({type:'Polygon', coordinates:[circle(cx, cy, r, 40)]});
@@ -1271,6 +1354,11 @@ function demoPhase2(O, now, ell){
   DEMO_P2.mesh = {valid:now - 20*60000, cells:[mcell('DEMO-M1', c1, 2.6), mcell('DEMO-M2', c2, 1.8)],
     bands:[[1, 1, 1], [1.5, .8, .7], [2, .55, .45], [2.5, .3, .25]].map(([v, kx, ky]) => ({type:'Feature', properties:{kind:'band', min_in:v},
       geometry:{type:'MultiPolygon', coordinates:[ell(-97.32, 37.74, .42*kx, .11*ky, .45).coordinates].concat(v <= 1.5 ? [ell(-98.1, 35.45, .3*kx, .08*ky, .5).coordinates] : [])}}))};
+  // Evacuation zones next to the demonstration wildfire (order + warning)
+  const fb = bboxOf(fire.geometry), fcx = (fb[0] + fb[2])/2, fcy = (fb[1] + fb[3])/2;
+  const ez = (id, st, g, nm) => ({id, status:st, raw:EVAC_NAME[st], name:nm, county:'Demonstration County', city:'Demo Town', type:'Wildfire', info:'DEMONSTRATION ZONE',
+    upd:now - 40*60000, geom:g, bbox:bboxOf(g), state:'CA', src:'Demonstration'});
+  DEMO_P2.evac = [ez('DEMO-Z1', 'order', ell(fcx + .12, fcy + .05, .1, .06, .3), 'DEMO Zone 1'), ez('DEMO-Z2', 'warning', ell(fcx + .3, fcy + .08, .14, .08, .3), 'DEMO Zone 2')];
   DEMO_P2.storms = [storm]; DEMO_P2.fires = [fire];
   DEMO_P2.rivfc = [rf(-86.95, 33.4, 'major', 'Valley Creek'), rf(-91.5, 41.65, 'moderate', 'Iowa River')];
   addPhase2Obs(O, now - C.period*h, now, DEMO_P2);
@@ -1314,7 +1402,7 @@ function metrics(list){
   for (const e of live){ for (const [k, v] of e._cells.impact) impact.set(k, v); for (const [k, v] of e._cells.warned) warned.set(k, v); }
   M.impact = impact.size ? [...impact.values()].reduce((a, b) => a + b, 0) : null;
   const by = {};
-  for (const e of live) for (const f of e.footprints || []){ if (!(f.areaMi > 0)) continue; const k = f.label.replace(/^.* perimeter$/, 'Mapped fire perimeter').replace(/^EF\S* /, ''); (by[k] || (by[k] = {a:0, n:0})).a += f.areaMi || 0; by[k].n++; }
+  for (const e of live) for (const f of e.footprints || []){ if (!(f.areaMi > 0) || f.noImpact) continue; const k = f.label.replace(/^.* perimeter$/, 'Mapped fire perimeter').replace(/^EF\S* /, ''); (by[k] || (by[k] = {a:0, n:0})).a += f.areaMi || 0; by[k].n++; }
   M.impactBy = Object.keys(by).length ? by : null;
   M.warned = warned.size ? [...warned.values()].reduce((a, b) => a + b, 0) : null;
   const reps = new Map();
@@ -1365,6 +1453,7 @@ function build(){
           <button data-area="us" class="on">Lower 48</button><button data-area="ak">Alaska</button><button data-area="hi">Hawaii</button><button data-area="pr">Puerto Rico</button>
         </div>
         <span class="sp"></span>
+        <button id="kAllEv" class="on" hidden>${ICON.back}<span>All events</span></button>
         <button id="kZoomEv" hidden>${ICON.zoom}<span>Zoom to event</span></button>
         <button id="kLayersBtn" aria-expanded="false">${ICON.layers}<span>Layers</span></button>
       </div>
@@ -1391,7 +1480,7 @@ function build(){
       </div>
       <div class="k-list" id="kList" role="list"></div>
       <section class="k-detail" id="kDetail" hidden aria-label="Event detail">
-        <div class="k-dhead"><button id="kBack">${ICON.back}<span>Events</span></button><span class="sp"></span>
+        <div class="k-dhead"><button id="kBack">${ICON.back}<span>All events</span></button><span class="sp"></span>
           <button id="kZoom2">${ICON.zoom}<span>Zoom to event</span></button></div>
         <div class="k-dbody" id="kDBody"></div>
       </section>
@@ -1402,7 +1491,7 @@ function build(){
     <div class="k-dbody" id="kMBody"></div></div></div>
   <div class="k-night" id="kNight" hidden></div>`;
   document.body.appendChild(root);
-  if (matchMedia('(max-width:599px)').matches) $('#kLegend').classList.add('min');   // phones: legend starts folded
+  if (C.legendMin == null) C.legendMin = matchMedia('(max-width:1279px)').matches;   // smaller screens: the key starts folded
   wire();
   applyTheme();
 }
@@ -1429,6 +1518,7 @@ function wire(){
   $('#kBack').addEventListener('click', closeDetail);
   $('#kZoom2').addEventListener('click', () => zoomToEvent(selId));
   $('#kZoomEv').addEventListener('click', () => zoomToEvent(selId));
+  $('#kAllEv').addEventListener('click', closeDetail);
   $('#kLayersBtn').addEventListener('click', () => { layersOpen = !layersOpen; renderLayers(); });
   $$('#cat [data-area]').forEach(b => b.addEventListener('click', () => { $$('#cat [data-area]').forEach(x => x.classList.toggle('on', x === b)); fitArea(b.dataset.area); }));
   $('#kRefresh').addEventListener('click', () => refreshAll(false));
@@ -1442,7 +1532,9 @@ function wire(){
   $('#kHist').addEventListener('click', openHistory);
   $('#kMClose').addEventListener('click', closeModal);
   $('#kModal').addEventListener('click', e => { if (e.target.id === 'kModal') closeModal(); });
-  $('#kLegend').addEventListener('click', e => { if (e.target.closest('.hd')) $('#kLegend').classList.toggle('min'); });
+  const keyToggle = () => { C.legendMin = !C.legendMin; saveC(); renderLegend(); };
+  $('#kLegend').addEventListener('click', e => { if (e.target.closest('.hd')) keyToggle(); });
+  $('#kLegend').addEventListener('keydown', e => { if (e.target.closest('.hd') && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); keyToggle(); } });
   document.addEventListener('keydown', e => {
     if (!CAT.active) return;
     if (e.key === 'Escape'){ if (!$('#kModal').hidden) closeModal(); else if (detailOpen) closeDetail(); else if (layersOpen){ layersOpen = false; renderLayers(); } }
@@ -1551,9 +1643,13 @@ function renderCards(list){
   else setCard('#mCo', M.counties == null ? (CO.failed ? 'Unavailable' : 'Loading…') : M.counties,
     CO.ready ? `Unique counties in event footprints · ${CO.list.length.toLocaleString()} counties loaded` : 'Loading county boundaries…');
   $('#mCo').classList.toggle('sel', !!selEv);
-  setCard('#mArea', M.impact == null ? 'N/A' : fmtN(M.impact),
+  if (selEv) setCard('#mArea', selEv.impactArea == null ? 'N/A' : fmtN(selEv.impactArea), `Selected event · ${M.impact == null ? 'N/A' : fmtN(M.impact)} mi² nationally`);
+  else setCard('#mArea', M.impact == null ? 'N/A' : fmtN(M.impact),
     M.impact == null ? (M.warned ? `No estimated footprint yet · warned area ≈ ${fmtN(M.warned)} mi²` : 'No estimated footprints available') : 'Surveyed/estimated footprints only');
-  setCard('#mDmg', M.damage == null ? (W.SRC.lsr && W.SRC.lsr.ok === false ? 'Unavailable' : 'Loading…') : M.damage, `Public reports describing damage · ${per}`);
+  $('#mArea').classList.toggle('sel', !!selEv);
+  if (selEv && M.damage != null) setCard('#mDmg', selEv.damageReports.length, `Selected event · ${M.damage} nationally · ${per}`);
+  else setCard('#mDmg', M.damage == null ? (W.SRC.lsr && W.SRC.lsr.ok === false ? 'Unavailable' : 'Loading…') : M.damage, `Public reports describing damage · ${per}`);
+  $('#mDmg').classList.toggle('sel', !!selEv);
   CAT._metrics = M;
 }
 
@@ -1564,6 +1660,8 @@ function rowHtml(e){
   if (e.demo) tags.unshift('<span class="k-tag demo">DEMO</span>');
   if (e.isNew) tags.push('<span class="k-tag new">NEW</span>');
   if (e.escalated) tags.push(`<span class="k-tag up" title="${esc(e.escWhy.join('; '))}">▲ Escalating: ${esc(W.clip(e.escWhy[0] || '', 48))}</span>`);
+  if (e.evacOrders) tags.push(`<span class="k-tag evac">⇢ Evacuation order${e.evacOrders > 1 ? 's' : ''}</span>`);
+  else if (e.evacZones && e.evacZones.length) tags.push('<span class="k-tag">⇢ Evacuation warning</span>');
   const alerting = e.recId && unackedFor(e.recId);
   if (alerting) tags.push('<span class="k-tag alert">◉ CAT alert</span>');
   const cc = e.counties.size;
@@ -1599,6 +1697,7 @@ const SOURCES = [
   ['radar', 'NEXRAD radar mosaic (IEM)', 'mesonet.agron.iastate.edu', 15], ['obs', 'NWS surface observations', 'mapservices.weather.noaa.gov', 30],
   ['nhc', 'NHC tropical cyclones (cone, track, wind swath)', 'mapservices.weather.noaa.gov', 30], ['fires', 'Wildfire perimeters (NIFC WFIGS)', 'services3.arcgis.com', 60],
   ['rivfc', 'NWS river flood forecasts', 'mapservices.weather.noaa.gov', 60], ['shakemap', 'USGS ShakeMap intensity', 'earthquake.usgs.gov', 0],
+  ['evac', 'California active evacuation zones (Cal OES)', 'services.arcgis.com (Cal OES)', 10],
   ['mesh', 'MRMS radar hail swaths (MESH 24-h max, converted by the nicolaro.com GitHub Action)', 'nicolaro.com/weather/mesh', 45, 120],
   ['rain', 'MRMS rainfall tiles (when the layer is on)', 'mesonet.agron.iastate.edu', 0],
   ['counties', 'Census county boundaries (bundled)', 'us-atlas · Census cartographic boundaries', 0], ['census', 'Census county population & housing (bundled)', 'ACS 2019–2023 5-year · public domain', 0]
@@ -1638,7 +1737,7 @@ const DARK = [
   ['trunk', 'line-color', '#34414d'], ['minor-roads', 'line-color', '#28333e'], ['motorway-casing', 'line-opacity', 0], ['motorway', 'line-color', '#46566a'],
   ['shield', 'text-color', '#9fb2c4'], ['shield', 'text-halo-color', '#0d1620'],
   ['city-dot', 'circle-color', '#c9d4de'], ['city-dot', 'circle-stroke-color', '#0d1620'],
-  ['city-label', 'text-color', '#c9d4de'], ['city-label', 'text-halo-color', 'rgba(10,16,24,.92)'],
+  ['city-label', 'text-color', '#94a5b5'], ['city-label', 'text-halo-color', 'rgba(10,16,24,.92)'],
   ['town-label', 'text-color', '#9fb2c4'], ['town-label', 'text-halo-color', '#0d1620'],
   ['minor-road-names', 'text-color', '#8a9aaa'], ['minor-road-names', 'text-halo-color', '#0d1620']
 ];
@@ -1657,7 +1756,7 @@ function darkMap(on){
 function addLayers(){
   const m = W.map; if (layersAdded || !m) return; layersAdded = true;
   const S = W.S, empty = {type:'FeatureCollection', features:[]};
-  for (const id of ['cat-counties', 'cat-evcounty', 'cat-warn', 'cat-fcst', 'cat-obsfp', 'cat-sel', 'cat-rep', 'cat-eq', 'cat-label', 'cat-fp', 'cat-fires', 'cat-trop', 'cat-shake', 'cat-mesh'])
+  for (const id of ['cat-counties', 'cat-evcounty', 'cat-warn', 'cat-fcst', 'cat-obsfp', 'cat-sel', 'cat-rep', 'cat-eq', 'cat-label', 'cat-fp', 'cat-fires', 'cat-trop', 'cat-shake', 'cat-mesh', 'cat-evac'])
     m.addSource(id, {type:'geojson', data:empty});
   const below = 'mask', lines = 'city-dot';
   const op = () => C.opacity;
@@ -1668,9 +1767,26 @@ function addLayers(){
   m.addLayer({id:'cat-fp-wind', type:'fill', source:'cat-fp', filter:['in', ['get','kind'], ['literal', ['hwind50', 'hwind64']]], layout:{visibility:'none'},
     paint:{'fill-color':['get','color'], 'fill-opacity':.28}}, below);
   m.addLayer({id:'cat-shake-fill', type:'fill', source:'cat-shake', layout:{visibility:'none'}, paint:{'fill-color':['get','color'], 'fill-opacity':.16}}, below);
-  m.addLayer({id:'cat-fire-fill', type:'fill', source:'cat-fires', layout:{visibility:'none'}, paint:{'fill-color':'#ff6b35', 'fill-opacity':['case', ['==', ['get','ev'], 1], .6, .35]}}, below);
+  if (!m.hasImage('cat-hatch-fire')){          // diagonal orange stripes: wildfire areas never look like a solid priority fill
+    const n = Math.round(12*S), d = new Uint8Array(n*n*4);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++){ const on = ((x + y) % n) < n*.38, i = (y*n + x)*4;
+      d[i] = 255; d[i + 1] = 107; d[i + 2] = 53; d[i + 3] = on ? 235 : 40; }
+    m.addImage('cat-hatch-fire', {width:n, height:n, data:d});
+  }
+  // 3.1 evacuations: order = rose cross-hatch, warning = yellow horizontal lines, shelter in place = blue dots, advisory = grey lines
+  const pat = (id, rgb, draw) => { if (m.hasImage(id)) return; const n = Math.round(10*S), d = new Uint8Array(n*n*4);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++){ const i = (y*n + x)*4, on = draw(x, y, n); d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = on ? 240 : 28; }
+    m.addImage(id, {width:n, height:n, data:d}); };
+  const lw = n => Math.max(1, Math.round(n*.18));
+  pat('cat-evac-order', [255, 77, 109], (x, y, n) => ((x + y) % n) < lw(n) || ((x - y + n) % n) < lw(n));
+  pat('cat-evac-warning', [255, 212, 59], (x, y, n) => y % n < lw(n));
+  pat('cat-evac-shelter', [116, 192, 252], (x, y, n) => Math.hypot(x % n - n/2, y % n - n/2) < n*.18);
+  pat('cat-evac-advisory', [173, 181, 189], (x, y, n) => x % n < lw(n));
+  m.addLayer({id:'cat-evac-fill', type:'fill', source:'cat-evac', filter:['all', ['==', ['geometry-type'], 'Polygon'], ['!=', ['get','county'], 1]], layout:{visibility:'none'},
+    paint:{'fill-pattern':['concat', 'cat-evac-', ['get','st']], 'fill-opacity':.9}}, below);
+  m.addLayer({id:'cat-fire-fill', type:'fill', source:'cat-fires', layout:{visibility:'none'}, paint:{'fill-pattern':'cat-hatch-fire', 'fill-opacity':['case', ['==', ['get','ev'], 1], .85, .55]}}, below);
   m.addLayer({id:'cat-mesh-fill', type:'fill', source:'cat-mesh', layout:{visibility:'none'},
-    paint:{'fill-color':['step', ['get','min_in'], '#99e9f2', 1, '#4dabf7', 1.5, '#7950f2', 2, '#be4bdb', 2.5, '#e64980', 3, '#c2255c'], 'fill-opacity':.38}}, below);
+    paint:{'fill-color':HAIL_STEP, 'fill-opacity':.38}}, below);
   m.addLayer({id:'cat-fp-hail', type:'fill', source:'cat-fp', filter:['==', ['get','kind'], 'hail'], layout:{visibility:'none'}, paint:{'fill-color':['get','color'], 'fill-opacity':.42}}, below);
   m.addLayer({id:'cat-fp-tor', type:'fill', source:'cat-fp', filter:['in', ['get','kind'], ['literal', ['tornado', 'damage']]], minzoom:7, layout:{visibility:'none'},
     paint:{'fill-color':['get','color'], 'fill-opacity':.55}}, below);
@@ -1698,8 +1814,13 @@ function addLayers(){
   m.addLayer({id:'cat-fp-line', type:'line', source:'cat-fp', filter:['!', ['in', ['get','kind'], ['literal', ['tornado', 'damage']]]], layout:{visibility:'none', 'line-join':'round'},
     paint:{'line-color':['get','color'], 'line-width':1.3*S, 'line-opacity':.9}}, lines);
   m.addLayer({id:'cat-mesh-line', type:'line', source:'cat-mesh', filter:['>=', ['get','min_in'], 1], layout:{visibility:'none'},
-    paint:{'line-color':['step', ['get','min_in'], '#99e9f2', 1, '#4dabf7', 1.5, '#7950f2', 2, '#be4bdb', 2.5, '#e64980', 3, '#c2255c'], 'line-width':.9*S, 'line-opacity':.9}}, lines);
-  m.addLayer({id:'cat-fire-line', type:'line', source:'cat-fires', layout:{visibility:'none'}, paint:{'line-color':'#ff9f68', 'line-width':1.1*S}}, lines);
+    paint:{'line-color':HAIL_STEP, 'line-width':.9*S, 'line-opacity':.9}}, lines);
+  const evLineColor = ['match', ['get','st'], 'order', EVAC_COLOR.order, 'warning', EVAC_COLOR.warning, 'shelter', EVAC_COLOR.shelter, EVAC_COLOR.advisory];
+  m.addLayer({id:'cat-evac-line', type:'line', source:'cat-evac', filter:['!=', ['get','county'], 1], layout:{visibility:'none', 'line-join':'round'},
+    paint:{'line-color':evLineColor, 'line-width':['match', ['get','st'], 'order', 2.4*S, 1.6*S]}}, lines);
+  m.addLayer({id:'cat-evac-cline', type:'line', source:'cat-evac', filter:['==', ['get','county'], 1], layout:{visibility:'none', 'line-join':'round'},
+    paint:{'line-color':evLineColor, 'line-width':2.2*S, 'line-dasharray':[2, 1.5]}}, lines);   // county-wide NWS orders: dashed outline only
+  m.addLayer({id:'cat-fire-line', type:'line', source:'cat-fires', layout:{visibility:'none'}, paint:{'line-color':FIRE, 'line-width':1.4*S}}, lines);
   m.addLayer({id:'cat-shake-line', type:'line', source:'cat-shake', layout:{visibility:'none'}, paint:{'line-color':['get','color'], 'line-width':1.2*S, 'line-opacity':.9}}, lines);
   m.addLayer({id:'cat-trop-coneline', type:'line', source:'cat-trop', filter:['==', ['get','k'], 'cone'], layout:{visibility:'none'},
     paint:{'line-color':'#e9eef3', 'line-width':1.3*S, 'line-dasharray':[3, 2], 'line-opacity':.8}}, lines);
@@ -1720,10 +1841,17 @@ function addLayers(){
   m.addLayer({id:'cat-trop-lbl', type:'symbol', source:'cat-trop', filter:['all', ['==', ['get','k'], 'pt'], ['==', ['get','cur'], 1]], layout:{visibility:'none',
     'text-field':['get','t'], 'text-font':['Noto Sans Bold'], 'text-size':11.5*S, 'text-offset':[0, 1.4], 'text-anchor':'top', 'text-max-width':12},
     paint:{'text-color':'#eef3f8', 'text-halo-color':'rgba(8,13,20,.95)', 'text-halo-width':2*S}});
-  m.addLayer({id:'cat-label', type:'symbol', source:'cat-label', layout:{visibility:'none', 'text-field':['get','t'], 'text-font':['Noto Sans Bold'],
+  // 3.0.1: event labels by importance so the national map stays readable. Critical, High and the selected event always;
+  // Elevated from zoom 4.5 (large wall displays show them at the national view); Monitor from zoom 6.5.
+  const lblLayout = {visibility:'none', 'text-field':['get','t'], 'text-font':['Noto Sans Bold'],
     'text-size':['case', ['==', ['get','k'], 'crit'], 14*S, 12.5*S], 'text-letter-spacing':.06, 'symbol-sort-key':['get','r'], 'text-padding':6*S,
-    'text-max-width':14, 'text-line-height':1.15},
-    paint:{'text-color':'#eef3f8', 'text-halo-color':'rgba(8,13,20,.95)', 'text-halo-width':2.2*S}});
+    'text-max-width':14, 'text-line-height':1.15};
+  const lblPaint = {'text-color':'#eef3f8', 'text-halo-color':'rgba(8,13,20,.95)', 'text-halo-width':2.2*S};
+  m.addLayer({id:'cat-label', type:'symbol', source:'cat-label', filter:['any', ['in', ['get','k'], ['literal', ['crit', 'high']]], ['==', ['get','sel'], 1]], layout:lblLayout, paint:lblPaint});
+  m.addLayer({id:'cat-label-elev', type:'symbol', source:'cat-label', minzoom:4.5, filter:['all', ['==', ['get','k'], 'elev'], ['!=', ['get','sel'], 1]], layout:lblLayout,
+    paint:Object.assign({}, lblPaint, {'text-color':'#d6e0ea'})});
+  m.addLayer({id:'cat-label-mon', type:'symbol', source:'cat-label', minzoom:6.5, filter:['all', ['in', ['get','k'], ['literal', ['mon', 'na']]], ['!=', ['get','sel'], 1]], layout:lblLayout,
+    paint:Object.assign({}, lblPaint, {'text-color':'#b8c7d6'})});
   setCountySource();
   setRainSource();
 }
@@ -1826,9 +1954,9 @@ function stateLabels(){
 }
 const CAT_LAYERS = {
   statenames:SN_BANDS.map((_, i) => 'cat-state-names-' + i),
-  labels:['cat-label'], warnings:['cat-warn-fill', 'cat-warn-line', 'cat-evcounty-fill', 'cat-evcounty-line', 'cat-evcounty-wline'], forecast:['cat-fcst-fill', 'cat-fcst-line'],
+  labels:['cat-label', 'cat-label-elev', 'cat-label-mon'], warnings:['cat-warn-fill', 'cat-warn-line', 'cat-evcounty-fill', 'cat-evcounty-line', 'cat-evcounty-wline'], forecast:['cat-fcst-fill', 'cat-fcst-line'],
   surveys:['cat-obsfp-fill', 'cat-obsfp-line', 'cat-fp-tor'], quakes:['cat-eq-dot'], counties:['cat-county-line'], states:['state-line'],
-  hailswath:['cat-fp-hail'], mesh:['cat-mesh-fill', 'cat-mesh-line'], fires:['cat-fire-fill', 'cat-fire-line'], tropical:['cat-trop-cone', 'cat-trop-coneline', 'cat-trop-track', 'cat-trop-pt', 'cat-trop-lbl', 'cat-fp-wind'],
+  hailswath:['cat-fp-hail'], mesh:['cat-mesh-fill', 'cat-mesh-line'], evac:['cat-evac-fill', 'cat-evac-line', 'cat-evac-cline'], fires:['cat-fire-fill', 'cat-fire-line'], tropical:['cat-trop-cone', 'cat-trop-coneline', 'cat-trop-track', 'cat-trop-pt', 'cat-trop-lbl', 'cat-fp-wind'],
   shake:['cat-shake-fill', 'cat-shake-line'], density:['cat-density']
 };
 function applyLayers(){
@@ -1859,6 +1987,9 @@ const repGlyph = {tornado:'T', hail:'H', wind:'W', flood:'F', snow:'S', ice:'I',
 const repCat = p => p === 'snow' || p === 'ice' || p === 'freeze' ? 'winter' : p === 'tornado' || p === 'hail' || p === 'flood' ? p : 'wind';
 function renderMap(list){
   const m = W.map; if (!m || !layersAdded) return;
+  // 3.1: while an event is open, the map shows that event only (its warnings, footprints, reports and evacuations)
+  const selOnly = EVENTS.find(e => e.id === selId);
+  if (selOnly) list = [selOnly];
   const fc = a => ({type:'FeatureCollection', features:a});
   const warn = [], evc = [], fcst = [], obsfp = [], rep = [], eq = [], lbl = [];
   const sel = EVENTS.find(e => e.id === selId);
@@ -1882,7 +2013,7 @@ function renderMap(list){
       const cx = (e.bbox[0] + e.bbox[2])/2, cy = (e.bbox[1] + e.bbox[3])/2;
       const short = e.family === 'quake' ? e.name.split(' — ')[1] : e.region;
       lbl.push({type:'Feature', geometry:{type:'Point', coordinates:[cx, cy]},
-        properties:{eid:e.id, k, r:rank, t:`${short.toUpperCase()}\n${classInfo(k)[1].toUpperCase()}${e.score != null ? ' ' + e.score : ''}${e.demo ? ' · DEMO' : ''}`}});
+        properties:{eid:e.id, k, r:rank, sel:e.id === selId ? 1 : 0, t:`${short.toUpperCase()}\n${classInfo(k)[1].toUpperCase()}${e.score != null ? ' ' + e.score : ''}${e.demo ? ' · DEMO' : ''}`}});
     }
   });
   // Phase 2: footprints of the listed events, all current fire perimeters, tropical systems and ShakeMap intensity
@@ -1890,17 +2021,18 @@ function renderMap(list){
   const evFires = new Set();
   list.forEach(e => {
     for (const f of e.footprints || []){
-      if (f.kind === 'fire') continue;
+      if (f.kind === 'fire' || f.kind === 'evac') continue;
       fp.push({type:'Feature', geometry:f.geom, properties:{eid:e.id, kind:f.kind, color:f.color}});
     }
     for (const mm of e.members) if (mm.src === 'fire') evFires.add(mm.uid);
     const q = e.quake && P2.shake.get(e.quake.id);
-    if (q) for (const p of q.polys) shake.push({type:'Feature', geometry:p.geom, properties:{eid:e.id, v:p.v, color:mmiColor(p.v)}});
+    if (q) for (const p of q.polys) shake.push({type:'Feature', geometry:p.geom, properties:{eid:e.id, v:p.v, color:shakeColor(p.v)}});
   });
   const fireSrc = C.demo ? (DEMO_P2.fires || []) : (P2.fires ? P2.fires.list : []);
   for (const f of fireSrc){
     const p = f.properties || {}, id = 'W:' + (p.attr_UniqueFireIdentifier || p.attr_IncidentName || '');
     const ev = list.find(e => e.members.some(mm => mm.uid === id));
+    if (selOnly && !ev) continue;
     fires.push({type:'Feature', geometry:f.geometry, properties:{eid:ev ? ev.id : '', ev:ev ? 1 : 0}});
   }
   const catColor = s => s.cat >= 3 ? '#e03131' : s.cat >= 1 ? '#f76707' : s.kt >= 34 ? '#fcc419' : '#74c0fc';
@@ -1912,7 +2044,17 @@ function renderMap(list){
       color:catColor({cat:+p.ssnum || 0, kt:+p.maxwind || 0}), t:i === 0 ? `${s.kind.toUpperCase()} ${s.name.toUpperCase()}${s.kt ? '\n' + Math.round(s.kt*1.15078/5)*5 + ' MPH' : ''}${s.demo ? ' · DEMO' : ''}` : ''}}); });
   }
   const meshSrc = C.demo ? DEMO_P2.mesh : P2.mesh;
-  m.getSource('cat-mesh').setData(fc(meshSrc ? meshSrc.bands.slice().sort((a, b) => a.properties.min_in - b.properties.min_in)
+  const evac = [];
+  for (const e of list){
+    for (const mm of e.evacZones || []) evac.push({type:'Feature', geometry:mm.geom, properties:{eid:e.id, st:mm.z.status}});
+    for (const mm of e.evacAlerts || []){
+      const st = mm.peril === 'shelter' ? 'shelter' : 'order';
+      if (mm.geom) evac.push({type:'Feature', geometry:mm.geom, properties:{eid:e.id, st}});
+      else for (const f of mm.counties){ const c = CO.byFips.get(f); if (c) evac.push({type:'Feature', geometry:c.geom, properties:{eid:e.id, st, county:1}}); }   // whole county: outline only
+    }
+  }
+  m.getSource('cat-evac').setData(fc(evac));
+  m.getSource('cat-mesh').setData(fc(meshSrc && (!selOnly || (selOnly.mesh && selOnly.mesh.length)) ? meshSrc.bands.slice().sort((a, b) => a.properties.min_in - b.properties.min_in)
     .map(f => ({type:'Feature', geometry:f.geometry, properties:{min_in:+f.properties.min_in}})) : []));
   m.getSource('cat-fp').setData(fc(fp)); m.getSource('cat-fires').setData(fc(fires)); m.getSource('cat-trop').setData(fc(trop)); m.getSource('cat-shake').setData(fc(shake));
   m.getSource('cat-warn').setData(fc(warn)); m.getSource('cat-evcounty').setData(fc(evc)); m.getSource('cat-fcst').setData(fc(fcst));
@@ -1923,24 +2065,47 @@ function renderMap(list){
     else if (mm.counties && mm.src === 'alert') for (const f of mm.counties){ const c = CO.byFips.get(f); if (c) selF.push({type:'Feature', geometry:c.geom, properties:{}}); }
   }
   m.getSource('cat-sel').setData(fc(selF));
+  const kinds = new Set(fp.map(f => f.properties.kind));
+  ONMAP = {cls:new Set(list.map(e => e.pclass || 'na')), warn:warn.length + evc.filter(f => f.properties.kind !== 'watch').length > 0,
+    watch:evc.some(f => f.properties.kind === 'watch'), fcst:fcst.length > 0, obs:obsfp.length > 0 || kinds.has('tornado') || kinds.has('damage'),
+    rep:rep.length > 0, repDmg:rep.some(f => f.properties.dmg), quake:eq.length > 0, mesh:!!(meshSrc && meshSrc.bands.length), hailEst:kinds.has('hail'),
+    wind:kinds.has('hwind50') || kinds.has('hwind64'), cone:trop.some(f => f.properties.k === 'cone'), storm:trop.some(f => f.properties.k === 'pt'),
+    fire:fires.length > 0, shake:shake.length > 0, evac:new Set(evac.map(f => f.properties.st))};
   renderLegend();
 }
+let ONMAP = null;
+// 3.0.1 map key: one compact column listing only what is drawn on the map right now (and switched on in Layers).
+// The full list of layers, each with its swatch, is in the Layers panel. The key can be folded; the choice is remembered.
 function renderLegend(){
   const L = $('#kLegend'); if (!L) return;
-  const it = (sw, t) => `<span class="it">${sw}<span>${t}</span></span>`;
-  L.innerHTML = `<span class="hd" role="button" tabindex="0">Legend <span>▾</span></span>` +
-    it('<span class="lg-dot"></span>', 'Public storm reports') + it('<span class="lg-dot" style="border-color:#0d1620"></span>', 'Report without damage') +
-    it(`<span class="lg-sw" style="background:${PCOLOR.crit}"></span>`, '◆ Critical') + it(`<span class="lg-sw" style="background:${PCOLOR.high}"></span>`, '▲ High') +
-    it(`<span class="lg-sw" style="background:${PCOLOR.elev}"></span>`, '● Elevated') + it(`<span class="lg-sw" style="background:${PCOLOR.mon}"></span>`, '○ Monitor') +
-    it('<span class="lg-ln"></span>', 'Observed / surveyed footprint') + it('<span class="lg-ln dot"></span>', 'Official warning area') +
-    it('<span class="lg-ln dash" style="border-color:#f9c74f"></span>', 'Forecast / developing threat') + it('<span class="lg-dot" style="background:#9fd8ff;border-color:#fff"></span>', 'Selected event reports') +
-    (C.layers.hailswath ? it(`<span class="lg-sw" style="background:${hailColor(1)}"></span><span class="lg-sw" style="background:${hailColor(2)}"></span><span class="lg-sw" style="background:${hailColor(3)}"></span>`, 'Est. hail swath 1″ · 1.75″ · 2.5″+') : '') +
-    (C.layers.mesh ? it(MESH_BANDS.map(v => `<span class="lg-sw" style="background:${meshColor(v)};width:.8em"></span>`).join(''), 'Radar hail (MESH) ¾″ 1″ 1½″ 2″ 2½″ 3″+') : '') +
-    (C.layers.tropical ? it('<span class="lg-sw" style="background:#f59f00"></span><span class="lg-sw" style="background:#e03131"></span>', 'Wind swath 50 kt · 64 kt') + it('<span class="lg-ln dash" style="border-color:#e9eef3"></span>', 'Hurricane forecast cone') : '') +
-    (C.layers.fires ? it('<span class="lg-sw" style="background:#ff6b35"></span>', 'Wildfire perimeter') : '') +
-    (C.layers.shake ? it(`<span class="lg-sw" style="background:${mmiColor(5)}"></span><span class="lg-sw" style="background:${mmiColor(6)}"></span><span class="lg-sw" style="background:${mmiColor(7)}"></span>`, 'Shaking V · VI · VII+') : '') +
-    (C.layers.rain ? it('<span class="lg-sw" style="background:linear-gradient(90deg,#7fcdff,#1e6eff,#ffd43b,#ff6b6b)"></span>', `Rainfall, last ${C.rainH} h (radar estimate)`) : '') +
-    (C.layers.density ? it('<span class="lg-sw" style="background:linear-gradient(90deg,#14232f,#3b8bc2,#cde9ff)"></span>', 'People per mi² (county)') : '');
+  const O = ONMAP || {cls:new Set()}, on = k => C.layers[k];
+  const sw = (c, extra = '') => `<span class="lg-sw" style="background:${c};${extra}"></span>`;
+  const item = (s1, t) => `<span class="it">${s1}<span>${t}</span></span>`;
+  const row = (...items) => { const x = items.filter(Boolean); return x.length ? `<div class="row">${x.join('')}</div>` : ''; };
+  const pri = [['crit', '◆ Critical'], ['high', '▲ High'], ['elev', '● Elevated'], ['mon', '○ Monitor']];
+  const ramp = (cols, labels) => `<span class="it"><span class="lg-ramp">${cols.map((c, i) => `<span style="background:${c}">${labels[i]}</span>`).join('')}</span></span>`;
+  const hailSrc = on('mesh') && O.mesh && on('hailswath') && O.hailEst ? 'radar & reports' : on('mesh') && O.mesh ? 'radar-estimated' : 'estimated from reports';
+  const rows = [
+    row(...pri.map(([k, t]) => item(sw(PCOLOR[k]), t))),
+    row(O.obs && on('surveys') && item('<span class="lg-ln"></span>', 'Surveyed / observed'), O.warn && on('warnings') && item('<span class="lg-ln dot"></span>', 'Warning area'),
+      O.watch && on('warnings') && item('<span class="lg-ln dash" style="border-color:#f9c74f"></span>', 'Watch'),
+      O.fcst && on('forecast') && item('<span class="lg-ln dash" style="border-color:#f8961e"></span>', 'Forecast risk')),
+    row(O.rep && item('<span class="lg-dot" style="border-color:#0d1620"></span>', 'Storm report'), O.repDmg && item('<span class="lg-dot"></span>', 'Describes damage'),
+      O.quake && on('quakes') && item('<span class="lg-dot" style="background:transparent;border-color:#e7edf3"></span>', 'Earthquake')),
+    ((on('mesh') && O.mesh) || (on('hailswath') && O.hailEst)) ? `<div class="row">${ramp(HAIL_RAMP.map(x => x[1]), ['¾', '1', '1½', '2', '2½', '3+'])}<span class="it"><span>Hail size, in (${hailSrc})</span></span></div>` : '',
+    row(on('tropical') && O.wind && item(sw(WIND50) + sw(WIND64), 'Hurricane wind 58+ · 74+ mph'), on('tropical') && O.cone && item('<span class="lg-ln dash" style="border-color:#e9eef3"></span>', 'Forecast cone')),
+    row(...(on('evac') && O.evac ? ['order', 'warning', 'shelter', 'advisory'].filter(k => O.evac.has(k)).map(k => item(`<span class="lg-sw ev-${k}"></span>`, EVAC_NAME[k])) : [])),
+    row(on('fires') && O.fire && item('<span class="lg-sw hatch"></span>', 'Wildfire perimeter'),
+      on('shake') && O.shake && item(sw(shakeColor(5)) + sw(shakeColor(6)) + sw(shakeColor(7)), 'Shaking V · VI · VII+')),
+    row(on('rain') && item(sw('linear-gradient(90deg,#7fcdff,#1e6eff,#ffd43b,#ff6b6b)'), `Rainfall, last ${C.rainH} h (radar)`),
+      on('density') && item(sw('linear-gradient(90deg,#14232f,#3b8bc2,#cde9ff)'), 'People per mi²'))
+  ].join('');
+  L.classList.toggle('min', !!C.legendMin);
+  L.innerHTML = `<span class="hd" role="button" tabindex="0" aria-expanded="${!C.legendMin}">Map key <span>${C.legendMin ? '▸' : '▾'}</span></span>${rows}`;
+}
+function evacNote(){
+  const st = srcStatus('evac', 10);
+  return `<label class="sub">Nationwide: NWS-relayed orders. California: Cal OES zones (${esc(st)}).</label>`;
 }
 function meshNote(){
   const s = W.SRC.mesh, st = srcStatus('mesh', 45, 120);
@@ -1953,10 +2118,16 @@ function renderLayers(){
   const P = $('#kLayers'); P.hidden = !layersOpen; $('#kLayersBtn').setAttribute('aria-expanded', String(layersOpen));
   $('#kLayersBtn').classList.toggle('on', layersOpen);
   if (!layersOpen) return;
-  const cb = (k, t) => `<label><input type="checkbox" data-l="${k}" ${C.layers[k] ? 'checked' : ''}> ${t}</label>`;
+  const SWX = {mesh:`<span class="lg-ramp mini">${HAIL_RAMP.map(x => `<span style="background:${x[1]}"></span>`).join('')}</span>`,
+    hailswath:`<span class="lg-ramp mini">${HAIL_RAMP.map(x => `<span style="background:${x[1]}"></span>`).join('')}</span>`,
+    tropical:`<span class="lg-sw" style="background:${WIND50}"></span><span class="lg-sw" style="background:${WIND64}"></span>`, fires:'<span class="lg-sw hatch"></span>',
+    shake:[5, 6, 7].map(v => `<span class="lg-sw" style="background:${shakeColor(v)}"></span>`).join(''), warnings:'<span class="lg-ln dot"></span>',
+    forecast:'<span class="lg-ln dash" style="border-color:#f8961e"></span>', surveys:'<span class="lg-ln"></span>', dmgrep:'<span class="lg-dot"></span>',
+    evac:'<span class="lg-sw ev-order"></span><span class="lg-sw ev-warning"></span><span class="lg-sw ev-shelter"></span>'};
+  const cb = (k, t) => `<label><input type="checkbox" data-l="${k}" ${C.layers[k] ? 'checked' : ''}> ${t}${SWX[k] ? ` <span class="lsw">${SWX[k]}</span>` : ''}</label>`;
   const pend = (t, why) => `<div class="pend"><span>${t}</span><em>${why}</em></div>`;
   const rainSel = `<label class="sub">Rainfall period <select id="kRainH">${[24, 48, 72].map(hh => `<option value="${hh}" ${C.rainH === hh ? 'selected' : ''}>${hh} hours</option>`).join('')}</select></label>`;
-  P.innerHTML = `<h4>Events</h4>${cb('labels', 'Active catastrophe events (labels)')}${cb('warnings', 'Weather watches & warnings')}${cb('forecast', 'Forecast threats (SPC outlook)')}
+  P.innerHTML = `<h4>Events</h4>${cb('labels', 'Active catastrophe events (labels)')}${cb('warnings', 'Weather watches & warnings')}${cb('forecast', 'Forecast threats (SPC outlook)')}${cb('evac', 'Evacuations (orders, warnings, shelter in place)')}${evacNote()}
     <h4>Footprints</h4>${cb('mesh', 'Radar hail swaths (MRMS MESH, radar-estimated)')}${meshNote()}${cb('hailswath', 'Estimated hail swaths (from reports)')}${cb('surveys', 'Surveyed tornado / damage paths')}${cb('tropical', 'Hurricanes: cone, track & wind swath')}
     ${cb('fires', 'Wildfire perimeters')}${cb('shake', 'Earthquake shaking (ShakeMap)')}
     <h4>Public reports</h4>${cb('dmgrep', 'Reported storm damage')}${cb('hail', 'Hail reports')}${cb('tornado', 'Tornado reports')}${cb('wind', 'Wind reports')}${cb('flood', 'Flash flooding & river gauges')}${cb('winter', 'Winter storms / freeze reports')}
@@ -1971,14 +2142,25 @@ function renderLayers(){
 }
 
 // ---------------------------------------------------------------- selection & detail
+// 3.1: opening an event zooms the map to it and shows that event only. "All events" (on the map or in the panel, or Esc)
+// closes it and returns the map to the view you had before you opened the first event.
+let preSelView = null;
 function select(id, fromList){
+  const m = W.map;
+  if (!selId && m) preSelView = {c:m.getCenter().toArray(), z:m.getZoom()};
   selId = id; detailOpen = true;
-  $('#kDetail').hidden = false; $('#kZoomEv').hidden = false;
+  $('#kDetail').hidden = false; $('#kZoomEv').hidden = false; $('#kAllEv').hidden = false;
   render();
-  if (fromList) zoomToEvent(id);
+  zoomToEvent(id);
   $('#kDBody').scrollTop = 0;
 }
-function closeDetail(){ detailOpen = false; selId = null; $('#kDetail').hidden = true; $('#kZoomEv').hidden = true; render(); }
+function closeDetail(){
+  detailOpen = false; selId = null; $('#kDetail').hidden = true; $('#kZoomEv').hidden = true; $('#kAllEv').hidden = true;
+  render();
+  const m = W.map;
+  if (m){ if (preSelView) m.flyTo({center:preSelView.c, zoom:preSelView.z, duration:1000}); else fitArea('us'); }
+  preSelView = null;
+}
 function zoomToEvent(id){
   const e = EVENTS.find(x => x.id === id), m = W.map; if (!e || !m) return;
   const b = e.bbox, pad = Math.max(0.15, (b[2] - b[0])*.15);
@@ -2032,9 +2214,10 @@ function renderDetail(){
       <span class="k-badge">${glyph} ${label}${e.score != null ? ' — ' + e.score + '/100' : ''}</span>
       <span class="k-tag">${st[1]} ${esc(st[0])}</span><span class="k-tag">${esc(e.status)}</span><span class="k-tag">Confidence: ${esc(e.confidence)}</span>
     </div>
+    <div class="k-exp" style="margin:.4em 0"><button data-x="ev-brief" class="on">${ICON.doc} Event briefing</button><button data-x="ev-pdf">Event report (PDF)</button></div>
     <h3>Event identification</h3>
     <dl class="k-kv">${row('Reference', `<b>${esc(e.id)}</b> <span class="k-note">(Weather Wall reference, not an industry catastrophe number)</span>`)}
-      ${row('Type', esc(e.type))}${row('Perils', esc([...e.perils].map(p => DAMAGE[p] ? DAMAGE[p].label : p).join(', ')))}
+      ${row('Type', esc(e.type))}${row('Perils', esc([...e.perils].map(p => DAMAGE[p] ? DAMAGE[p].label : ({evac:'Evacuation', shelter:'Shelter in place'})[p] || p).join(', ')))}
       ${row('Started', esc(when(e.t0)))}${row('Last update', esc(when(e.upd)) + ' (' + esc(ago(e.upd)) + ')')}${row('Status', esc(e.status))}</dl>
     <h3>Severity</h3>
     <dl class="k-kv">${sevRows || row('Measurements', '<span class="k-note">None available yet</span>')}</dl>
@@ -2045,6 +2228,7 @@ function renderDetail(){
     <p class="k-note">Typical damage for these perils — not verified damage unless a public report below describes it.</p>
     <h3>Recommended action</h3>
     <div class="k-reco">${recommend(e).map(esc).join('<br>')}<div class="k-note" style="margin-top:.4em">Public monitoring guidance only. Does not determine coverage, insured losses or claim eligibility.</div></div>
+    ${evacHtml(e)}
     <h3>Geographic impact</h3>
     <dl class="k-kv">${row('States', esc(e.states.join(', ') || '—'))}${row('Counties of concern', e.counties.size + (CO.ready ? '' : ' (boundaries loading)'))}
       ${row('Estimated impact area', e.impactArea != null ? fmtMi(e.impactArea) + ' mi² ' + tagEv(e.footprints.some(f => f.est) ? (e.footprints.every(f => f.est) ? 'Estimated' : 'Estimated + surveyed') : 'Surveyed / mapped') : 'N/A')}
@@ -2090,6 +2274,21 @@ function renderDetail(){
       <button data-x="ev-kml">Footprints & reports (KML)</button><button data-x="ev-pdf">Event report (PDF)</button></div>
     <p class="k-note">CSV opens in Excel. GeoJSON and KML use WGS84 coordinates and label each shape as a warning polygon, forecast area, radar-estimated, estimated, officially surveyed or mapped footprint.</p>`;
   $$('[data-x]', B).forEach(b => b.addEventListener('click', () => doExport(b.dataset.x, e)));
+}
+function evacHtml(e){
+  const Z = e.evacZones || [], A = e.evacAlerts || [];
+  if (!Z.length && !A.length) return '';
+  const zr = Z.slice().sort((a, b) => ['order', 'shelter', 'warning', 'advisory'].indexOf(a.z.status) - ['order', 'shelter', 'warning', 'advisory'].indexOf(b.z.status)).slice(0, 40)
+    .map(m => `<tr><td><span class="lg-sw ev-${m.z.status}"></span> ${esc(EVAC_NAME[m.z.status])}</td><td>${esc(m.z.name)}</td><td>${esc([m.z.city, m.z.county].filter(Boolean).join(', '))}</td>
+      <td>${esc(m.z.type || '—')}</td><td>${m.z.upd ? esc(ago(m.z.upd)) : '—'}</td></tr>${m.z.info ? `<tr><td></td><td colspan="4" class="k-note">${esc(m.z.info)}</td></tr>` : ''}`).join('');
+  return `<h3>Evacuations</h3>
+    ${A.length ? `<ul class="k-list2">${A.map(m => `<li><b>${esc(m.a.event)}</b> · ${esc(m.a.sender)} · ${esc(when(m.a.sent))}${m.active ? '' : ' (expired)'}<br><span class="k-note">${esc(W.clip(m.a.headline || m.a.area, 220))}</span></li>`).join('')}</ul>` : ''}
+    ${Z.length ? `<div style="overflow:auto"><table class="k-tbl"><thead><tr><th>Status</th><th>Zone</th><th>Place</th><th>Hazard</th><th>Updated</th></tr></thead><tbody>${zr}</tbody></table></div>` : ''}
+    ${Z.length > 40 ? `<p class="k-note">Showing 40 of ${Z.length} zones.</p>` : ''}
+    <dl class="k-kv">${e.evacPop != null ? `<dt>People in evacuation zones</dt><dd>${fmtN(e.evacPop)} <span class="k-ev-tag">Census ACS · approx.</span></dd>` : ''}
+      ${e.evacArea != null ? `<dt>Zone area</dt><dd>${fmtMi(e.evacArea)} mi²</dd>` : ''}</dl>
+    <p class="k-note">Issued by local officials. Nationwide, only orders sent through the NWS (IPAWS "Evacuation Immediate" and "Shelter In Place Warning") appear; zone maps are
+    available for California (Cal OES). Always confirm with the local authority before acting. Evacuation areas are not damage areas.</p>`;
 }
 function eventLimits(e){
   return [
@@ -2149,13 +2348,15 @@ function eventFeatures(e){
   F2.push({type:'Feature', geometry:{type:'Point', coordinates:[cx, cy]}, properties:Object.assign({feature:'event summary', type:e.type, priority:classInfo(e.pclass || 'na')[1],
     score:e.score, confidence:e.confidence, status:e.status, states:e.states.join(' '), counties:e.counties.size, impact_area_mi2:e.impactArea, population_impact_area:e.fpPop,
     housing_units_impact_area:e.fpHu, measurements:sevSummary(e), started:iso(e.t0), updated:iso(e.upd)}, base)});
-  for (const f of e.footprints) F2.push({type:'Feature', geometry:f.geom, properties:Object.assign({feature:'footprint', footprint:f.label, basis:f.basis, footprint_class:FP_CLASS[f.kind] || f.basis,
+  for (const f of e.footprints.filter(x => x.kind !== 'evac')) F2.push({type:'Feature', geometry:f.geom, properties:Object.assign({feature:'footprint', footprint:f.label, basis:f.basis, footprint_class:FP_CLASS[f.kind] || f.basis,
     area_mi2:Math.round(f.areaMi*10)/10, counties:f.counties.size, population_est:f.pop != null ? Math.round(f.pop) : null, housing_units_est:f.hu != null ? Math.round(f.hu) : null}, base)});
   for (const m of e.alerts) if (m.geom) F2.push({type:'Feature', geometry:m.geom, properties:Object.assign({feature:'official warning area (not impact)', footprint_class:'Official warning polygon (not impact)', product:m.a.event,
     issued:iso(m.a.sent), expires:iso(m.a.expires)}, base)});
   for (const m of e.reports) F2.push({type:'Feature', geometry:{type:'Point', coordinates:[m.lon, m.lat]}, properties:Object.assign({feature:'public storm report',
     report_type:m.r.type, magnitude:m.r.mag, unit:m.r.unit, describes_damage:!!m.damage, city:m.r.city, state:m.r.state, time:iso(m.t1), remark:W.clip(m.r.remark, 400)}, base)});
   for (const m of e.surveys) F2.push({type:'Feature', geometry:m.geom, properties:Object.assign({feature:'NWS damage survey', footprint_class:'Officially surveyed footprint', rating:m.ef || '', date:iso(m.t0)}, base)});
+  for (const m of e.evacZones || []) F2.push({type:'Feature', geometry:m.geom, properties:Object.assign({feature:'evacuation zone', footprint_class:'Official evacuation zone (not impact)',
+    status:EVAC_NAME[m.z.status], zone:m.z.name, zone_id:m.z.id, county:m.z.county, city:m.z.city, hazard:m.z.type, updated:m.z.upd ? iso(m.z.upd) : '', source:m.z.src}, base)});
   for (const m of e.fcst) F2.push({type:'Feature', geometry:m.geom, properties:Object.assign({feature:'forecast area (SPC outlook)', footprint_class:'Forecast area', outlook_day:m.day, category:m.cat}, base)});
   for (const m of e.fires || []) F2.push({type:'Feature', geometry:{type:'Point', coordinates:[(m.bbox[0] + m.bbox[2])/2, (m.bbox[1] + m.bbox[3])/2]},
     properties:Object.assign({feature:'wildfire incident', fire:m.fire.name, acres:m.fire.acres, contained_pct:m.fire.contained}, base)});
@@ -2174,6 +2375,8 @@ function doExport(kind, e){
       'county_population', 'population_in_area_est', 'county_housing_units', 'housing_units_in_area_est', 'impact_footprint_area_mi2', 'max_shaking', 'basis', 'demonstration'], rows), 'text/csv');
   } else if (kind === 'ev-kml' && e){
     download(`cat-event-${e.id}-${stamp()}.kml`, eventKml(e), 'application/vnd.google-earth.kml+xml');
+  } else if (kind === 'ev-brief' && e){
+    openEventBriefing(e);
   } else if (kind === 'ev-pdf' && e){
     download(`cat-event-${e.id}-${stamp()}.pdf`, eventPdf(e), 'application/pdf');
   } else if (kind === 'events-kml'){
@@ -2236,7 +2439,7 @@ function onMapClick(ev){
   lastInteract = Date.now();
   const m = W.map, p = ev.point, pad = 10*W.S;
   const box = [[p.x - pad, p.y - pad], [p.x + pad, p.y + pad]];
-  const layers = ['cat-rep-dot', 'cat-eq-dot', 'cat-trop-pt', 'cat-label', 'cat-obsfp-line', 'cat-obsfp-fill', 'cat-fp-tor', 'cat-fp-hail', 'cat-mesh-fill', 'cat-fire-fill', 'cat-fp-wind', 'cat-shake-fill',
+  const layers = ['cat-rep-dot', 'cat-eq-dot', 'cat-trop-pt', 'cat-label', 'cat-label-elev', 'cat-label-mon', 'cat-obsfp-line', 'cat-obsfp-fill', 'cat-fp-tor', 'cat-fp-hail', 'cat-evac-fill', 'cat-mesh-fill', 'cat-fire-fill', 'cat-fp-wind', 'cat-shake-fill',
     'cat-warn-fill', 'cat-evcounty-fill', 'cat-trop-cone', 'cat-fcst-fill'].filter(id => m.getLayer(id) && m.getLayoutProperty(id, 'visibility') !== 'none');
   const hit = m.queryRenderedFeatures(box, {layers}).find(f => f.properties.eid);
   if (hit && hit.properties.eid){ select(hit.properties.eid, false); return; }
@@ -2285,9 +2488,19 @@ function openArea(){
     When no footprint exists the card shows N/A rather than an estimate.</p>
     ${M.impactBy ? `<table class="k-tbl"><thead><tr><th>Footprint type</th><th class="n">Area mi²</th><th class="n">Events</th></tr></thead><tbody>${Object.entries(M.impactBy).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${fmtMi(v.a)}</td><td class="n">${v.n}</td></tr>`).join('')}</tbody></table>` : ''}`);
 }
-function openReports(){
+function openReports(all){
   const M = CAT._metrics || {};
   if (M.damage == null){ openModal('Damage reports', '<p class="k-empty">The storm report feed is unavailable right now, so damage reports cannot be counted.</p>'); return; }
+  const selEv = !all && selId && EVENTS.find(e => e.id === selId);
+  if (selEv){         // 3.1: with an event open, the list shows that event's damage reports
+    const rows = selEv.damageReports.slice().sort((a, b) => b.t1 - a.t1).map(m => `<div class="k-rep"><b>${esc(m.r.type)}${m.r.mag != null ? ' · ' + esc(m.r.mag) + ' ' + esc(String(m.r.unit).toLowerCase()) : ''}</b>
+      <span class="k-note">${esc(m.r.city)}${m.r.state ? ', ' + esc(m.r.state) : ''} · ${esc(when(m.t1))} · ${esc(m.r.source || '')}</span>
+      ${m.r.remark ? `<div>${esc(W.clip(m.r.remark, 300))}</div>` : ''}</div>`).join('');
+    openModal(`Damage reports: ${selEv.name} (${selEv.damageReports.length})`, `<p class="k-note">Public storm reports linked to this event whose type or description indicates actual damage.
+      <a href="#" id="kRepAll">Show all events' damage reports (${M.damage})</a></p>${rows || '<p class="k-empty">No damage reports linked to this event.</p>'}`);
+    $('#kRepAll').addEventListener('click', ev => { ev.preventDefault(); openReports(true); });
+    return;
+  }
   const rows = M.damageList.slice().sort((a, b) => b.m.t1 - a.m.t1).map(({m, e}) => `<div class="k-rep"><b>${esc(m.r.type)}${m.r.mag != null ? ' · ' + esc(m.r.mag) + ' ' + esc(String(m.r.unit).toLowerCase()) : ''}</b>
     <span class="k-note">${esc(m.r.city)}${m.r.state ? ', ' + esc(m.r.state) : ''} · ${esc(when(m.t1))} · ${esc(m.r.source || '')} · <a href="#" data-go="${esc(e.id)}">${esc(e.name)}</a></span>
     ${m.r.remark ? `<div>${esc(W.clip(m.r.remark, 300))}</div>` : ''}</div>`).join('');
@@ -2405,7 +2618,7 @@ function cycleStep(){
   if (now - lastInteract < C.resumeSec*1000){ $('#kCaption').hidden = true; cycleNext = now + 3000; return; }
   if (now < cycleNext) return;
   const top = filtered().filter(e => e.pclass === 'crit' || e.pclass === 'high' || e.pclass === 'elev').sort(sorters.priority).slice(0, 8);
-  if (!top.length || cycleIdx >= top.length){ cycleIdx = 0; selId = null; fitArea('us'); $('#kCaption').hidden = false; $('#kCaption').textContent = 'National view';
+  if (!top.length || cycleIdx >= top.length){ cycleIdx = 0; selId = null; preSelView = null; fitArea('us'); $('#kCaption').hidden = false; $('#kCaption').textContent = 'National view';
     cycleNext = now + C.cycleSec*1000; render(); return; }
   const e = top[cycleIdx++];
   selId = e.id; zoomToEvent(e.id);
@@ -2473,7 +2686,7 @@ const simpGeom = g => {          // small copy of a footprint for the register: 
   return null;
 };
 const FP_CLASS = {mesh:'Radar-estimated footprint', hail:'Estimated footprint (from public reports)', tornado:'Officially surveyed footprint', damage:'Officially surveyed footprint',
-  fire:'Mapped perimeter (NIFC)', hwind50:'Estimated footprint (NHC wind swath)', hwind64:'Estimated footprint (NHC wind swath)', shake:'Estimated footprint (USGS ShakeMap)'};
+  fire:'Mapped perimeter (NIFC)', evac:'Official evacuation zone (not impact)', hwind50:'Estimated footprint (NHC wind swath)', hwind64:'Estimated footprint (NHC wind swath)', shake:'Estimated footprint (USGS ShakeMap)'};
 function maxima(e){
   const S = e.sev, v = x => x && x.v != null && !isNaN(+x.v) ? +x.v : null;
   return {hail:S.hail && !/Warned/.test(S.hail.ev) ? v(S.hail) : null, mesh:v(S.mesh), gust:S.gust && !/Warned/.test(S.gust.ev) ? v(S.gust) : null,
@@ -2483,7 +2696,7 @@ function maxima(e){
 function snapshotOf(e){
   return {s:e.score, c:e.pclass || null, n:e.counties.size, a:e.impactArea != null ? Math.round(e.impactArea) : null, d:e.damageReports.length, r:e.reports.length,
     em:e.sev.emergency || '', ac:e.fires && e.fires.length ? Math.round(e.fires.reduce((a, m) => a + m.fire.acres, 0)) : null, tc:e.storm ? e.storm.cat : null,
-    st:e.status, mx:maxima(e), p:C.period};
+    st:e.status, mx:maxima(e), p:C.period, eo:e.evacOrders || 0};
 }
 const bboxIoU = (a, b) => {
   const iw = Math.min(a[2], b[2]) - Math.max(a[0], b[0]), ih = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
@@ -2509,6 +2722,7 @@ function escalationReasons(rec, snap, now){
   if (snap.c && cur.c && RANK(snap.c) > RANK(cur.c)) why.push(`Priority rose from ${PNAME(cur.c)} to ${PNAME(snap.c)}`);
   if (snap.em && !cur.em) why.push(snap.em === 'tornado' ? 'Tornado emergency or catastrophic tornado threat issued' : 'Flash flood emergency or catastrophic flood threat issued');
   if (snap.tc != null && cur.tc != null && snap.tc > cur.tc) why.push(`Hurricane strengthened to Category ${snap.tc}`);
+  if (snap.eo > (cur.eo || 0)) why.push(`Evacuation orders issued (${snap.eo})`);
   const mx = snap.mx, om = cur.mx || {};
   if (mx.hail != null && (om.hail == null ? mx.hail >= 1.75 : mx.hail >= om.hail + 0.5)) why.push(`Larger hail reported: ${mx.hail}″`);
   if (mx.gust != null && (om.gust == null ? mx.gust >= 75 : mx.gust >= om.gust + 10)) why.push(`Stronger wind gust reported: ${mx.gust} mph`);
@@ -2528,6 +2742,7 @@ function escalationReasons(rec, snap, now){
 // Called after every engine run with the freshly assessed events
 function trackEvents(evs, now, firstBuild){
   const Hh = hist(), used = new Set();
+  let anyFresh = false;
   // the period just changed or a period's data is still loading: record a baseline only, never flag escalation
   const settle = now - periodChangedAt < 90000 || W.dmgLoading || W.dmgHours !== C.period;
   const order = evs.filter(e => e.family !== 'outlook').sort((a, b) => (Hh.ev[b.id] || Hh.al[b.id] ? 1 : 0) - (Hh.ev[a.id] || Hh.al[a.id] ? 1 : 0));
@@ -2536,7 +2751,7 @@ function trackEvents(evs, now, firstBuild){
     if (rid && used.has(rid)) rid = null;
     if (!rid) rid = matchRecord(Hh, e, used, now);
     let rec = rid && Hh.ev[rid], fresh = false;
-    if (!rec){ rid = e.id; rec = Hh.ev[rid] = {id:rid, first:now, t0:e.t0, pts:[], peak:{s:null, c:null, t:now}}; fresh = true; }
+    if (!rec){ rid = e.id; rec = Hh.ev[rid] = {id:rid, first:now, t0:e.t0, pts:[], peak:{s:null, c:null, t:now}}; fresh = true; anyFresh = true; }
     else if (rid !== e.id) Hh.al[e.id] = rid;
     used.add(rid);
     const snap = snapshotOf(e);
@@ -2573,11 +2788,12 @@ function trackEvents(evs, now, firstBuild){
     e.escalated = !!(rec.esc && now - rec.esc.t < 3*3600000); e.escWhy = e.escalated ? rec.esc.why : [];
     e.isNew = !firstBuild && now - rec.first < 30*60000 || (fresh && !firstBuild);
   }
-  saveHist();
+  saveHist(anyFresh);          // new events are saved at once; other updates at most once a minute
 }
 
 // ---------------------------------------------------------------- What's Changed (since the last review on this device)
-const RV_KEY = 'cat.review.v1';
+const RV_KEY = 'cat.review.v2';
+try { localStorage.removeItem('cat.review.v1'); } catch (e) {}   // 3.0.0 marked everything already on the map as reviewed on first use
 function reviewEntry(e){
   return Object.assign(snapshotOf(e), {nm:e.name, al:e.alerts.filter(m => m.kind === 'warning').map(m => m.a.id).slice(0, 120), cf:[...e.counties.keys()].slice(0, 400)});
 }
@@ -2585,8 +2801,8 @@ function ensureReview(){
   let R = pstore.get(RV_KEY, null);
   if (!R || !R.ev){
     if (!trackReady) return null;      // wait until every core feed has answered before setting the first baseline
+    // No review yet on this device: start with an empty review so everything significant shows as unreviewed
     R = {t:Date.now(), first:true, ev:{}};
-    for (const e of EVENTS) if (e.recId) R.ev[e.recId] = reviewEntry(e);
     pstore.set(RV_KEY, R);
   }
   return R;
@@ -2601,7 +2817,8 @@ function computeChanges(){
     if (!e.recId) continue;
     const o = R.ev[e.recId];
     if (!o || o.gone){
-      if (sigEvent(e) && e.rec.first > R.t) add('new', e, `New ${PNAME(e.pclass).toLowerCase()} event: ${e.type}${e.score != null ? ' · score ' + e.score : ''}`);
+      if (sigEvent(e) && (R.first || e.rec.first > R.t))
+        add(R.first && e.rec.first <= R.t ? 'track' : 'new', e, `${PNAME(e.pclass)} ${e.type.toLowerCase()} event${e.score != null ? ' · score ' + e.score : ''} · ${e.status.toLowerCase()}`);
       continue;
     }
     const n = reviewEntry(e);
@@ -2613,6 +2830,7 @@ function computeChanges(){
     if (n.em && !o.em) sv.unshift(n.em === 'tornado' ? 'Tornado emergency' : 'Flash flood emergency');
     if (sv.length) add('sev', e, 'Severity increased: ' + sv.join(' · '));
     if (n.a != null && (o.a == null ? n.a >= 5 : n.a >= o.a*1.1 && n.a - o.a >= 5)) add('area', e, `Footprint expanded: ${o.a != null ? fmtN(o.a) + ' → ' : ''}${fmtN(n.a)} mi²`);
+    if ((n.eo || 0) > (o.eo || 0)) add('evac', e, `Evacuation orders: ${o.eo || 0} → ${n.eo}`);
     if (n.d > o.d) add('dmg', e, `${n.d - o.d} new damage report${n.d - o.d > 1 ? 's' : ''} (${n.d} total)`);
     const newCo = n.cf.filter(f => !o.cf.includes(f));
     if (newCo.length) add('county', e, `${newCo.length} new count${newCo.length > 1 ? 'ies' : 'y'} of concern: ${newCo.slice(0, 6).map(f => { const c = CO.byFips.get(f); return c ? c.name + ' ' + c.st : f; }).join(', ')}${newCo.length > 6 ? ` and ${newCo.length - 6} more` : ''}`);
@@ -2629,8 +2847,8 @@ function computeChanges(){
       out.push({kind:'sub', rec:rid, eid:null, name:(r && r.name) || o.nm, cls:o.c, text:'Subsided: no longer in the current monitoring period or feeds', t:(r && r.last) || R.t});
   }
   for (const r of Object.values(Hh.ev)){
-    if (r.first <= R.t || byRec.has(r.id) || R.ev[r.id] || RANK(r.peak.c) < 1) continue;
-    out.push({kind:'new', rec:r.id, eid:null, name:r.name, cls:r.peak.c, text:`New event since your last review, now ended (peak ${PNAME(r.peak.c)}${r.peak.s != null ? ' ' + r.peak.s : ''})`, t:r.last});
+    if ((R.first ? r.last < R.t - 24*3600000 : r.first <= R.t) || byRec.has(r.id) || R.ev[r.id] || RANK(r.peak.c) < 1) continue;
+    out.push({kind:'new', rec:r.id, eid:null, name:r.name, cls:r.peak.c, text:`${R.first ? 'Recent event' : 'New event since your last review'}, now ended (peak ${PNAME(r.peak.c)}${r.peak.s != null ? ' ' + r.peak.s : ''})`, t:r.last});
   }
   return {since:R.t, first:!!R.first, items:out, events:new Set(out.map(x => x.rec)).size};
 }
@@ -2643,11 +2861,11 @@ function markReviewed(rid){
   } else {
     const e = EVENTS.find(x => x.recId === rid);
     R.ev[rid] = e ? reviewEntry(e) : Object.assign({}, R.ev[rid] || {}, {gone:true});
-    delete R.first; pstore.set(RV_KEY, R);
+    pstore.set(RV_KEY, R);
   }
   renderBadges();
 }
-const CH_LABEL = {new:['New event', '✚'], warn:['New warnings', '⚠'], sev:['Severity up', '▲'], area:['Footprint expanded', '⬈'], dmg:['New damage reports', '✱'],
+const CH_LABEL = {track:['Being tracked', '◉'], new:['New event', '✚'], evac:['Evacuations', '⇢'], warn:['New warnings', '⚠'], sev:['Severity up', '▲'], area:['Footprint expanded', '⬈'], dmg:['New damage reports', '✱'],
   county:['New counties', '⊕'], prio:['Priority change', '◆'], sub:['Subsided', '▽']};
 function openChanges(){
   const ch = computeChanges();
@@ -2663,8 +2881,8 @@ function openChanges(){
       <ul class="k-list2">${items.map(x => `<li><span class="k-chk ${x.kind}${x.up ? ' up' : ''}">${CH_LABEL[x.kind][1]} ${esc(CH_LABEL[x.kind][0])}</span> ${esc(x.text)}</li>`).join('')}</ul></div>`;
   }).join('');
   const counts = Object.entries(CH_LABEL).map(([kk, [l]]) => [l, ch.items.filter(x => x.kind === kk).length]).filter(x => x[1]);
-  openModal("What's Changed", `<p><b>Since your last review: ${esc(when(ch.since))}</b> <span class="k-note">(${esc(ago(ch.since))})</span></p>
-    ${ch.first ? '<p class="k-note">This is the first review baseline on this device. Developments are listed from that moment on.</p>' : ''}
+  openModal("What's Changed", `<p><b>${ch.first ? 'Not reviewed yet on this device' : 'Since your last review: ' + esc(when(ch.since))}</b> ${ch.first ? '' : `<span class="k-note">(${esc(ago(ch.since))})</span>`}</p>
+    ${ch.first ? '<p class="k-note">You haven\'t marked a review on this device yet, so this lists every significant event being tracked. Mark them as reviewed, and from then on only new developments appear here.</p>' : ''}
     ${counts.length ? `<p class="k-note">${counts.map(([l, n]) => `${esc(l)}: <b>${n}</b>`).join(' · ')}</p>` : ''}
     ${html || '<p class="k-empty">No new developments since your last review.</p>'}
     <div class="k-exp" style="justify-content:flex-end"><button id="kRvAll" class="on">Mark all as reviewed</button></div>
@@ -2679,11 +2897,11 @@ function openChanges(){
 // ---------------------------------------------------------------- configurable CAT alerts
 const AL_KEY = 'cat.alertcfg.v1', AS_KEY = 'cat.alertstate.v1', LOG_KEY = 'cat.alertlog.v1';
 const AL_DEF = {enabled:true, sound:false, browser:false, quietOn:false, quietFrom:22, quietTo:6, gapMin:60, digest:3,
-  rules:{critical:{on:true}, escalation:{on:true}, tornado:{on:true}, hail:{on:true, v:1.5}, mesh:{on:true, v:2}, wind:{on:true, v:75}, metro:{on:true, v:250000},
+  rules:{critical:{on:true}, escalation:{on:true}, evac:{on:true}, tornado:{on:true}, hail:{on:true, v:1.5}, mesh:{on:true, v:2}, wind:{on:true, v:75}, metro:{on:true, v:250000},
     rain:{on:true, v:4}, freeze:{on:true, v:20}, fire:{on:true, v:1000, pop:1000}, snow:{on:true, v:12}, ice:{on:true, v:0.25}, quake:{on:true, v:5, mmi:6}},
   regions:{}};
 const AL_RULES = [
-  ['critical', 'New or escalated Critical event', null], ['escalation', 'Escalation of an existing event', null], ['tornado', 'Tornado warnings, reported or surveyed tornadoes', null],
+  ['critical', 'New or escalated Critical event', null], ['escalation', 'Escalation of an existing event', null], ['evac', 'Evacuation orders or shelter-in-place issued', null], ['tornado', 'Tornado warnings, reported or surveyed tornadoes', null],
   ['hail', 'Reported hail at or above', 'in'], ['mesh', 'Radar-estimated hail (MESH) at or above', 'in'], ['wind', 'Reported wind gust at or above', 'mph'],
   ['metro', 'Severe weather over an area with at least', 'people'], ['rain', 'Reported rainfall at or above', 'in'],
   ['freeze', 'Hard freeze or extreme cold warning, lowest reading at or below', '°F'], ['fire', 'Wildfire at or above', 'acres'],
@@ -2708,6 +2926,8 @@ function alertHits(e){
   const pop = e.fpPop ?? e.population;
   if (on('critical') && e.pclass === 'crit') hits.push({rule:'critical', lvl:e.score || 80, text:`Critical priority${e.score != null ? ' (score ' + e.score + ')' : ''}`});
   if (on('escalation') && e.escalated) hits.push({rule:'escalation', lvl:e.rec.esc.t, text:'Escalating: ' + e.escWhy.slice(0, 2).join('; ')});
+  if (on('evac') && (e.evacOrders || (S.evac && /shelter/.test(S.evac.v))))
+    hits.push({rule:'evac', lvl:(e.evacOrders || 0) + 0.5, text:S.evac.v.charAt(0).toUpperCase() + S.evac.v.slice(1)});
   if (on('tornado')){
     if (mx.ef != null) hits.push({rule:'tornado', lvl:10 + mx.ef, text:`EF${mx.ef} tornado (officially surveyed)`});
     else if (S.torReports) hits.push({rule:'tornado', lvl:5 + Math.min(4, S.torReports.v), text:`${S.torReports.v} tornado report${S.torReports.v > 1 ? 's' : ''}`});
@@ -3011,10 +3231,10 @@ function exportHistRecord(r, kind){
 // ---------------------------------------------------------------- KML exports
 const KML_STYLES = {
   radar:{color:'#be4bdb', fillOpacity:.4}, est:{color:'#4dabf7', fillOpacity:.35}, survey:{color:'#8c6e4e', fillOpacity:.6, width:3}, fire:{color:'#ff6b35', fillOpacity:.45},
-  warning:{color:'#ff6b76', fillOpacity:.12, width:2}, forecast:{color:'#f9c74f', fillOpacity:.08, width:2}, county:{color:'#f9c74f', fillOpacity:.05, width:1},
+  warning:{color:'#ff6b76', fillOpacity:.12, width:2}, evac:{color:'#ff4d6d', fillOpacity:.2, width:3}, forecast:{color:'#f9c74f', fillOpacity:.08, width:2}, county:{color:'#f9c74f', fillOpacity:.05, width:1},
   report:{color:'#1c7ed6', scale:.7, label:0}, damage:{color:'#e03131', scale:.8, label:0}, summary:{color:'#ffffff', scale:1.1, label:1}, user:{color:'#9fd3ff', fillOpacity:.15}
 };
-const kmlStyleOf = cls => /^Radar/.test(cls) ? 'radar' : /surveyed/i.test(cls) ? 'survey' : /perimeter/i.test(cls) ? 'fire' : /^Estimated/.test(cls) ? 'est'
+const kmlStyleOf = cls => /evacuation/i.test(cls) ? 'evac' : /^Radar/.test(cls) ? 'radar' : /surveyed/i.test(cls) ? 'survey' : /perimeter/i.test(cls) ? 'fire' : /^Estimated/.test(cls) ? 'est'
   : /warning/i.test(cls) ? 'warning' : /Forecast/.test(cls) ? 'forecast' : 'summary';
 function eventKmlFolders(e, withCounties){
   const base = {event_id:e.id, event_name:e.name, priority:PNAME(e.pclass), score:e.score, demonstration:e.demo ? 'yes' : 'no'};
@@ -3025,11 +3245,17 @@ function eventKmlFolders(e, withCounties){
     data:Object.assign({type:e.type, status:e.status, confidence:e.confidence, started_utc:iso(e.t0), updated_utc:iso(e.upd), states:e.states.join(' '), counties:e.counties.size,
       impact_area_mi2:e.impactArea != null ? Math.round(e.impactArea*10)/10 : '', potential_damage:e.damageChars.map(p => DAMAGE[p].label).join('; '), recommended_action:recommend(e).join(' ')}, base)}]});
   folders.push({name:'Footprints', description:'Radar-estimated, estimated, officially surveyed and mapped footprints. Estimates are not verified damage boundaries.',
-    features:e.footprints.map(f => { const cls = FP_CLASS[f.kind] || f.basis; return {name:f.label, style:kmlStyleOf(cls), geom:f.geom, description:`${cls}. ${f.basis}.`,
+    features:e.footprints.filter(f => f.kind !== 'evac').map(f => { const cls = FP_CLASS[f.kind] || f.basis; return {name:f.label, style:kmlStyleOf(cls), geom:f.geom, description:`${cls}. ${f.basis}.`,
       data:Object.assign({footprint_class:cls, basis:f.basis, area_mi2:Math.round((f.areaMi || 0)*10)/10, counties:f.counties ? f.counties.size : '',
         population_est:f.pop != null ? Math.round(f.pop) : '', housing_units_est:f.hu != null ? Math.round(f.hu) : ''}, base)}; })
       .concat(e.surveys.filter(m => /LineString/.test(m.geom.type)).map(m => ({name:(m.ef || 'Tornado') + ' surveyed track', style:'survey', geom:m.geom,
         description:'Officially surveyed footprint (NWS Damage Assessment Toolkit).', data:Object.assign({footprint_class:'Officially surveyed footprint', rating:m.ef || '', date_utc:iso(m.t0)}, base)})))});
+  if ((e.evacZones || []).length || (e.evacAlerts || []).length) folders.push({name:'Evacuations (official, not impact)', description:'Issued by local officials. Not damage areas.',
+    features:(e.evacZones || []).map(m => ({name:`${EVAC_NAME[m.z.status]}: ${m.z.name}`, style:'evac', geom:m.geom, description:`${m.z.raw}. ${m.z.county}. ${m.z.info || ''}`,
+      data:Object.assign({footprint_class:'Official evacuation zone (not impact)', status:EVAC_NAME[m.z.status], zone:m.z.name, zone_id:m.z.id, county:m.z.county, city:m.z.city,
+        hazard:m.z.type, updated_utc:m.z.upd ? iso(m.z.upd) : '', source:m.z.src}, base)}))
+      .concat((e.evacAlerts || []).filter(m => m.geom).map(m => ({name:m.a.event, style:'evac', geom:m.geom, description:`${m.a.sender}. ${m.a.headline}`,
+        data:Object.assign({footprint_class:'Official evacuation zone (not impact)', product:m.a.event, issued_utc:iso(m.a.sent)}, base)})))});
   folders.push({name:'Official warning areas (not impact)', description:'Where hazards were expected. Not where damage occurred.',
     features:e.alerts.filter(m => m.geom).map(m => ({name:m.a.event, style:'warning', geom:m.geom, description:`Official warning polygon (not impact). ${m.a.sender}. Issued ${when(m.a.sent)}.`,
       data:Object.assign({footprint_class:'Official warning polygon (not impact)', product:m.a.event, issued_utc:iso(m.a.sent), expires_utc:iso(m.a.expires)}, base)}))});
@@ -3066,7 +3292,11 @@ function pdfMapLayers(e){
   L.push({geoms:st.map(f => f.geometry), stroke:'#6b7785', width:.8});
   L.push({geoms:e.fcst.map(m => m.geom), stroke:'#d9a400', width:1, dash:[4, 3]});
   L.push({geoms:e.alerts.filter(m => m.geom).map(m => m.geom), fill:'#e03131', alpha:.1, stroke:'#c92a2a', width:.9, dash:[1.5, 2]});
-  for (const f of e.footprints) L.push({geoms:[f.geom], fill:f.color, alpha:.45, stroke:f.color, width:.8});
+  for (const f of e.footprints.filter(x => x.kind !== 'evac')) L.push({geoms:[f.geom], fill:f.color, alpha:.45, stroke:f.color, width:.8});
+  for (const st of ['advisory', 'warning', 'shelter', 'order']){
+    const gs = (e.evacZones || []).filter(m => m.z.status === st).map(m => m.geom).concat(st === 'order' ? (e.evacAlerts || []).filter(m => m.geom && m.peril === 'evac').map(m => m.geom) : []);
+    if (gs.length) L.push({geoms:gs, fill:EVAC_COLOR[st], alpha:.22, stroke:EVAC_COLOR[st], width:1.4, dash:st === 'order' ? null : [3, 2]});
+  }
   L.push({geoms:e.surveys.map(m => m.geom), stroke:'#5c3d1e', width:1.6});
   if (e.reports.length) L.push({points:e.reports.filter(m => !m.damage).map(m => [m.lon, m.lat]), color:'#4fb3ff', r:2.2});
   if (e.damageReports.length) L.push({points:e.damageReports.map(m => [m.lon, m.lat]), color:'#1c4ed8', stroke:'#ffffff', r:2.8});
@@ -3189,7 +3419,8 @@ function buildBriefing(){
   S.push({h:'Geographic concerns', b:sig.length ? [
     `States: ${[...stc.entries()].sort((a, b) => b[1] - a[1]).map(([s2, n]) => s2 + (n > 1 ? ' (' + n + ')' : '')).join(', ') || '—'}.`,
     `Counties of concern in Elevated or higher events: ${coSet.size}. Most populous: ${bigCo.map(c => `${c.name} ${c.st} (${fmtN(popOf(c.fips))})`).join(', ') || '—'}.`,
-    `Metropolitan areas within counties of concern: ${[...metros].join(', ') || 'none of the tracked major cities'}.`] : ['No Elevated or higher events.'],
+    `Metropolitan areas within counties of concern: ${[...metros].join(', ') || 'none of the tracked major cities'}.`]
+    .concat(evs.filter(e => e.evacOrders).length ? [`Evacuation orders in effect: ${evs.filter(e => e.evacOrders).map(e => `${e.name} (${e.evacOrders})`).join('; ')}.`] : []) : ['No Elevated or higher events.'],
     note:'Geographic intersection only. It does not mean property was damaged.'});
   // developing threats 24/48/72 h
   const watches = [...new Map(evs.flatMap(e => e.alerts.concat(e.related)).filter(m => m.kind === 'watch' && m.active).map(m => [m.a.id, m])).values()];
@@ -3217,10 +3448,82 @@ function buildBriefing(){
     limits:[NOTICE, 'CAT alerts and this briefing supplement, and do not replace, official emergency warnings.',
       src.length ? 'Data sources not current at generation time: ' + src.map(x => `${x[0]} (${x[1]})`).join('; ') + '.' : 'All monitored data sources were current at generation time.']};
 }
+// 3.1: intelligence briefing for one event (deterministic templates from the event, its history and current feeds)
+function buildEventBriefing(e){
+  const now = Date.now(), S = e.sev, r = e.rec;
+  const sevTxt = Object.values(S).filter(v => v && typeof v === 'object' && v.label && v.v != null).map(v => `${v.label}: ${v.v}${v.unit ? ' ' + v.unit : ''}${v.ev ? ' (' + v.ev + ')' : ''}`);
+  const st = STAGES[e.historical ? 6 : e.stage];
+  const sum = [`${e.name} is a ${PNAME(e.pclass).toLowerCase()}-priority ${e.type.toLowerCase()} event${e.score != null ? ` (score ${e.score}/100)` : ''}, ${e.status.toLowerCase()}, ` +
+    `in ${e.states.join(', ') || e.region}. Lifecycle: ${st[0].toLowerCase()}. Confidence: ${e.confidence.toLowerCase()}.`,
+    `It began ${when(e.t0)} and was last updated ${when(e.upd)} (${ago(e.upd)}). ${e.counties.size} count${e.counties.size === 1 ? 'y is' : 'ies are'} of concern` +
+    `${e.impactArea != null ? `, with an estimated impact area of ${fmtMi(e.impactArea)} mi²` : ''}${e.fpPop != null ? ` covering about ${fmtN(e.fpPop)} people` : ''}.`];
+  if (e.escalated) sum.push(`Escalating: ${e.escWhy.join('; ')}.`);
+  if (e.evacOrders) sum.push(`Evacuation orders are in effect (${e.evacOrders}).`);
+  if (r && r.peak && r.peak.s != null && r.peak.s > (e.score || 0)) sum.push(`Peak priority so far: ${PNAME(r.peak.c)} ${r.peak.s} (${when(r.peak.t)}).`);
+  // timeline
+  const T = [];
+  const firstOf = (arr, f) => arr.slice().sort((a, b) => f(a) - f(b))[0];
+  for (const t of [...new Set(e.alerts.map(m => m.a.event))]){ const m = firstOf(e.alerts.filter(x => x.a.event === t), x => x.a.sent); T.push([m.a.sent, `First ${t} issued (${m.a.sender})${e.alerts.filter(x => x.a.event === t).length > 1 ? `; ${e.alerts.filter(x => x.a.event === t).length} in total` : ''}`]); }
+  if (e.reports.length){ const m = firstOf(e.reports, x => x.t1); T.push([m.t1, `First public storm report: ${m.r.type}${m.r.mag != null ? ' ' + m.r.mag + ' ' + String(m.r.unit).toLowerCase() : ''}, ${m.r.city} ${m.r.state || ''}`]); }
+  if (e.damageReports.length){ const m = firstOf(e.damageReports, x => x.t1); T.push([m.t1, `First report describing damage: ${m.r.type}, ${m.r.city} ${m.r.state || ''}`]); }
+  const big = e.reports.filter(m => m.r.mag != null).sort((a, b) => b.r.mag - a.r.mag)[0];
+  if (big && e.reports.length > 1) T.push([big.t1, `Largest measured report: ${big.r.type} ${big.r.mag} ${String(big.r.unit).toLowerCase()}, ${big.r.city} ${big.r.state || ''}`]);
+  for (const m of e.surveys) T.push([m.t0, `NWS damage survey: ${m.ef || 'damage path'}`]);
+  if (e.mesh && e.mesh.length) T.push([e.mesh[0].t1, `Radar-estimated hail swath (MESH) up to ${S.mesh ? S.mesh.v + '″' : '—'}`]);
+  if (e.quake) T.push([e.quake.time, `M${e.quake.mag.toFixed(1)} earthquake: ${e.quake.place || ''}`]);
+  for (const m of e.fires || []) if (m.fire.discovered) T.push([m.fire.discovered, `${m.fire.name} discovered`]);
+  for (const m of e.evacAlerts || []) T.push([m.a.sent, `${m.a.event} issued (${m.a.sender})`]);
+  const zt = (e.evacZones || []).filter(m => m.z.upd).sort((a, b) => a.z.upd - b.z.upd)[0];
+  if (zt) T.push([zt.z.upd, `Evacuation zones updated (${e.evacZones.length} zone${e.evacZones.length > 1 ? 's' : ''})`]);
+  if (r){ T.push([r.first, 'First recorded by CAT Assessment Wall on this device']); if (r.esc) T.push([r.esc.t, 'Escalation detected: ' + r.esc.why.join('; ')]);
+    if (r.peak && r.peak.s != null) T.push([r.peak.t, `Peak priority ${PNAME(r.peak.c)} ${r.peak.s}`]); }
+  T.sort((a, b) => a[0] - b[0]);
+  // geography
+  const cos = [...e.counties.values()];
+  const topCo = cos.filter(x => popOf(x.c.fips) != null).sort((a, b) => popOf(b.c.fips) - popOf(a.c.fips)).slice(0, 10);
+  const cities = citiesIn(e);
+  const geo = [`States: ${e.states.join(', ') || '—'}.`, `Counties of concern (${cos.length}): ${topCo.map(x => `${x.c.name} ${x.c.st} (${fmtN(popOf(x.c.fips))})`).join(', ') || '—'}${cos.length > topCo.length ? ', and others' : ''}.`,
+    cities.length ? `Cities and communities: ${cities.slice(0, 15).join(', ')}${cities.length > 15 ? ` and ${cities.length - 15} more` : ''}.` : null,
+    e.fpPop != null ? `About ${fmtN(e.fpPop)} people${e.fpHu != null ? ` and ${fmtN(e.fpHu)} housing units` : ''} are inside the estimated footprint (Census ACS, approximate).` : null,
+    e.population != null ? `About ${fmtN(e.population)} people live in the event area (all counties of concern, scaled).` : null].filter(Boolean);
+  // outlook
+  const out = [];
+  const act = e.alerts.filter(m => m.active);
+  if (act.length) out.push(`${act.length} warning${act.length > 1 ? 's' : ''} or watch${act.length > 1 ? 'es' : ''} still in effect; latest expiry ${when(Math.max(...act.map(m => m.a.expires)))}.`);
+  else if (e.alerts.length) out.push('All warnings for this event have expired.');
+  for (const d of [1, 2]){ const j = W.spc[d]; if (!j || j.failed) continue;
+    const c = [(e.bbox[0] + e.bbox[2])/2, (e.bbox[1] + e.bbox[3])/2], order = ['TSTM', 'MRGL', 'SLGT', 'ENH', 'MDT', 'HIGH'];
+    const hit = (j.features || []).filter(f => f.geometry && order.indexOf(f.properties && f.properties.LABEL) >= 1 && inGeom(c, f.geometry)).sort((a, b) => order.indexOf(b.properties.LABEL) - order.indexOf(a.properties.LABEL))[0];
+    if (hit) out.push(`SPC Day ${d}: ${({MRGL:'Marginal', SLGT:'Slight', ENH:'Enhanced', MDT:'Moderate', HIGH:'High'})[hit.properties.LABEL]} severe-storm risk over the event area.`); }
+  if (e.storm) out.push(`${e.storm.kind} ${e.storm.name}: follow each NHC advisory; the forecast cone is shown on the map.`);
+  if (e.rivfc && e.rivfc.length) out.push(`River flooding is forecast at ${e.rivfc.length} gauge${e.rivfc.length > 1 ? 's' : ''} in the area.`);
+  if (S.contained) out.push(`Fire containment: ${S.contained.v}%.`);
+  if (e.quake) out.push('Aftershocks are possible; check the USGS event page for the aftershock forecast.');
+  if (!out.length) out.push('No active warnings or forecast threats are linked to this event.');
+  const dm = e.damageReports.slice().sort((a, b) => b.t1 - a.t1).slice(0, 10).map(m => `${m.r.type}${m.r.mag != null ? ' ' + m.r.mag + ' ' + String(m.r.unit).toLowerCase() : ''} · ${m.r.city}${m.r.state ? ', ' + m.r.state : ''} · ${when(m.t1)}${m.r.remark ? ': ' + W.clip(m.r.remark, 160) : ''}`);
+  const ops = [...new Set(e.damageChars.flatMap(p => DAMAGE[p].ops))];
+  const Sx = [
+    {h:'Situation summary', p:sum},
+    {h:'Timeline', b:T.slice(-18).map(([t, x]) => `${when(t)}: ${x}`), note:'Times are when each public product was issued or reported.'},
+    {h:'Severity and evidence', b:sevTxt.length ? sevTxt : ['No severity measurements available yet.']},
+    {h:'Geographic impact', b:geo, note:'Geographic intersection only. It does not mean property was damaged.'}];
+  if ((e.evacZones || []).length || (e.evacAlerts || []).length) Sx.push({h:'Evacuations', b:[S.evac ? S.evac.v.charAt(0).toUpperCase() + S.evac.v.slice(1) + '.' : '',
+    e.evacPop != null ? `About ${fmtN(e.evacPop)} people live in the evacuation zones (Census ACS, approximate).` : '']
+    .concat((e.evacZones || []).filter(m => m.z.status === 'order').slice(0, 10).map(m => `Order: ${m.z.name}${m.z.city ? ', ' + m.z.city : ''} (${m.z.county})`),
+      (e.evacAlerts || []).map(m => `${m.a.event}: ${W.clip(m.a.headline || m.a.area, 160)}`)).filter(Boolean),
+    note:'Issued by local officials. Confirm with the local authority.'});
+  Sx.push({h:'Potential damage and operational impact', b:e.damageChars.map(p => `${DAMAGE[p].label}: potential ${dmgText(p)}.`).concat(ops.length ? [`Possible operational impact: ${ops.join(', ').toLowerCase()}.`] : [])
+    .concat(e.damageChars.length ? [] : ['No physical damage characteristics for this event type.']), note:'Typical damage for these perils, not verified damage.'},
+    {h:`Damage evidence (${e.damageReports.length} of ${e.reports.length} public reports)`, b:dm.length ? dm : ['No public reports describing damage are linked to this event.']},
+    {h:'Outlook', b:out},
+    {h:'Recommended actions', b:recommend(e), note:'Neutral monitoring guidance only. Does not determine coverage, insured losses or claim eligibility.'});
+  return {title:`Event Intelligence Briefing: ${e.name}`, when:now, demo:!!e.demo, period:`event ${e.id}`, event:e, sections:Sx, limits:eventLimits(e).concat([NOTICE])};
+}
+function openEventBriefing(e){ openBriefing(buildEventBriefing(e)); }
 function briefingHtml(B){
   const list = a => `<ul class="k-list2">${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
   return `<div class="k-brief">${B.demo ? '<div class="k-demo">DEMONSTRATION DATA — not live</div>' : ''}
-    <p class="k-note">Generated ${esc(new Date(B.when).toLocaleString())} · monitoring period: ${esc(B.period)} · built from structured public data (no AI)</p>
+    <p class="k-note">Generated ${esc(new Date(B.when).toLocaleString())} · ${B.event ? 'event ' + esc(B.event.id) : 'monitoring period: ' + esc(B.period)} · built from structured public data (no AI)</p>
     ${B.sections.map(s2 => `<h3>${esc(s2.h)}</h3>${s2.p ? s2.p.map(x => `<p>${esc(x)}</p>`).join('') : ''}${s2.b ? list(s2.b) : ''}
       ${s2.sub ? s2.sub.map(([h, a]) => `<p><b>${esc(h)}</b></p>${list(a)}`).join('') : ''}${s2.note ? `<p class="k-note">${esc(s2.note)}</p>` : ''}`).join('')}
     <h3>Limitations</h3>${list(B.limits)}</div>`;
@@ -3238,11 +3541,16 @@ function briefingText(B){
   return L.join('\n');
 }
 function briefingPdf(B){
-  const P = new window.CATX.Pdf({title:B.title, footer:`CAT Assessment Wall · Daily briefing · ${new Date(B.when).toLocaleString()} · Public information only.`});
+  const P = new window.CATX.Pdf({title:B.title, footer:`CAT Assessment Wall · ${B.event ? 'Event briefing ' + B.event.id : 'Daily briefing'} · ${new Date(B.when).toLocaleString()} · Public information only.`});
   if (B.demo) P.para('DEMONSTRATION DATA: simulated events for testing. Not live.', {size:12, bold:true, color:'#b3001b'});
   P.para('CAT Assessment Wall · National Catastrophe Intelligence', {size:9, color:'#5a6672', gap:0});
   P.h1(B.title);
-  P.para(`Generated ${new Date(B.when).toLocaleString()} · monitoring period: ${B.period}`, {size:10, color:'#3a4654'});
+  P.para(`Generated ${new Date(B.when).toLocaleString()} · ${B.event ? 'event ' + B.event.id : 'monitoring period: ' + B.period}`, {size:10, color:'#3a4654'});
+  if (B.event){
+    const e = B.event, b = e.bbox, px = Math.max(.35, (b[2] - b[0])*.25), py = Math.max(.25, (b[3] - b[1])*.25);
+    P.map([b[0] - px, b[1] - py, b[2] + px, b[3] + py], pdfMapLayers(e), {height:270,
+      caption:'Yellow: counties of concern. Red dotted: warning areas (not impact). Fills: estimated or surveyed footprints. Rose/yellow outlines: evacuation zones. Dots: storm reports.'});
+  } else {
   // national overview map: priority events
   const evs = EVENTS.filter(e => e.family !== 'outlook' && RANK(e.pclass) >= 1);
   const st = (window.US_STATES && window.US_STATES.features) || [];
@@ -3254,6 +3562,7 @@ function briefingPdf(B){
     layers.push({points:es.map(e => [(e.bbox[0] + e.bbox[2])/2, (e.bbox[1] + e.bbox[3])/2]), color:PCOLOR[k], r:3.2});
   }
   P.map([-124.8, 24.4, -66.9, 49.4], layers, {height:250, caption:'Lower 48: Elevated (yellow), High (orange) and Critical (red) events with their counties, footprints and warning areas.'});
+  }
   for (const s2 of B.sections){
     P.h2(s2.h);
     (s2.p || []).forEach(x => P.para(x));
@@ -3264,8 +3573,9 @@ function briefingPdf(B){
   P.h2('Limitations'); B.limits.forEach(x => P.bullet(x, {size:9}));
   return P.output();
 }
-function openBriefing(){
-  const B = buildBriefing();
+function openBriefing(B){
+  B = B && B.sections ? B : buildBriefing();
+  const fname = B.event ? `cat-event-briefing-${B.event.id}-${stamp()}.pdf` : `cat-briefing-${tagName()}.pdf`;
   openModal(B.title, briefingHtml(B) + `<div class="k-exp" style="justify-content:flex-end"><button data-b="copy">Copy text</button><button data-b="print">Print</button><button data-b="pdf" class="on">Download PDF</button></div>`);
   $$('#kMBody [data-b]').forEach(b => b.addEventListener('click', async () => {
     const k = b.dataset.b;
@@ -3277,7 +3587,7 @@ function openBriefing(){
     } else if (k === 'print'){
       if (W.IN_APP){ infoToast('Printing is not available in the board app. Use the website, or Download PDF there.'); return; }
       document.body.classList.add('cat-printing'); setTimeout(() => { window.print(); setTimeout(() => document.body.classList.remove('cat-printing'), 500); }, 50);
-    } else download(`cat-briefing-${tagName()}.pdf`, briefingPdf(B), 'application/pdf');
+    } else download(fname, briefingPdf(B), 'application/pdf');
   }));
 }
 
@@ -3353,6 +3663,7 @@ async function refreshAll(quiet){
   if (!quiet || stale(P2.nhc && P2.nhc.time, 15)) jobs.push(loadTropical().then(rebuild));
   if (!quiet || stale(P2.fires && P2.fires.time, 30)) jobs.push(loadFires().then(rebuild));
   if (!quiet || stale(P2.rivfc && P2.rivfc.time, 30)) jobs.push(loadRiverForecast().then(rebuild));
+  if (!quiet || stale(P2.evac && P2.evac.time, 5) || (W.SRC.evac && W.SRC.evac.ok === false && stale(W.SRC.evac.lastAttempt, 5))) jobs.push(loadEvac().then(rebuild));
   if (!quiet || stale(P2.mesh && P2.mesh.time, 10) || (W.SRC.mesh && W.SRC.mesh.ok === false && stale(W.SRC.mesh.lastAttempt, 10))) jobs.push(loadMesh().then(rebuild));
   if (!quiet || !W.spcTime[3] || Date.now() - W.spcTime[3] > 60*60000) jobs.push(W.loadSpc(3));   // day 3 is used by the daily briefing
   if (quiet || refreshing) return;
