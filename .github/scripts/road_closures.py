@@ -353,7 +353,7 @@ def src_tx(samples):
         samples.setdefault('TX-counts', {})[f'{svc}/{lyr}'] = len(feats)
         for f in feats:
             p0 = f.get('properties') or {}
-            k = (p0.get('CNSTRNT_TYPE_CD'), p0.get('RTE_NM'), p0.get('COND_LMT_FROM_DSCR'), p0.get('COND_LMT_TO_DSCR'), p0.get('COND_START_TS'))
+            k = (p0.get('CNSTRNT_TYPE_CD'), p0.get('RTE_NM'), p0.get('COND_LMT_FROM_DSCR'), p0.get('COND_LMT_TO_DSCR'), p0.get('COND_START_TS'), p0.get('COND_DSCR'))
             if k in keys:
                 continue
             keys.add(k)
@@ -404,6 +404,8 @@ def src_tx(samples):
         warn = 'TxDOT public condition layers are empty'
     elif NOW - newest > 7 * 86400:
         warn = 'TxDOT public condition layers look stale (newest entry ' + datetime.fromtimestamp(newest, timezone.utc).strftime('%Y-%m-%d') + ')'
+        if NOW - newest > 30 * 86400:
+            out = []        # a frozen copy: nothing in it can be trusted as in effect now
     return out, warn
 
 
