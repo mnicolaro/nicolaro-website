@@ -30,6 +30,13 @@ NOW = time.time()
 SECRETS = [v for k, v in os.environ.items() if re.search(r'(KEY|PASS|USER)$', k) and v and len(v) > 3]
 
 
+RAW = {}
+
+
+def seen(st, n=1):
+    RAW[st] = RAW.get(st, 0) + n
+
+
 def scrub(s):
     s = str(s)
     for v in SECRETS:
@@ -64,14 +71,16 @@ STORM = re.compile(r"\b(flood\w*|high water|water (?:over|on|across) (?:the )?(?
                    r"winter weather|freez\w+|sleet|blizzard|(?:mud|rock|land|earth)\s?slides?|slides?|slip ?out|rock ?fall|fallen rocks?|debris flow|"
                    r"downed (?:trees?|power|utility|utilities|lines?|wires?|poles?)|trees? (?:down|in (?:the )?wires?|on (?:the )?road(?:way)?|fallen)|fallen trees?|"
                    r"(?:power )?lines? down|wires? down|poles? down|high winds?|wind damage|wild ?fire|brush fire|forest fire|grass fire|vegetation fire|smoke|"
-                   r"hurricane|tropical storm|sinkhole|avalanche|dust storm|blowing dust|weather|erosion|evacuat\w+)\b", re.I)
+                   r"hurricane|tropical storm|sinkhole|avalanche|dust storm|blowing dust|weather|erosion|evacuat\w+|winter closure|seasonal closure|"
+                   r"snow closure|chain control)\b", re.I)
 CONSTR = re.compile(r"construction|road ?work|maintenance|paving|resurfac|repav|(?:bridge|deck|joint|culvert|drainage|guardrail|sign|signal|pipe|sewer|water main|gas main) "
                     r"(?:work|repair|replacement|installation|inspection|painting|rehab\w*)|utility work|utility|work zone|striping|milling|patching|sweeping|mowing|"
-                    r"tree (?:trimming|removal|work)|inspection|rehabilitation|widening|repairs?\b|reconstruct\w*|improvement|project|crews?\b|contractor", re.I)
+                    r"tree (?:trimming|removal|work)|inspection|rehabilitation|widening|repairs?\b|reconstruct\w*|improvement|project|crews?\b|contractor|"
+                    r"install\w*|sign structure|excavation|demolition|survey(?:ing)? work|testing|pole work|cable work|fiber", re.I)
 FULL = re.compile(r"all lanes (?:are |will be |remain )?(?:closed|blocked)|\b(?:road|roadway|highway|bridge|ramp|street|route|interstate|exit|entrance|"
                   r"tunnel|connector|on-ramp|off-ramp|freeway|expressway|turnpike|parkway)s?\s+(?:is |are |will be |remains? |has been )?(?:fully )?closed|"
                   r"closed in (?:both|all) directions|both directions (?:are )?closed|full(?:y)? clos\w+|full closure|total closure|road closure|"
-                  r"closed to (?:all )?(?:through )?traffic|impassable|detour(?:ed)?\b|road closed", re.I)
+                  r"closed to (?:all )?(?:through )?traffic|impassable|road closed", re.I)
 CLOSED = re.compile(r"\bclos(?:ed|ure|ures|ing)\b|impassable|blocked", re.I)
 
 
@@ -255,6 +264,7 @@ def src_ca(samples):
                 L = row.get('lcs', row) if isinstance(row, dict) else None
                 if not isinstance(L, dict):
                     continue
+                seen('CA')
                 samples.setdefault('CA', []).append(L) if len(samples.get('CA', [])) < 3 else None
                 c = L.get('closure') or {}
                 loc = L.get('location') or {}
@@ -300,11 +310,11 @@ def arcgis_all(base, where='1=1', fields='*', page=1000):
     feats, off = [], 0
     while True:
         q = urllib.parse.urlencode({'where': where, 'outFields': fields, 'outSR': 4326, 'geometryPrecision': 5, 'resultOffset': off,
-                                    'resultRecordCount': page, 'returnGeometry': 'true', 'f': 'geojson'})
+                                    'resultRecordCount': page, 'returnGeometry': 'true', 'f': 'json'})
         j = get_json(f'{base}/query?{q}', timeout=60)
         if 'error' in j:
             raise RuntimeError(scrub(j['error'].get('message', 'ArcGIS error')))
-        fs = j.get('features') or []
+        fs = [esri_to_geojson(f) for f in j.get('features') or []]
         feats += fs
         more = j.get('exceededTransferLimit') or (j.get('properties') or {}).get('exceededTransferLimit')
         if not fs or (len(fs) < page and not more):
@@ -315,12 +325,27 @@ def arcgis_all(base, where='1=1', fields='*', page=1000):
     return feats
 
 
+def esri_to_geojson(f):
+    if 'properties' in f:
+        return f
+    g, geom = f.get('geometry') or {}, None
+    if 'paths' in g:
+        paths = [p for p in g['paths'] if p]
+        geom = {'type': 'LineString', 'coordinates': paths[0]} if len(paths) == 1 else {'type': 'MultiLineString', 'coordinates': paths} if paths else None
+    elif 'x' in g and 'y' in g and g['x'] is not None:
+        geom = {'type': 'Point', 'coordinates': [g['x'], g['y']]}
+    elif 'points' in g and g['points']:
+        geom = {'type': 'Point', 'coordinates': g['points'][0]}
+    return {'type': 'Feature', 'geometry': geom, 'properties': f.get('attributes') or {}}
+
+
 def src_tx(samples):
     out = []
     base = 'https://services.arcgis.com/KTcxiTD9dsQw4r7Z/ArcGIS/rest/services'
     for svc in ('DriveTexas_Lines', 'DriveTexas_Points'):
         for f in arcgis_all(f'{base}/{svc}/FeatureServer/0', where="CNSTRNT_TYPE_CD IN ('A','C','D','F','I','O','Z')"):
             p = f.get('properties') or {}
+            seen('TX')
             if len(samples.setdefault('TX', [])) < 4:
                 samples['TX'].append(f)
             code = str(p.get('CNSTRNT_TYPE_CD') or '')
@@ -365,6 +390,7 @@ def src_il(samples):
     out = []
     for f in arcgis_all('https://services2.arcgis.com/aIrBD8yn1TDTEXoz/ArcGIS/rest/services/ClosureIncidents/FeatureServer/0'):
         p = f.get('properties') or {}
+        seen('IL')
         if len(samples.setdefault('IL', [])) < 3:
             samples['IL'].append(f)
         if not active(p.get('StartDate'), p.get('EndDate')):
@@ -411,6 +437,7 @@ def src_nj(samples):
             k = local(ch.tag)
             if ch.text and ch.text.strip():
                 kv.setdefault(k, ch.text.strip())
+        seen('NJ')
         if len(samples.setdefault('NJ', [])) < 4:
             samples['NJ'].append(kv)
         lat = lon = None
@@ -440,6 +467,9 @@ def src_nj(samples):
         text = f'{title}. {descr}'
         if not CLOSED.search(text) or re.search(r'all lanes (?:are )?open', text, re.I) and not FULL.search(text):
             continue
+        on, w0, w1 = nj_window(descr)
+        if not on:
+            continue
         full = bool(FULL.search(text))
         etype = title.split(':', 1)[1].strip() if ':' in title else ''
         cause = cause_of(text, 'construction' if re.search(r'construction|roadwork|maintenance', etype, re.I) else 'incident')
@@ -447,11 +477,51 @@ def src_nj(samples):
             continue
         road = title.split(':', 1)[0].strip()
         rid = kv.get('guid') or kv.get('link') or f'{road}|{etype}|{lat}|{lon}'
-        ft = feature('NJ', re.sub(r'\W+', '', rid)[-40:], '511NJ', cause, full, road, descr or title, lon, lat, None, None, None,
+        ft = feature('NJ', re.sub(r'\W+', '', rid)[-40:], '511NJ', cause, full, road, descr or title, lon, lat, None, w0, w1,
                      kv.get('pubdate') and _rfc822(kv['pubdate']), '', '', etype)
         if ft:
             out.append(ft)
     return out, None
+
+
+MONTHS = 'january|february|march|april|may|june|july|august|september|october|november|december'
+
+
+def nj_window(text):
+    """511NJ planned work reads like "Thursday December 3rd, 2026 thru Friday December 4th, 2026, 08:00 PM thru 05:00 AM".
+    Returns (in effect now?, first start, last end) in New Jersey time. Text without dates (incidents) is in effect."""
+    from zoneinfo import ZoneInfo
+    from datetime import timedelta
+    tz = ZoneInfo('America/New_York')
+    ds = re.findall(rf'({MONTHS})\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})', text, re.I)
+    if not ds:
+        return True, None, None
+    def day(m, d, y):
+        return datetime.strptime(f'{m} {d} {y}', '%B %d %Y').date()
+    d0, d1 = day(*ds[0]), day(*ds[-1])
+    tm = re.search(r'(\d{1,2}:\d{2}\s*[AP]M)\s+thru\s+(\d{1,2}:\d{2}\s*[AP]M)', text, re.I)
+    now = datetime.now(tz)
+    if not tm:
+        a = datetime.combine(d0, datetime.min.time(), tz)
+        b = datetime.combine(d1, datetime.max.time(), tz)
+        return a <= now <= b, a.timestamp(), b.timestamp()
+    t0 = datetime.strptime(tm.group(1).upper().replace(' ', ''), '%I:%M%p').time()
+    t1 = datetime.strptime(tm.group(2).upper().replace(' ', ''), '%I:%M%p').time()
+    overnight = t1 <= t0
+    first = datetime.combine(d0, t0, tz)
+    last = datetime.combine(d1 + timedelta(days=1 if overnight and d1 == d0 else 0), t1, tz)
+    if not (first <= now <= last):
+        return False, first.timestamp(), last.timestamp()
+    # within the date range: is a nightly / daily window open now?
+    for back in (0, 1):
+        dd = now.date() - timedelta(days=back)
+        if dd < d0 or dd > d1:
+            continue
+        a = datetime.combine(dd, t0, tz)
+        b = datetime.combine(dd + timedelta(days=1 if overnight else 0), t1, tz)
+        if a <= now <= b:
+            return True, first.timestamp(), last.timestamp()
+    return False, first.timestamp(), last.timestamp()
 
 
 def _rfc822(s):
@@ -477,6 +547,7 @@ def src_ibi(st, samples):
     for e in j:
         if not isinstance(e, dict):
             continue
+        seen(st)
         if len(samples.setdefault(st, [])) < 3:
             samples[st].append({k: v for k, v in e.items() if k not in ('EncodedPolyline', 'DetourPolyline')})
         et, sub, orig = str(e.get('EventType') or ''), str(e.get('EventSubType') or ''), str(e.get('OriginalEventType') or '')
@@ -512,6 +583,7 @@ def src_oh(samples):
         for e in rows or []:
             if not isinstance(e, dict):
                 continue
+            seen('OH')
             if len(samples.setdefault('OH-' + ep, [])) < 3:
                 samples['OH-' + ep].append(e)
             status = ' '.join(str(e.get(k) or '') for k in ('roadStatus', 'category', 'status'))
@@ -556,6 +628,7 @@ def src_pa(samples):
     for e in j:
         if not isinstance(e, dict):
             continue
+        seen('PA')
         if len(samples.setdefault('PA', [])) < 3:
             samples['PA'].append(e)
         if e.get('ActualDateTimeOpened'):
@@ -604,7 +677,7 @@ def run(st, label, needs, fn):
     samples = {}
     try:
         feats, warn = fn(samples)
-        info = {'name': label, 'ok': True, 'count': len(feats), 'secs': round(time.time() - t0, 1)}
+        info = {'name': label, 'ok': True, 'count': len(feats), 'records': RAW.get(st, 0), 'secs': round(time.time() - t0, 1)}
         if warn:
             info['warning'] = warn
         return st, feats, info, samples
@@ -647,19 +720,19 @@ def main():
                 info['time'] = last_ok
         if info['ok']:
             info['time'] = gen
-        seen = set()
+        ids = set()
         for f in fs:
             k = f['properties']['id']
-            if k in seen:
+            if k in ids:
                 continue
-            seen.add(k)
+            ids.add(k)
             feats.append(f)
-        info['count'] = len([f for f in fs if f['properties']['id'] in seen])
+        info['count'] = len(ids)
         states[st] = info
     feats.sort(key=lambda f: (f['properties']['st'], f['properties']['cause'], f['properties']['id']))
     out = {'type': 'FeatureCollection', 'product': 'road-closures', 'version': 1, 'generated': gen,
            'notice': 'State DOT traveler information. Closures change quickly; confirm with the state 511 service before travel.',
-           'causes': {'weather': 'Storm / weather related', 'construction': 'Construction / maintenance', 'incident': 'Crash / other'},
+           'causes': {'weather': 'Storm / weather related', 'construction': 'Construction / maintenance', 'incident': 'Incident / other'},
            'states': states, 'features': feats}
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     tmp = a.out + '.tmp'

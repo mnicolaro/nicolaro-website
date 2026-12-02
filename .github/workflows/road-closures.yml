@@ -53,16 +53,7 @@ jobs:
           OHGO_KEY: ${{ secrets.OHGO_KEY }}
           PA_RCRS_USER: ${{ secrets.PA_RCRS_USER }}
           PA_RCRS_PASS: ${{ secrets.PA_RCRS_PASS }}
-        run: python .github/scripts/road_closures.py --out pub/road-closures.geojson --previous prev.geojson --samples samples
-
-      - name: Keep a few raw records for checking feed formats (3 days)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: road-closure-samples
-          path: samples/
-          retention-days: 3
-          if-no-files-found: ignore
+        run: python .github/scripts/road_closures.py --out pub/road-closures.geojson --previous prev.geojson --samples pub
 
       - name: Publish to the data-roads branch
         env:
@@ -72,7 +63,7 @@ jobs:
           git init -q -b data-roads
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          printf 'Road closures for the CAT Assessment Wall. Written every 15 minutes by .github/workflows/road-closures.yml on main.\n' > README.md
+          printf 'Road closures for the CAT Assessment Wall. Written every 15 minutes by .github/workflows/road-closures.yml on main.\nsamples.json holds a few raw records per feed for checking feed formats.\n' > README.md
           git add -A
           git commit -qm "Road closures $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data-roads
