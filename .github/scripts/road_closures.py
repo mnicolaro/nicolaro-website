@@ -340,10 +340,24 @@ def esri_to_geojson(f):
 
 
 def src_tx(samples):
-    out = []
+    """DriveTexas_Lines/Points were the public copies of DriveTexas; HCRS_CC ("HCRS Current Conditions") has the same fields.
+    All are read and merged; old records drop out through their end dates. A note is added when the newest record is over a week old."""
+    out, newest, keys = [], 0, set()
     base = 'https://services.arcgis.com/KTcxiTD9dsQw4r7Z/ArcGIS/rest/services'
-    for svc in ('DriveTexas_Lines', 'DriveTexas_Points'):
-        for f in arcgis_all(f'{base}/{svc}/FeatureServer/0', where="CNSTRNT_TYPE_CD IN ('A','C','D','F','I','O','Z')"):
+    for svc, lyr in (('DriveTexas_Lines', 0), ('DriveTexas_Points', 0), ('HCRS_CC', 1), ('HCRS_CC', 0)):
+        try:
+            feats = arcgis_all(f'{base}/{svc}/FeatureServer/{lyr}', where="CNSTRNT_TYPE_CD IN ('A','C','D','F','I','O','Z')")
+        except Exception as e:
+            samples.setdefault('TX-errors', []).append(f'{svc}/{lyr}: {scrub(e)}')
+            continue
+        samples.setdefault('TX-counts', {})[f'{svc}/{lyr}'] = len(feats)
+        for f in feats:
+            p0 = f.get('properties') or {}
+            k = (p0.get('CNSTRNT_TYPE_CD'), p0.get('RTE_NM'), p0.get('COND_LMT_FROM_DSCR'), p0.get('COND_LMT_TO_DSCR'), p0.get('COND_START_TS'))
+            if k in keys:
+                continue
+            keys.add(k)
+            newest = max(newest, epoch(p0.get('COND_START_TS')) or 0)
             p = f.get('properties') or {}
             seen('TX')
             if len(samples.setdefault('TX', [])) < 4:
@@ -378,11 +392,19 @@ def src_tx(samples):
             frm, to = p.get('COND_LMT_FROM_DSCR') or '', p.get('COND_LMT_TO_DSCR') or ''
             road = p.get('RDWAY_NM') or p.get('RTE_NM') or ''
             text = desc or ' '.join(x for x in [TX_CODE.get(code, ''), frm and f'from {frm}', to and f'to {to}'] if x)
-            ft = feature('TX', p.get('GLOBALID') or p.get('OBJECTID'), 'TxDOT DriveTexas', cause, full, road, text, lon, lat, line,
+            rid = p.get('GLOBALID') or f"{svc}-{lyr}-{p.get('OBJECTID') or p.get('OBJECTID_1')}"
+            ft = feature('TX', rid, 'TxDOT DriveTexas', cause, full, road, text, lon, lat, line,
                          p.get('COND_START_TS'), p.get('COND_END_TS'), None, p.get('TRVL_DRCT_CD') or '', '', TX_CODE.get(code, code))
             if ft:
                 out.append(ft)
-    return out, None
+    if not keys and samples.get('TX-errors'):
+        raise RuntimeError('; '.join(samples['TX-errors'])[:240])
+    warn = None
+    if not keys:
+        warn = 'TxDOT public condition layers are empty'
+    elif NOW - newest > 7 * 86400:
+        warn = 'TxDOT public condition layers look stale (newest entry ' + datetime.fromtimestamp(newest, timezone.utc).strftime('%Y-%m-%d') + ')'
+    return out, warn
 
 
 # ------------------------------------------------------------------ Illinois: IDOT road closures (public ArcGIS)
