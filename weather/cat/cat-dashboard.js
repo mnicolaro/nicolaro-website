@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.1.1';
+const BUILD = '3.1.3';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -1771,7 +1771,7 @@ function darkMap(on){
 function addLayers(){
   const m = W.map; if (layersAdded || !m) return; layersAdded = true;
   const S = W.S, empty = {type:'FeatureCollection', features:[]};
-  for (const id of ['cat-counties', 'cat-evcounty', 'cat-warn', 'cat-fcst', 'cat-obsfp', 'cat-sel', 'cat-rep', 'cat-eq', 'cat-label', 'cat-fp', 'cat-fires', 'cat-trop', 'cat-shake', 'cat-mesh', 'cat-evac'])
+  for (const id of ['cat-counties', 'cat-evcounty', 'cat-warn', 'cat-fcst', 'cat-obsfp', 'cat-sel', 'cat-rep', 'cat-eq', 'cat-label', 'cat-fp', 'cat-fires', 'cat-trop', 'cat-shake', 'cat-mesh', 'cat-evac', 'cat-focus'])
     m.addSource(id, {type:'geojson', data:empty});
   const below = 'mask', lines = 'city-dot';
   const op = () => C.opacity;
@@ -1790,7 +1790,7 @@ function addLayers(){
   }
   // 3.1 evacuations: order = rose cross-hatch, warning = yellow horizontal lines, shelter in place = blue dots, advisory = grey lines
   const pat = (id, rgb, draw) => { if (m.hasImage(id)) return; const n = Math.round(10*S), d = new Uint8Array(n*n*4);
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++){ const i = (y*n + x)*4, on = draw(x, y, n); d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = on ? 240 : 28; }
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++){ const i = (y*n + x)*4, on = draw(x, y, n); d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = on ? 255 : 0; }
     m.addImage(id, {width:n, height:n, data:d}); };
   const lw = n => Math.max(1, Math.round(n*.18));
   pat('cat-evac-order', [255, 77, 109], (x, y, n) => ((x + y) % n) < lw(n) || ((x - y + n) % n) < lw(n));
@@ -1798,7 +1798,7 @@ function addLayers(){
   pat('cat-evac-shelter', [116, 192, 252], (x, y, n) => Math.hypot(x % n - n/2, y % n - n/2) < n*.18);
   pat('cat-evac-advisory', [173, 181, 189], (x, y, n) => x % n < lw(n));
   m.addLayer({id:'cat-evac-fill', type:'fill', source:'cat-evac', filter:['all', ['==', ['geometry-type'], 'Polygon'], ['!=', ['get','county'], 1]], layout:{visibility:'none'},
-    paint:{'fill-pattern':['concat', 'cat-evac-', ['get','st']], 'fill-opacity':.9}}, below);
+    paint:{'fill-pattern':['concat', 'cat-evac-', ['get','st']], 'fill-opacity':.95}}, lines);   // above warning fills so their colour can't tint it
   m.addLayer({id:'cat-fire-fill', type:'fill', source:'cat-fires', layout:{visibility:'none'}, paint:{'fill-pattern':'cat-hatch-fire', 'fill-opacity':['case', ['==', ['get','ev'], 1], .85, .55]}}, below);
   m.addLayer({id:'cat-mesh-fill', type:'fill', source:'cat-mesh', layout:{visibility:'none'},
     paint:{'fill-color':HAIL_STEP, 'fill-opacity':.38}}, below);
@@ -1841,6 +1841,9 @@ function addLayers(){
     paint:{'line-color':'#e9eef3', 'line-width':1.3*S, 'line-dasharray':[3, 2], 'line-opacity':.8}}, lines);
   m.addLayer({id:'cat-trop-track', type:'line', source:'cat-trop', filter:['==', ['get','k'], 'track'], layout:{visibility:'none', 'line-cap':'round'},
     paint:{'line-color':'#e9eef3', 'line-width':1.8*S}}, lines);
+  m.addLayer({id:'cat-focus-line', type:'line', source:'cat-focus', filter:['!=', ['geometry-type'], 'Point'], paint:{'line-color':'#22d3ee', 'line-width':4*S, 'line-opacity':.95}}, lines);
+  m.addLayer({id:'cat-focus-pt', type:'circle', source:'cat-focus', filter:['==', ['geometry-type'], 'Point'],
+    paint:{'circle-radius':16*S, 'circle-color':'rgba(34,211,238,.18)', 'circle-stroke-color':'#22d3ee', 'circle-stroke-width':3*S}});
   m.addLayer({id:'cat-sel-line', type:'line', source:'cat-sel', paint:{'line-color':'#ffffff', 'line-width':3*S, 'line-blur':.5*S, 'line-opacity':.95}}, lines);
   m.addLayer({id:'cat-eq-dot', type:'circle', source:'cat-eq', layout:{visibility:'none'},
     paint:{'circle-radius':['interpolate', ['linear'], ['get','mag'], 4, 7*S, 5, 11*S, 6, 16*S, 7, 23*S], 'circle-color':['get','color'],
@@ -1869,6 +1872,7 @@ function addLayers(){
     paint:Object.assign({}, lblPaint, {'text-color':'#b8c7d6'})});
   setCountySource();
   setRainSource();
+  m.on('moveend', () => { if (CAT.active) keyFromView(); });
 }
 function setCountySource(){
   const m = W.map; if (!m || !layersAdded || !CO.ready || !m.getSource('cat-counties')) return;
@@ -2013,16 +2017,16 @@ function renderMap(list){
     const k = e.pclass || 'na', color = PCOLOR[k];
     for (const mm of e.members){
       if (mm.src === 'alert'){
-        if (mm.geom) warn.push({type:'Feature', geometry:mm.geom, properties:{eid:e.id, color, kind:mm.kind}});
-        else for (const f of mm.counties){ const c = CO.byFips.get(f); if (c) evc.push({type:'Feature', geometry:c.geom, properties:{eid:e.id, color: mm.kind === 'watch' ? '#f9c74f' : color, kind:mm.kind}}); }
+        if (mm.geom) warn.push({type:'Feature', geometry:mm.geom, properties:{eid:e.id, color, kind:mm.kind, k}});
+        else for (const f of mm.counties){ const c = CO.byFips.get(f); if (c) evc.push({type:'Feature', geometry:c.geom, properties:{eid:e.id, color: mm.kind === 'watch' ? '#f9c74f' : color, kind:mm.kind, k}}); }
       } else if (mm.src === 'spc'){
         fcst.push({type:'Feature', geometry:mm.geom, properties:{eid:e.id, color:fcColor('SLGT')}});
         for (const q of mm.inner || []) fcst.push({type:'Feature', geometry:q.geom, properties:{eid:e.id, color:fcColor(q.L)}});
       }
       else if (mm.src === 'survey') obsfp.push({type:'Feature', geometry:mm.geom, properties:{eid:e.id, color:mm.ef ? W.efColor(mm.ef) : '#8C6E4E'}});
       else if (mm.src === 'lsr' || mm.src === 'river') rep.push({type:'Feature', geometry:{type:'Point', coordinates:[mm.lon, mm.lat]},
-        properties:{eid:e.id, uid:mm.uid, c:mm.src === 'river' ? 'flood' : repCat(mm.peril), g:mm.src === 'river' ? 'R' : repGlyph[mm.peril] || '•', dmg:mm.damage ? 1 : 0, hl:e.id === selId ? 1 : 0}});
-      else if (mm.src === 'quake') eq.push({type:'Feature', geometry:{type:'Point', coordinates:[mm.lon, mm.lat]}, properties:{eid:e.id, mag:mm.q.mag, color}});
+        properties:{k, eid:e.id, uid:mm.uid, c:mm.src === 'river' ? 'flood' : repCat(mm.peril), g:mm.src === 'river' ? 'R' : repGlyph[mm.peril] || '•', dmg:mm.damage ? 1 : 0, hl:e.id === selId ? 1 : 0}});
+      else if (mm.src === 'quake') eq.push({type:'Feature', geometry:{type:'Point', coordinates:[mm.lon, mm.lat]}, properties:{eid:e.id, mag:mm.q.mag, color, k}});
     }
     if (e.family !== 'outlook' || e.pclass === 'high' || e.pclass === 'crit' || list.length < 25){
       const cx = (e.bbox[0] + e.bbox[2])/2, cy = (e.bbox[1] + e.bbox[3])/2;
@@ -2037,7 +2041,7 @@ function renderMap(list){
   list.forEach(e => {
     for (const f of e.footprints || []){
       if (f.kind === 'fire' || f.kind === 'evac') continue;
-      fp.push({type:'Feature', geometry:f.geom, properties:{eid:e.id, kind:f.kind, color:f.color}});
+      fp.push({type:'Feature', geometry:f.geom, properties:{eid:e.id, kind:f.kind, color:f.color, k:e.pclass || 'na'}});
     }
     for (const mm of e.members) if (mm.src === 'fire') evFires.add(mm.uid);
     const q = e.quake && P2.shake.get(e.quake.id);
@@ -2076,6 +2080,7 @@ function renderMap(list){
   m.getSource('cat-obsfp').setData(fc(obsfp)); m.getSource('cat-rep').setData(fc(rep)); m.getSource('cat-eq').setData(fc(eq)); m.getSource('cat-label').setData(fc(lbl));
   const selF = [];
   if (sel) for (const mm of sel.members){
+    if (mm.src === 'evacz' || mm.src === 'mesh' || mm.family === 'evac') continue;
     if (mm.geom) selF.push({type:'Feature', geometry:mm.geom, properties:{}});
     else if (mm.counties && mm.src === 'alert') for (const f of mm.counties){ const c = CO.byFips.get(f); if (c) selF.push({type:'Feature', geometry:c.geom, properties:{}}); }
   }
@@ -2087,8 +2092,32 @@ function renderMap(list){
     wind:kinds.has('hwind50') || kinds.has('hwind64'), cone:trop.some(f => f.properties.k === 'cone'), storm:trop.some(f => f.properties.k === 'pt'),
     fire:fires.length > 0, shake:shake.length > 0, evac:new Set(evac.map(f => f.properties.st))};
   renderLegend();
+  keyFromView(); m.once('idle', keyFromView);
 }
-let ONMAP = null;
+let ONMAP = null, keyTimer = null;
+// 3.1.2: the map key lists what is drawn inside the current view, not everything loaded. Recomputed after every pan/zoom and data update.
+function keyFromView(){
+  const m = W.map; if (!m || !layersAdded) return;
+  clearTimeout(keyTimer);
+  keyTimer = setTimeout(() => {
+    if (!CAT.active) return;
+    const ids = Object.keys(m.style._layers).filter(id => /^cat-/.test(id) && !/^cat-(state-names|sel|county-line|density|label)/.test(id) && m.getLayoutProperty(id, 'visibility') === 'visible');
+    let F = [];
+    try { F = m.queryRenderedFeatures({layers:ids}); } catch (e) { return; }
+    const lay = new Map(); for (const f of F) (lay.get(f.layer.id) || lay.set(f.layer.id, []).get(f.layer.id)).push(f.properties || {});
+    const has = id => lay.has(id), any = (...a) => a.some(has), props = (...a) => a.flatMap(id => lay.get(id) || []);
+    const cls = new Set(props('cat-warn-fill', 'cat-warn-line', 'cat-evcounty-fill', 'cat-evcounty-line', 'cat-obsfp-line', 'cat-obsfp-fill', 'cat-eq-dot', 'cat-rep-dot',
+      'cat-fp-hail', 'cat-fp-tor', 'cat-fp-wind').map(p => p.k).filter(Boolean));
+    for (const p of props('cat-evcounty-wline')) if (p.k) cls.add(p.k);
+    const rp = props('cat-rep-dot'), kinds = new Set(props('cat-fp-line', 'cat-fp-hail', 'cat-fp-tor', 'cat-fp-wind').map(p => p.kind));
+    ONMAP = {view:true, cls, warn:any('cat-warn-fill', 'cat-warn-line', 'cat-evcounty-line'), watch:has('cat-evcounty-wline'), fcst:any('cat-fcst-fill', 'cat-fcst-line'),
+      obs:any('cat-obsfp-line', 'cat-obsfp-fill', 'cat-fp-tor'), rep:rp.length > 0, repDmg:rp.some(p => p.dmg === 1 || p.dmg === '1'), quake:has('cat-eq-dot'),
+      mesh:any('cat-mesh-fill', 'cat-mesh-line'), hailEst:kinds.has('hail'), wind:has('cat-fp-wind') || kinds.has('hwind50') || kinds.has('hwind64'),
+      cone:any('cat-trop-cone', 'cat-trop-coneline'), storm:has('cat-trop-pt'), fire:any('cat-fire-fill', 'cat-fire-line'), shake:any('cat-shake-fill', 'cat-shake-line'),
+      evac:new Set(props('cat-evac-fill', 'cat-evac-line', 'cat-evac-cline').map(p => p.st).filter(Boolean))};
+    renderLegend();
+  }, 250);
+}
 // 3.0.1 map key: one compact column listing only what is drawn on the map right now (and switched on in Layers).
 // The full list of layers, each with its swatch, is in the Layers panel. The key can be folded; the choice is remembered.
 function renderLegend(){
@@ -2101,7 +2130,7 @@ function renderLegend(){
   const ramp = (cols, labels) => `<span class="it"><span class="lg-ramp">${cols.map((c, i) => `<span style="background:${c}">${labels[i]}</span>`).join('')}</span></span>`;
   const hailSrc = on('mesh') && O.mesh && on('hailswath') && O.hailEst ? 'radar & reports' : on('mesh') && O.mesh ? 'radar-estimated' : 'estimated from reports';
   const rows = [
-    row(...pri.map(([k, t]) => item(sw(PCOLOR[k]), t))),
+    row(...pri.filter(([k]) => !O.view || O.cls.has(k) || (k === 'mon' && O.cls.has('na'))).map(([k, t]) => item(sw(PCOLOR[k]), t))),
     row(O.obs && on('surveys') && item('<span class="lg-ln"></span>', 'Surveyed / observed'), O.warn && on('warnings') && item('<span class="lg-ln dot"></span>', 'Warning area'),
       O.watch && on('warnings') && item('<span class="lg-ln dash" style="border-color:#f9c74f"></span>', 'Watch'),
       O.fcst && on('forecast') && item('<span class="lg-ln dash" style="border-color:#f8961e"></span>', 'Forecast risk')),
@@ -2116,7 +2145,8 @@ function renderLegend(){
       on('density') && item(sw('linear-gradient(90deg,#14232f,#3b8bc2,#cde9ff)'), 'People per mi²'))
   ].join('');
   L.classList.toggle('min', !!C.legendMin);
-  L.innerHTML = `<span class="hd" role="button" tabindex="0" aria-expanded="${!C.legendMin}">Map key <span>${C.legendMin ? '▸' : '▾'}</span></span>${rows}`;
+  L.innerHTML = `<span class="hd" role="button" tabindex="0" aria-expanded="${!C.legendMin}">Map key${O.view ? ' <span class="k-note" style="font-weight:400">· in view</span>' : ''} <span>${C.legendMin ? '▸' : '▾'}</span></span>` +
+    (rows || '<div class="row"><span class="k-note">Nothing from the CAT layers in this view</span></div>');
 }
 function evacNote(){
   const st = srcStatus('evac', 10);
@@ -2170,6 +2200,7 @@ function select(id, fromList){
   $('#kDBody').scrollTop = 0;
 }
 function closeDetail(){
+  if (W.map && W.map.getSource('cat-focus')) W.map.getSource('cat-focus').setData({type:'FeatureCollection', features:[]});
   detailOpen = false; selId = null; $('#kDetail').hidden = true; $('#kZoomEv').hidden = true; $('#kAllEv').hidden = true;
   render();
   const m = W.map;
@@ -2203,10 +2234,10 @@ function renderDetail(){
   const W0 = C.weights;
   const fac = [['sev', 'Physical severity', W0.sev], ['pop', 'Population & density', W0.pop], ['ext', 'Geographic extent', W0.ext], ['dmg', 'Damage evidence', W0.dmg], ['esc', 'Escalation potential', W0.esc]]
     .map(([kk, n, w]) => `<tr><td>${n}</td><td class="n">${w}%</td><td class="n">${e.factors[kk] == null ? '<span class="k-note">missing</span>' : Math.round(e.factors[kk]*100)}</td><td class="k-note">${esc(e.why[kk] || '')}</td></tr>`).join('');
-  const reps = e.reports.slice().sort((a, b) => b.t1 - a.t1).slice(0, 25).map(m => `<div class="k-rep"><b>${esc(m.r.type)}${m.r.mag != null ? ' · ' + esc(m.r.mag) + ' ' + esc(String(m.r.unit).toLowerCase()) : ''}${m.damage ? ' · <span style="color:var(--m-teal)">describes damage</span>' : ''}</b>
+  const reps = e.reports.slice().sort((a, b) => b.t1 - a.t1).slice(0, 25).map(m => `<div class="k-rep" ${flyAttr(m)}><b>${esc(m.r.type)}${m.r.mag != null ? ' · ' + esc(m.r.mag) + ' ' + esc(String(m.r.unit).toLowerCase()) : ''}${m.damage ? ' · <span style="color:var(--m-teal)">describes damage</span>' : ''}</b>
     <span class="k-note">${esc(m.r.city)}${m.r.state ? ', ' + esc(m.r.state) : ''} · ${esc(when(m.t1))} · ${esc(m.r.source || '')} · ${evidenceOf(m.r)}</span>${m.r.remark ? `<div>${esc(W.clip(m.r.remark, 300))}</div>` : ''}</div>`).join('');
-  const warns = e.alerts.concat(e.related).sort((a, b) => b.a.sent - a.a.sent).slice(0, 20).map(m => `<li>${esc(m.a.event)} — ${esc(m.a.sender)} · issued ${esc(when(m.a.sent))} · ${m.active ? 'in effect until ' + esc(when(m.a.expires)) : 'expired ' + esc(when(m.a.expires))}${m.a.url ? ` · <a href="${esc(m.a.url)}" target="_blank" rel="noopener">source</a>` : ''}</li>`).join('');
-  const surv = e.surveys.map(m => { const p = m.f.properties || {}; return `<li>${esc(m.ef || p.efscale || 'Damage')} path · ${p.length ? (+p.length).toFixed(1) + ' mi long' : ''}${p.width ? ' · ' + Math.round(p.width) + ' yd wide' : ''}${+p.injuries ? ' · ' + p.injuries + ' injured' : ''}${+p.fatalities ? ' · ' + p.fatalities + ' killed' : ''} · ${esc(when(m.t0))}${p.comments ? '<br><span class="k-note">' + esc(W.clip(p.comments, 260)) + '</span>' : ''}</li>`; }).join('');
+  const warns = e.alerts.concat(e.related).sort((a, b) => b.a.sent - a.a.sent).slice(0, 20).map(m => `<li ${flyAttr(m)}>${esc(m.a.event)} — ${esc(m.a.sender)} · issued ${esc(when(m.a.sent))} · ${m.active ? 'in effect until ' + esc(when(m.a.expires)) : 'expired ' + esc(when(m.a.expires))} · <a href="#" data-alert="${esc(m.uid)}">Read alert</a></li>`).join('');
+  const surv = e.surveys.map(m => { const p = m.f.properties || {}; return `<li ${flyAttr(m)}>${esc(m.ef || p.efscale || 'Damage')} path · ${p.length ? (+p.length).toFixed(1) + ' mi long' : ''}${p.width ? ' · ' + Math.round(p.width) + ' yd wide' : ''}${+p.injuries ? ' · ' + p.injuries + ' injured' : ''}${+p.fatalities ? ' · ' + p.fatalities + ' killed' : ''} · ${esc(when(m.t0))}${p.comments ? '<br><span class="k-note">' + esc(W.clip(p.comments, 260)) + '</span>' : ''}</li>`; }).join('');
   const limits = eventLimits(e);
   const srcLinks = [
     e.alerts.length && '<a href="https://www.weather.gov/" target="_blank" rel="noopener">National Weather Service</a>',
@@ -2271,11 +2302,11 @@ function renderDetail(){
     ${warns ? `<p><b>Related warnings & watches (${e.alerts.length + e.related.length})</b></p><ul class="k-list2">${warns}</ul>` : ''}
     ${e.related.length ? '<p class="k-note">Nearby watches are listed for context only; they do not enlarge this event\'s counties or footprint.</p>' : ''}
     ${surv ? `<p><b>Official damage surveys</b></p><ul class="k-list2">${surv}</ul>` : ''}
-    ${e.rivers.length ? `<p><b>River gauges in flood</b></p><ul class="k-list2">${e.rivers.map(m => `<li>${esc(m.f.properties.location)} — ${esc(m.river)} flooding (${esc(m.f.properties.observed)} ${esc(m.f.properties.units || '')})</li>`).join('')}</ul>` : ''}
+    ${e.rivers.length ? `<p><b>River gauges in flood</b></p><ul class="k-list2">${e.rivers.map(m => `<li ${flyAttr(m)}>${esc(m.f.properties.location)} — ${esc(m.river)} flooding (${esc(m.f.properties.observed)} ${esc(m.f.properties.units || '')})</li>`).join('')}</ul>` : ''}
     ${e.storm ? `<p><b>Tropical cyclone (NHC advisory ${esc(e.storm.adv)})</b></p><ul class="k-list2"><li>${esc(e.storm.kind)} ${esc(e.storm.name)}${e.storm.kt ? ' · ' + Math.round(e.storm.kt*1.15078/5)*5 + ' mph sustained' : ''}${e.storm.mslp && e.storm.mslp < 1100 ? ' · ' + e.storm.mslp + ' mb' : ''} · center ${e.storm.lat.toFixed(1)}°N ${Math.abs(e.storm.lon).toFixed(1)}°W${e.storm.advDate ? ' · ' + esc(e.storm.advDate) : ''}</li>
       <li class="k-note">The forecast cone shows where the center may track; impacts extend well beyond it. Wind swaths show where 50-kt and 64-kt winds have already occurred.</li></ul>` : ''}
-    ${e.fires && e.fires.length ? `<p><b>Wildfire perimeters (NIFC)</b></p><ul class="k-list2">${e.fires.map(m => `<li>${esc(m.fire.name)} · ${fmtN(m.fire.acres)} acres${m.fire.contained != null ? ' · ' + m.fire.contained + '% contained' : ''}${m.fire.county ? ' · ' + esc(m.fire.county) + ' County' : ''}${m.fire.state ? ', ' + esc(m.fire.state) : ''} · discovered ${esc(when(m.fire.discovered))} · perimeter updated ${esc(when(m.fire.updated))}</li>`).join('')}</ul>` : ''}
-    ${e.rivfc && e.rivfc.length ? `<p><b>River gauges forecast to flood</b></p><ul class="k-list2">${e.rivfc.map(m => { const p = m.f.properties; return `<li>${esc(p.location)}${p.waterbody ? ' (' + esc(p.waterbody) + ')' : ''} — forecast ${esc(m.river)} flooding${p.forecast != null ? ', crest ' + esc(p.forecast) + ' ' + esc(p.units || '') : ''}${p.flood != null ? ' · flood stage ' + esc(p.flood) : ''}</li>`; }).join('')}</ul>` : ''}
+    ${e.fires && e.fires.length ? `<p><b>Wildfire perimeters (NIFC)</b></p><ul class="k-list2">${e.fires.map(m => `<li ${flyAttr(m)}>${esc(m.fire.name)} · ${fmtN(m.fire.acres)} acres${m.fire.contained != null ? ' · ' + m.fire.contained + '% contained' : ''}${m.fire.county ? ' · ' + esc(m.fire.county) + ' County' : ''}${m.fire.state ? ', ' + esc(m.fire.state) : ''} · discovered ${esc(when(m.fire.discovered))} · perimeter updated ${esc(when(m.fire.updated))}</li>`).join('')}</ul>` : ''}
+    ${e.rivfc && e.rivfc.length ? `<p><b>River gauges forecast to flood</b></p><ul class="k-list2">${e.rivfc.map(m => { const p = m.f.properties; return `<li ${flyAttr(m)}>${esc(p.location)}${p.waterbody ? ' (' + esc(p.waterbody) + ')' : ''} — forecast ${esc(m.river)} flooding${p.forecast != null ? ', crest ' + esc(p.forecast) + ' ' + esc(p.units || '') : ''}${p.flood != null ? ' · flood stage ' + esc(p.flood) : ''}</li>`; }).join('')}</ul>` : ''}
     ${e.quake ? `<p><b>Earthquake</b></p><ul class="k-list2"><li>M${e.quake.mag.toFixed(1)} ${esc(e.quake.place)} · ${esc(when(e.quake.time))} · ${Math.round(e.quake.depth || 0)} km deep${e.quake.felt ? ' · ' + fmtN(e.quake.felt) + ' felt reports' : ''}</li></ul>` : ''}
     ${reps ? `<p><b>Public storm reports (${e.reports.length}, ${e.damageReports.length} describing damage)</b></p>${reps}` : '<p class="k-note">No public storm reports linked to this event yet.</p>'}
     <h3>Sources & timestamps</h3>
@@ -2289,21 +2320,71 @@ function renderDetail(){
       <button data-x="ev-kml">Footprints & reports (KML)</button><button data-x="ev-pdf">Event report (PDF)</button></div>
     <p class="k-note">CSV opens in Excel. GeoJSON and KML use WGS84 coordinates and label each shape as a warning polygon, forecast area, radar-estimated, estimated, officially surveyed or mapped footprint.</p>`;
   $$('[data-x]', B).forEach(b => b.addEventListener('click', () => doExport(b.dataset.x, e)));
+  wireFly(B, e);
 }
 function evacHtml(e){
   const Z = e.evacZones || [], A = e.evacAlerts || [];
   if (!Z.length && !A.length) return '';
   const zr = Z.slice().sort((a, b) => ['order', 'shelter', 'warning', 'advisory'].indexOf(a.z.status) - ['order', 'shelter', 'warning', 'advisory'].indexOf(b.z.status)).slice(0, 40)
-    .map(m => `<tr><td><span class="lg-sw ev-${m.z.status}"></span> ${esc(EVAC_NAME[m.z.status])}</td><td>${esc(m.z.name)}</td><td>${esc([m.z.city, m.z.county].filter(Boolean).join(', '))}</td>
+    .map(m => `<tr ${flyAttr(m)}><td><span class="lg-sw ev-${m.z.status}"></span> ${esc(EVAC_NAME[m.z.status])}</td><td>${esc(m.z.name)}</td><td>${esc([m.z.city, m.z.county].filter(Boolean).join(', '))}</td>
       <td>${esc(m.z.type || '—')}</td><td>${esc(when(m.z.first || m.t0))}${m.stale ? ' <span class="k-tag up">Long-standing: record unchanged since ' + esc(new Date(m.z.upd).toLocaleDateString()) + '</span>' : ''}</td></tr>${m.z.info ? `<tr><td></td><td colspan="4" class="k-note">${esc(m.z.info)}</td></tr>` : ''}`).join('');
   return `<h3>Evacuations</h3>
-    ${A.length ? `<ul class="k-list2">${A.map(m => `<li><b>${esc(m.a.event)}</b> · ${esc(m.a.sender)} · ${esc(when(m.a.sent))}${m.active ? '' : ' (expired)'}<br><span class="k-note">${esc(W.clip(m.a.headline || m.a.area, 220))}</span></li>`).join('')}</ul>` : ''}
+    ${A.length ? `<ul class="k-list2">${A.map(m => `<li ${flyAttr(m)}><b>${esc(m.a.event)}</b> · ${esc(m.a.sender)} · ${esc(when(m.a.sent))}${m.active ? '' : ' (expired)'}<br><span class="k-note">${esc(W.clip(m.a.headline || m.a.area, 220))}</span></li>`).join('')}</ul>` : ''}
     ${Z.length ? `<div style="overflow:auto"><table class="k-tbl"><thead><tr><th>Status</th><th>Zone</th><th>Place</th><th>Hazard</th><th>First seen</th></tr></thead><tbody>${zr}</tbody></table></div>` : ''}
     ${Z.length > 40 ? `<p class="k-note">Showing 40 of ${Z.length} zones.</p>` : ''}
     <dl class="k-kv">${e.evacPop != null ? `<dt>People in evacuation zones</dt><dd>${fmtN(e.evacPop)} <span class="k-ev-tag">Census ACS · approx.</span></dd>` : ''}
       ${e.evacArea != null ? `<dt>Zone area</dt><dd>${fmtMi(e.evacArea)} mi²</dd>` : ''}</dl>
     <p class="k-note">Issued by local officials. Nationwide, only orders sent through the NWS (IPAWS "Evacuation Immediate" and "Shelter In Place Warning") appear; zone maps are
     available for California (Cal OES). Always confirm with the local authority before acting. Evacuation areas are not damage areas.</p>`;
+}
+// 3.1.3: tapping a report, warning, survey, gauge, fire or evacuation zone zooms the map to it and outlines it for a few seconds.
+const flyAttr = (m, e) => `data-fly="${esc(m.uid)}"${e ? ` data-flyev="${esc(e.id)}"` : ''} tabindex="0" role="button" title="Show on map"`;
+function wireFly(root, e, inModal){
+  const go = el => {
+    const ev = e || EVENTS.find(x => x.id === el.dataset.flyev); if (!ev) return;
+    const m = ev.members.concat(ev.related || []).find(x => x.uid === el.dataset.fly); if (!m) return;
+    if (inModal) closeModal();
+    if (selId !== ev.id) select(ev.id, true);
+    focusMember(m);
+  };
+  $$('[data-fly]', root).forEach(el => {
+    el.addEventListener('click', ev => { if (ev.target.closest('a,button')) return; go(el); });
+    el.addEventListener('keydown', ev => { if ((ev.key === 'Enter' || ev.key === ' ') && !ev.target.closest('a,button')){ ev.preventDefault(); go(el); } });
+  });
+  $$('[data-alert]', root).forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation();
+    const m = (e || {members:[]}).members.concat((e && e.related) || []).find(x => x.uid === a.dataset.alert); if (m) openAlertText(m); }));
+}
+let focusTimer = null;
+function focusMember(m){
+  const map = W.map; if (!map || !map.getSource('cat-focus')) return;
+  let geom = m.geom, bbox = m.bbox;
+  if (!geom && m.lon != null) geom = {type:'Point', coordinates:[m.lon, m.lat]};
+  if (!geom && m.counties && m.counties.length && CO.ready){
+    const cs = m.counties.map(f => CO.byFips.get(f)).filter(Boolean);
+    geom = {type:'MultiPolygon', coordinates:cs.flatMap(c => polysOf(c.geom))}; bbox = cs.map(c => c.bbox).reduce(bboxUnion);
+  }
+  if (!geom) return;
+  map.getSource('cat-focus').setData({type:'FeatureCollection', features:[{type:'Feature', geometry:geom, properties:{}}]});
+  if (geom.type === 'Point') map.flyTo({center:geom.coordinates, zoom:Math.max(map.getZoom(), 10.5), duration:1100});
+  else { const b = bbox || bboxOf(geom), pad = Math.max(.01, (b[2] - b[0])*.15); map.fitBounds([[b[0] - pad, b[1] - pad], [b[2] + pad, b[3] + pad]], {padding:60, maxZoom:12.5, duration:1100}); }
+  clearTimeout(focusTimer);
+  focusTimer = setTimeout(() => { if (map.getSource('cat-focus')) map.getSource('cat-focus').setData({type:'FeatureCollection', features:[]}); }, 9000);
+}
+// "Read alert": the alert's text from the NWS (the API's JSON is not meant for reading), shown in the app
+async function openAlertText(m){
+  const a = m.a;
+  const head = `<p><b>${esc(a.event)}</b> · ${esc(a.sender)}</p><p class="k-note">Issued ${esc(when(a.sent))} · ${m.active ? 'in effect until ' : 'expired '}${esc(when(a.expires))}</p>`;
+  openModal(a.event, head + '<p class="k-note">Loading the alert text from the National Weather Service…</p>');
+  let p = null;
+  if (a.url && /^https:\/\/api\.weather\.gov\/alerts\//.test(a.url) && !m.demo){
+    try { const r = await W.xfetch(a.url, {headers:{Accept:'application/geo+json'}}); if (r.ok) p = (await r.json()).properties; } catch (err) {}
+  }
+  const txt = t => `<div style="white-space:pre-wrap;line-height:1.45">${esc(String(t || '').trim())}</div>`;
+  openModal(a.event, head + (p ? `${p.headline ? `<p><b>${esc(p.headline)}</b></p>` : ''}${txt(p.description)}
+      ${p.instruction ? `<h3>What to do</h3>${txt(p.instruction)}` : ''}<h3>Areas</h3><p>${esc(p.areaDesc || a.area)}</p>`
+    : `${a.headline ? `<p><b>${esc(a.headline)}</b></p>` : ''}<h3>Areas</h3><p>${esc(a.area || '—')}</p>
+       <p class="k-note">${m.demo ? 'Demonstration alert: no text.' : 'The full text is no longer available from the NWS for this alert, or could not be loaded.'}</p>`) +
+    '<p class="k-note">Official text from the National Weather Service. CAT alerts supplement, and do not replace, official warnings.</p>');
 }
 function eventLimits(e){
   return [
@@ -2508,19 +2589,21 @@ function openReports(all){
   if (M.damage == null){ openModal('Damage reports', '<p class="k-empty">The storm report feed is unavailable right now, so damage reports cannot be counted.</p>'); return; }
   const selEv = !all && selId && EVENTS.find(e => e.id === selId);
   if (selEv){         // 3.1: with an event open, the list shows that event's damage reports
-    const rows = selEv.damageReports.slice().sort((a, b) => b.t1 - a.t1).map(m => `<div class="k-rep"><b>${esc(m.r.type)}${m.r.mag != null ? ' · ' + esc(m.r.mag) + ' ' + esc(String(m.r.unit).toLowerCase()) : ''}</b>
+    const rows = selEv.damageReports.slice().sort((a, b) => b.t1 - a.t1).map(m => `<div class="k-rep" ${flyAttr(m, selEv)}><b>${esc(m.r.type)}${m.r.mag != null ? ' · ' + esc(m.r.mag) + ' ' + esc(String(m.r.unit).toLowerCase()) : ''}</b>
       <span class="k-note">${esc(m.r.city)}${m.r.state ? ', ' + esc(m.r.state) : ''} · ${esc(when(m.t1))} · ${esc(m.r.source || '')}</span>
       ${m.r.remark ? `<div>${esc(W.clip(m.r.remark, 300))}</div>` : ''}</div>`).join('');
     openModal(`Damage reports: ${selEv.name} (${selEv.damageReports.length})`, `<p class="k-note">Public storm reports linked to this event whose type or description indicates actual damage.
       <a href="#" id="kRepAll">Show all events' damage reports (${M.damage})</a></p>${rows || '<p class="k-empty">No damage reports linked to this event.</p>'}`);
     $('#kRepAll').addEventListener('click', ev => { ev.preventDefault(); openReports(true); });
+    wireFly($('#kMBody'), selEv, true);
     return;
   }
-  const rows = M.damageList.slice().sort((a, b) => b.m.t1 - a.m.t1).map(({m, e}) => `<div class="k-rep"><b>${esc(m.r.type)}${m.r.mag != null ? ' · ' + esc(m.r.mag) + ' ' + esc(String(m.r.unit).toLowerCase()) : ''}</b>
+  const rows = M.damageList.slice().sort((a, b) => b.m.t1 - a.m.t1).map(({m, e}) => `<div class="k-rep" ${flyAttr(m, e)}><b>${esc(m.r.type)}${m.r.mag != null ? ' · ' + esc(m.r.mag) + ' ' + esc(String(m.r.unit).toLowerCase()) : ''}</b>
     <span class="k-note">${esc(m.r.city)}${m.r.state ? ', ' + esc(m.r.state) : ''} · ${esc(when(m.t1))} · ${esc(m.r.source || '')} · <a href="#" data-go="${esc(e.id)}">${esc(e.name)}</a></span>
     ${m.r.remark ? `<div>${esc(W.clip(m.r.remark, 300))}</div>` : ''}</div>`).join('');
   openModal(`Damage reports (${M.damageList.length})`, `<p class="k-note">Unique public storm reports whose type or description indicates actual damage (${esc(periodLabel(C.period).toLowerCase())}, current filters).
-    Warnings and plain hail or wind measurements are not counted. Reports are preliminary.</p>${rows || '<p class="k-empty">No damage reports in this period.</p>'}`);
+    Warnings and plain hail or wind measurements are not counted. Reports are preliminary. Tap a report to see it on the map.</p>${rows || '<p class="k-empty">No damage reports in this period.</p>'}`);
+  wireFly($('#kMBody'), null, true);
   $$('#kMBody [data-go]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); closeModal(); select(a.dataset.go, true); }));
 }
 function openCounty(c){
