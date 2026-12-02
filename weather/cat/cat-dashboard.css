@@ -319,3 +319,20 @@ body:not(.cat) .k-atoast{display:none}
 /* 3.1.3 records that zoom the map */
 #cat [data-fly],.k-modal [data-fly]{cursor:pointer;border-radius:.35em}
 #cat [data-fly]:hover,#cat [data-fly]:focus-visible{background:rgba(34,211,238,.1);outline:1px solid rgba(34,211,238,.5)}
+
+/* 3.2 road closures: square markers (filled = road closed, hollow = lanes closed), own panel, closures-only banner */
+.lg-road{display:inline-flex;align-items:center;justify-content:center;width:1.45em;height:1.45em;border-radius:.26em;flex:none;
+  background:var(--c);color:#05090e;border:2px solid #05090e;font:800 .9em/1 system-ui,sans-serif;box-sizing:border-box}
+.lg-road.p{background:#05090e;color:var(--c);border-color:var(--c)}
+.k-layers label .lg-road{font-size:.85em}
+.k-roads .k-exp{display:flex;flex-wrap:wrap;gap:.35em;margin:.25em 0}
+.k-roads .k-exp button{font-size:.88em}
+#cat .k-roads button.on{background:var(--k-accent);color:#04121f}
+.k-rst{width:100%;font-size:.88em}
+.k-rst td{padding:.2em .3em;vertical-align:top}
+.k-rst .k-stat{white-space:nowrap}
+.k-roadsbar{position:absolute;left:.6em;top:3.8em;z-index:2;display:flex;align-items:center;gap:.6em;
+  background:rgba(10,16,24,.92);color:#e7edf3;border:1px solid #a3e635;border-radius:.6em;padding:.35em .5em .35em .9em;font-weight:700;max-width:92%}
+.k-roadsbar svg{width:1.2em;height:1.2em;flex:none;color:#a3e635}
+#cat .k-roadsbar button{background:#a3e635;color:#05090e;border-color:#a3e635;font-weight:700}
+.k-tag.road{border-color:var(--c);color:var(--c);font-weight:700}

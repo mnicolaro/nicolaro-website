@@ -1,0 +1,69 @@
+# Road closures for CAT Assessment Wall (www.nicolaro.com/weather/cat/)
+# Every 15 minutes: read state DOT closure feeds, keep closures in effect now, label each one as storm/weather,
+# construction or crash/other, and publish one GeoJSON file to the `data-roads` branch (replaced each run, so the
+# repository history does not grow). The site reads it from:
+#   https://raw.githubusercontent.com/<owner>/<repo>/data-roads/road-closures.geojson
+#
+# Public feeds (no setup): California, Texas, Illinois, New Jersey.
+# Optional free keys: add them under Settings → Secrets and variables → Actions → New repository secret.
+# A state turns on at the next run after its secret exists; no code change is needed.
+#   NY_511_KEY  GA_511_KEY  NC_DRIVENC_KEY  FL_511_KEY  OHGO_KEY  PA_RCRS_USER + PA_RCRS_PASS
+name: Road closures
+
+on:
+  schedule:
+    - cron: '4,19,34,49 * * * *'
+  workflow_dispatch: {}
+  push:
+    paths:
+      - .github/scripts/road_closures.py
+      - .github/workflows/road-closures.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: road-closures
+  cancel-in-progress: false
+
+jobs:
+  roads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: .github
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Previous file (a state whose feed is down keeps its closures for up to 2 hours)
+        run: |
+          git fetch --depth 1 origin data-roads 2>/dev/null && git show FETCH_HEAD:road-closures.geojson > prev.geojson || echo "No previous file"
+
+      - name: Collect closures
+        env:
+          NY_511_KEY: ${{ secrets.NY_511_KEY }}
+          GA_511_KEY: ${{ secrets.GA_511_KEY }}
+          NC_DRIVENC_KEY: ${{ secrets.NC_DRIVENC_KEY }}
+          FL_511_KEY: ${{ secrets.FL_511_KEY }}
+          OHGO_KEY: ${{ secrets.OHGO_KEY }}
+          PA_RCRS_USER: ${{ secrets.PA_RCRS_USER }}
+          PA_RCRS_PASS: ${{ secrets.PA_RCRS_PASS }}
+        run: python .github/scripts/road_closures.py --out pub/road-closures.geojson --previous prev.geojson --samples pub
+
+      - name: Publish to the data-roads branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd pub
+          git init -q -b data-roads
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          printf 'Road closures for the CAT Assessment Wall. Written every 15 minutes by .github/workflows/road-closures.yml on main.\nsamples.json holds a few raw records per feed for checking feed formats.\n' > README.md
+          git add -A
+          git commit -qm "Road closures $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data-roads

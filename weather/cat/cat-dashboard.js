@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.1.3';
+const BUILD = '3.2.0';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -65,7 +65,8 @@ const ICON = {
   bell:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
   doc:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6M9 8h3" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
   clock:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
-  zoom:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5L21 21" stroke="currentColor" stroke-width="2"/></svg>'
+  zoom:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5L21 21" stroke="currentColor" stroke-width="2"/></svg>',
+  road:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3L4 21M16 3l4 18M12 4v3M12 10.5v3M12 17v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>'
 };
 
 // ---------------------------------------------------------------- settings
@@ -76,7 +77,8 @@ const DEFAULTS = {
   thresholds:{crit:80, high:65, elev:40},
   layers:{statenames:true, labels:true, warnings:true, forecast:true, surveys:true, dmgrep:true, hail:true, tornado:true, wind:true, flood:true, winter:true,
     quakes:true, radar:false, counties:false, states:true, pins:false,
-    hailswath:true, mesh:true, evac:true, fires:true, tropical:true, shake:true, rain:false, density:false},
+    hailswath:true, mesh:true, evac:true, fires:true, tropical:true, shake:true, rain:false, density:false, roads:false},
+  roadCauses:{weather:true, construction:true, incident:true}, roadFullOnly:false, roadsOnly:false,
   rainH:24,
   opacity:0.55
 };
@@ -84,6 +86,7 @@ let C = Object.assign({}, DEFAULTS, store.get('cat.settings', {}));
 C.weights = Object.assign({}, DEFAULTS.weights, C.weights);
 C.thresholds = Object.assign({}, DEFAULTS.thresholds, C.thresholds);
 C.layers = Object.assign({}, DEFAULTS.layers, C.layers);
+C.roadCauses = Object.assign({}, DEFAULTS.roadCauses, C.roadCauses);
 const saveC = () => store.set('cat.settings', C);
 if (!C.migr24){ C.period = 24; C.migr24 = true; saveC(); }   // 2.0.3: 24 hours became the default monitoring period
 
@@ -392,6 +395,41 @@ function loadEvac(){
       W.srcMark('evac', true, null, Math.max(0, ...zones.map(z => z.upd || 0)) || Date.now());
     } catch (e) { W.srcMark('evac', false, e); }
   });
+}
+// ---------------------------------------------------------------- 3.2: road closures (a separate layer: never grouped into events or scored)
+// State DOT traveler-information feeds, collected every 15 minutes by the road-closures GitHub Action in the nicolaro.com repository and
+// published to its data-roads branch (replaced each run). Each closure is labeled by cause: weather (storm / weather / natural hazard),
+// construction (construction, maintenance, utility work) or incident (crashes, police activity, events, other). Full closures of any cause;
+// lane closures only when weather-related (full:0). Keys for states that need one live in GitHub Secrets, never in this page.
+const ROADS_URL = 'https://raw.githubusercontent.com/mnicolaro/nicolaro-website/data-roads/road-closures.geojson';
+const ROAD_CAUSE = {weather:{label:'Storm / weather', short:'Storm', letter:'S', color:'#a3e635'},
+  construction:{label:'Construction / maintenance', short:'Construction', letter:'C', color:'#f1f3f5'},
+  incident:{label:'Incident / other', short:'Incident', letter:'!', color:'#adb5bd'}};
+const ROAD_STATES = ['CA', 'TX', 'FL', 'NY', 'PA', 'GA', 'NC', 'NJ', 'IL', 'OH'];
+function loadRoads(){
+  return once('roads', async () => {
+    try {
+      const r = await W.xfetch(ROADS_URL + '?t=' + Math.floor(Date.now()/120000), {cache:'no-store'});
+      if (r.status === 404) throw new Error('Not published yet: the road-closures GitHub Action has not produced a file');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      if (!fcOK(j) || j.product !== 'road-closures') throw new Error('Unexpected response');
+      const feats = j.features.filter(f => f.geometry && f.properties && ROAD_CAUSE[f.properties.cause]);
+      P2.roads = {feats, states:j.states || {}, generated:Date.parse(j.generated) || null, time:Date.now()};
+      W.srcMark('roads', true, null, P2.roads.generated || Date.now());
+    } catch (e) { W.srcMark('roads', false, e); }
+  });
+}
+const roadSrc = () => C.demo ? DEMO_P2.roads : P2.roads;
+const roadsShown = () => !!(C.layers.roads || C.roadsOnly);
+function roadList(){
+  const R = roadSrc(); if (!R) return [];
+  return R.feats.filter(f => C.roadCauses[f.properties.cause] !== false && (!C.roadFullOnly || f.properties.full));
+}
+function roadsInView(list){
+  const m = W.map; if (!m) return list;
+  const b = m.getBounds(), W0 = b.getWest(), E0 = b.getEast(), S0 = b.getSouth(), N0 = b.getNorth();
+  return list.filter(f => { const [x, y] = f.properties.at || f.geometry.coordinates; return x >= W0 && x <= E0 && y >= S0 && y <= N0; });
 }
 // USGS ShakeMap intensity contours for one earthquake → closed polygons by intensity
 const SHAKE_MIN = q => q.mag >= 4.5 || (q.alert && q.alert !== 'green') || q.mmi >= 5;
@@ -1343,7 +1381,7 @@ function demoObservations(){
   return O;
 }
 // Phase 2 demonstration data: a hurricane, a wildfire perimeter, a ShakeMap and river forecasts (never mixed with live data)
-const DEMO_P2 = {storms:[], fires:[], rivfc:[], mesh:null, evac:[]};
+const DEMO_P2 = {storms:[], fires:[], rivfc:[], mesh:null, evac:[], roads:null};
 function demoPhase2(O, now, ell){
   const h = 3600000;
   const ring = (cx, cy, r) => ({type:'Polygon', coordinates:[circle(cx, cy, r, 40)]});
@@ -1375,6 +1413,16 @@ function demoPhase2(O, now, ell){
     upd:now - 40*60000, geom:g, bbox:bboxOf(g), state:'CA', src:'Demonstration'});
   DEMO_P2.evac = [ez('DEMO-Z1', 'order', ell(fcx + .12, fcy + .05, .1, .06, .3), 'DEMO Zone 1'), ez('DEMO-Z2', 'warning', ell(fcx + .3, fcy + .08, .14, .08, .3), 'DEMO Zone 2')];
   DEMO_P2.storms = [storm]; DEMO_P2.fires = [fire];
+  // Road closures: storm-related near the demonstration wildfire and hurricane, construction and an incident elsewhere
+  const rd = (id, st, cause, full, coords, road, desc) => ({type:'Feature', geometry:coords.length > 1 ? {type:'LineString', coordinates:coords} : {type:'Point', coordinates:coords[0]},
+    properties:{id:'DEMO:' + id, st, cause, full:full ? 1 : 0, road, dir:'Both directions', county:'Demonstration County', sub:'DEMONSTRATION', desc:'DEMONSTRATION. ' + desc,
+      start:new Date(now - 6*h).toISOString(), end:null, upd:new Date(now - 20*60000).toISOString(), src:'Demonstration', at:coords[Math.floor(coords.length/2)]}});
+  DEMO_P2.roads = {time:now, generated:now - 10*60000, states:{CA:{name:'Demonstration', ok:true, count:2}, LA:{name:'Demonstration', ok:true, count:2}, KS:{name:'Demonstration', ok:true, count:1}},
+    feats:[rd('R1', 'CA', 'weather', true, [[fcx - .05, fcy - .1], [fcx + .08, fcy - .02], [fcx + .2, fcy + .02]], 'DEMO SR 70', 'Road closed, wildfire'),
+      rd('R2', 'CA', 'weather', false, [[fcx + .35, fcy - .12]], 'DEMO SR 32', 'One lane closed, downed trees'),
+      rd('R3', 'LA', 'weather', true, [[-90.3, 29.55], [-90.15, 29.62], [-90.05, 29.7]], 'DEMO LA 1', 'Road closed, flooding'),
+      rd('R4', 'LA', 'incident', true, [[-91.1, 30.45]], 'DEMO I-10 ramp', 'Ramp closed, crash'),
+      rd('R5', 'KS', 'construction', true, [[-97.45, 37.6], [-97.38, 37.62]], 'DEMO K-96', 'Road closed for bridge replacement')]};
   DEMO_P2.rivfc = [rf(-86.95, 33.4, 'major', 'Valley Creek'), rf(-91.5, 41.65, 'moderate', 'Iowa River')];
   addPhase2Obs(O, now - C.period*h, now, DEMO_P2);
   // Earthquake with a ShakeMap (southern California)
@@ -1427,7 +1475,7 @@ function metrics(list){
 }
 
 // ---------------------------------------------------------------- DOM
-let built = false, selId = null, detailOpen = false, layersOpen = false;
+let built = false, selId = null, detailOpen = false, layersOpen = false, roadsOpen = false;
 function build(){
   if (built) return; built = true;
   const root = document.createElement('div');
@@ -1470,9 +1518,12 @@ function build(){
         <span class="sp"></span>
         <button id="kAllEv" class="on" hidden>${ICON.back}<span>All events</span></button>
         <button id="kZoomEv" hidden>${ICON.zoom}<span>Zoom to event</span></button>
+        <button id="kRoadsBtn" aria-expanded="false" title="Road closures (separate layer)">${ICON.road}<span>Roads</span></button>
         <button id="kLayersBtn" aria-expanded="false">${ICON.layers}<span>Layers</span></button>
       </div>
+      <div class="k-roadsbar" id="kRoadsBar" hidden role="status">${ICON.road}<span>Road closures only · weather layers hidden</span><button id="kRoadsAll">Show all layers</button></div>
       <div class="k-layers" id="kLayers" hidden></div>
+      <div class="k-layers k-roads" id="kRoads" hidden></div>
       <div class="k-caption" id="kCaption" hidden></div>
       <button class="k-fpill" id="kFPill" hidden></button>
       <div class="k-legend" id="kLegend"></div>
@@ -1534,7 +1585,9 @@ function wire(){
   $('#kZoom2').addEventListener('click', () => zoomToEvent(selId));
   $('#kZoomEv').addEventListener('click', () => zoomToEvent(selId));
   $('#kAllEv').addEventListener('click', closeDetail);
-  $('#kLayersBtn').addEventListener('click', () => { layersOpen = !layersOpen; renderLayers(); });
+  $('#kLayersBtn').addEventListener('click', () => { layersOpen = !layersOpen; if (layersOpen && roadsOpen){ roadsOpen = false; renderRoadsPanel(); } renderLayers(); });
+  $('#kRoadsBtn').addEventListener('click', () => { roadsOpen = !roadsOpen; if (roadsOpen && layersOpen){ layersOpen = false; renderLayers(); } renderRoadsPanel(); });
+  $('#kRoadsAll').addEventListener('click', () => setRoadsOnly(false));
   $$('#cat [data-area]').forEach(b => b.addEventListener('click', () => { $$('#cat [data-area]').forEach(x => x.classList.toggle('on', x === b)); fitArea(b.dataset.area); }));
   $('#kRefresh').addEventListener('click', () => refreshAll(false));
   $('#kStatus').addEventListener('click', openSources);
@@ -1552,7 +1605,7 @@ function wire(){
   $('#kLegend').addEventListener('keydown', e => { if (e.target.closest('.hd') && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); keyToggle(); } });
   document.addEventListener('keydown', e => {
     if (!CAT.active) return;
-    if (e.key === 'Escape'){ if (!$('#kModal').hidden) closeModal(); else if (detailOpen) closeDetail(); else if (layersOpen){ layersOpen = false; renderLayers(); } }
+    if (e.key === 'Escape'){ if (!$('#kModal').hidden) closeModal(); else if (roadsOpen){ roadsOpen = false; renderRoadsPanel(); } else if (detailOpen) closeDetail(); else if (layersOpen){ layersOpen = false; renderLayers(); } }
   });
   // user interaction pauses presentation cycling
   for (const t of ['pointerdown', 'wheel', 'keydown']) document.addEventListener(t, () => { if (CAT.active) lastInteract = Date.now(); }, {passive:true});
@@ -1714,6 +1767,7 @@ const SOURCES = [
   ['rivfc', 'NWS river flood forecasts', 'mapservices.weather.noaa.gov', 60], ['shakemap', 'USGS ShakeMap intensity', 'earthquake.usgs.gov', 0],
   ['evac', 'California active evacuation zones (Cal OES)', 'services.arcgis.com (Cal OES)', 10],
   ['mesh', 'MRMS radar hail swaths (MESH 24-h max, converted by the nicolaro.com GitHub Action)', 'nicolaro.com/weather/mesh', 45, 120],
+  ['roads', 'Road closures (state DOT feeds, collected by the nicolaro.com GitHub Action)', 'raw.githubusercontent.com (data-roads)', 30, 45],
   ['rain', 'MRMS rainfall tiles (when the layer is on)', 'mesonet.agron.iastate.edu', 0],
   ['counties', 'Census county boundaries (bundled)', 'us-atlas · Census cartographic boundaries', 0], ['census', 'Census county population & housing (bundled)', 'ACS 2019–2023 5-year · public domain', 0]
 ];
@@ -1771,7 +1825,7 @@ function darkMap(on){
 function addLayers(){
   const m = W.map; if (layersAdded || !m) return; layersAdded = true;
   const S = W.S, empty = {type:'FeatureCollection', features:[]};
-  for (const id of ['cat-counties', 'cat-evcounty', 'cat-warn', 'cat-fcst', 'cat-obsfp', 'cat-sel', 'cat-rep', 'cat-eq', 'cat-label', 'cat-fp', 'cat-fires', 'cat-trop', 'cat-shake', 'cat-mesh', 'cat-evac', 'cat-focus'])
+  for (const id of ['cat-counties', 'cat-evcounty', 'cat-warn', 'cat-fcst', 'cat-obsfp', 'cat-sel', 'cat-rep', 'cat-eq', 'cat-label', 'cat-fp', 'cat-fires', 'cat-trop', 'cat-shake', 'cat-mesh', 'cat-evac', 'cat-focus', 'cat-roads'])
     m.addSource(id, {type:'geojson', data:empty});
   const below = 'mask', lines = 'city-dot';
   const op = () => C.opacity;
@@ -1859,6 +1913,18 @@ function addLayers(){
   m.addLayer({id:'cat-trop-lbl', type:'symbol', source:'cat-trop', filter:['all', ['==', ['get','k'], 'pt'], ['==', ['get','cur'], 1]], layout:{visibility:'none',
     'text-field':['get','t'], 'text-font':['Noto Sans Bold'], 'text-size':11.5*S, 'text-offset':[0, 1.4], 'text-anchor':'top', 'text-max-width':12},
     paint:{'text-color':'#eef3f8', 'text-halo-color':'rgba(8,13,20,.95)', 'text-halo-width':2*S}});
+  // 3.2 road closures: drawn above every weather layer so warnings never cover them. Square markers (no other layer uses squares):
+  // filled = road closed, hollow = lanes closed. Letter and colour give the cause: S storm / weather, C construction, ! incident / other.
+  for (const [k, v] of Object.entries(ROAD_CAUSE)) for (const hollow of [false, true]) roadIcon(m, 'cat-road-' + k + (hollow ? '-p' : ''), v.color, v.letter, hollow);
+  const rColor = ['match', ['get','cause'], 'weather', ROAD_CAUSE.weather.color, 'construction', ROAD_CAUSE.construction.color, ROAD_CAUSE.incident.color];
+  m.addLayer({id:'cat-road-case', type:'line', source:'cat-roads', filter:['==', ['geometry-type'], 'LineString'], layout:{visibility:'none', 'line-cap':'round', 'line-join':'round'},
+    paint:{'line-color':'#05090e', 'line-width':['interpolate', ['linear'], ['zoom'], 4, 3.5*S, 9, 7*S], 'line-opacity':.9}});
+  m.addLayer({id:'cat-road-line', type:'line', source:'cat-roads', filter:['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get','full'], 1]], layout:{visibility:'none', 'line-cap':'round', 'line-join':'round'},
+    paint:{'line-color':rColor, 'line-width':['interpolate', ['linear'], ['zoom'], 4, 1.8*S, 9, 4*S]}});
+  m.addLayer({id:'cat-road-pline', type:'line', source:'cat-roads', filter:['all', ['==', ['geometry-type'], 'LineString'], ['!=', ['get','full'], 1]], layout:{visibility:'none', 'line-join':'round'},
+    paint:{'line-color':rColor, 'line-width':['interpolate', ['linear'], ['zoom'], 4, 1.8*S, 9, 4*S], 'line-dasharray':[1.5, 1.2]}});   // lanes closed: dashed
+  m.addLayer({id:'cat-road-pt', type:'symbol', source:'cat-roads', filter:['==', ['geometry-type'], 'Point'], layout:{visibility:'none', 'icon-image':['get','icon'],
+    'icon-size':['interpolate', ['linear'], ['zoom'], 3, .75, 6, 1, 9, 1.2], 'icon-allow-overlap':true, 'icon-ignore-placement':true, 'symbol-sort-key':['get','r']}});
   // 3.0.1: event labels by importance so the national map stays readable. Critical, High and the selected event always;
   // Elevated from zoom 4.5 (large wall displays show them at the national view); Monitor from zoom 6.5.
   const lblLayout = {visibility:'none', 'text-field':['get','t'], 'text-font':['Noto Sans Bold'],
@@ -1874,6 +1940,18 @@ function addLayers(){
   setRainSource();
   m.on('moveend', () => { if (CAT.active) keyFromView(); });
 }
+function roadIcon(m, id, color, letter, hollow){
+  if (m.hasImage(id)) return;
+  const n = Math.round(20*W.S), c = document.createElement('canvas'); c.width = c.height = n;
+  const x = c.getContext('2d'), lw = Math.max(1.5, 2*W.S), p = lw/2 + .5, r = n*.2, e = n - p;
+  x.beginPath(); x.moveTo(p + r, p); x.lineTo(e - r, p); x.arcTo(e, p, e, p + r, r); x.lineTo(e, e - r); x.arcTo(e, e, e - r, e, r);
+  x.lineTo(p + r, e); x.arcTo(p, e, p, e - r, r); x.lineTo(p, p + r); x.arcTo(p, p, p + r, p, r); x.closePath();
+  x.fillStyle = hollow ? 'rgba(5,9,14,.92)' : color; x.fill();
+  x.lineWidth = lw; x.strokeStyle = hollow ? color : '#05090e'; x.stroke();
+  x.fillStyle = hollow ? color : '#05090e'; x.font = `bold ${Math.round(n*.6)}px sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(letter, n/2, n/2 + n*.05);
+  m.addImage(id, x.getImageData(0, 0, n, n));
+}
 function setCountySource(){
   const m = W.map; if (!m || !layersAdded || !CO.ready || !m.getSource('cat-counties')) return;
   m.getSource('cat-counties').setData({type:'FeatureCollection', features:CO.list.map(c => {
@@ -1885,7 +1963,7 @@ function setCountySource(){
 let rainOn = null;
 function setRainSource(){
   const m = W.map; if (!m || !layersAdded) return;
-  const want = C.layers.rain && CAT.active ? C.rainH : null;
+  const want = C.layers.rain && CAT.active && !C.roadsOnly ? C.rainH : null;
   if (want === rainOn) return;
   if (m.getLayer('cat-rain')) m.removeLayer('cat-rain');
   if (m.getSource('cat-rain')) m.removeSource('cat-rain');
@@ -1976,20 +2054,24 @@ const CAT_LAYERS = {
   labels:['cat-label', 'cat-label-elev', 'cat-label-mon'], warnings:['cat-warn-fill', 'cat-warn-line', 'cat-evcounty-fill', 'cat-evcounty-line', 'cat-evcounty-wline'], forecast:['cat-fcst-fill', 'cat-fcst-line'],
   surveys:['cat-obsfp-fill', 'cat-obsfp-line', 'cat-fp-tor'], quakes:['cat-eq-dot'], counties:['cat-county-line'], states:['state-line'],
   hailswath:['cat-fp-hail'], mesh:['cat-mesh-fill', 'cat-mesh-line'], evac:['cat-evac-fill', 'cat-evac-line', 'cat-evac-cline'], fires:['cat-fire-fill', 'cat-fire-line'], tropical:['cat-trop-cone', 'cat-trop-coneline', 'cat-trop-track', 'cat-trop-pt', 'cat-trop-lbl', 'cat-fp-wind'],
-  shake:['cat-shake-fill', 'cat-shake-line'], density:['cat-density']
+  shake:['cat-shake-fill', 'cat-shake-line'], density:['cat-density'], roads:['cat-road-case', 'cat-road-line', 'cat-road-pline', 'cat-road-pt']
 };
+const ROADS_ONLY_KEEP = new Set(['statenames', 'states', 'counties']);   // context layers that stay in the closures-only view
 function applyLayers(){
   const m = W.map; if (!m || !layersAdded) return;
   const vis = (id, on) => m.getLayer(id) && m.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
-  for (const [k, ids] of Object.entries(CAT_LAYERS)) for (const id of ids) vis(id, CAT.active && C.layers[k]);
-  const repOn = CAT.active && (C.layers.dmgrep || C.layers.hail || C.layers.tornado || C.layers.wind || C.layers.flood || C.layers.winter);
+  const RO = !!C.roadsOnly;
+  for (const [k, ids] of Object.entries(CAT_LAYERS)) for (const id of ids)
+    vis(id, CAT.active && (k === 'roads' ? roadsShown() : C.layers[k] && (!RO || ROADS_ONLY_KEEP.has(k))));
+  vis('cat-sel-line', CAT.active && !RO);
+  const repOn = CAT.active && !RO && (C.layers.dmgrep || C.layers.hail || C.layers.tornado || C.layers.wind || C.layers.flood || C.layers.winter);
   vis('cat-rep-dot', repOn); vis('cat-rep-glyph', repOn);
   const cats = ['hail', 'tornado', 'wind', 'flood', 'winter'].filter(k => C.layers[k]);
   const f = ['any', ['in', ['get','c'], ['literal', cats]]];
   if (C.layers.dmgrep) f.push(['==', ['get','dmg'], 1]);
   for (const id of ['cat-rep-dot', 'cat-rep-glyph']) if (m.getLayer(id)) m.setFilter(id, f);
   for (const id of ['pin-dot', 'pin-label']) vis(id, !CAT.active || C.layers.pins);
-  vis('cat-fp-line', CAT.active && (C.layers.hailswath || C.layers.tropical));
+  vis('cat-fp-line', CAT.active && !RO && (C.layers.hailswath || C.layers.tropical));
   if (m.getLayer('cat-fp-line')) m.setFilter('cat-fp-line', ['in', ['get','kind'], ['literal', [C.layers.hailswath && 'hail', C.layers.tropical && 'hwind50', C.layers.tropical && 'hwind64'].filter(Boolean)]]);
   setRainSource();
   const o = C.opacity/.55;
@@ -2000,10 +2082,24 @@ function applyLayers(){
 function showRadar(){
   const m = W.map, L = W.radar; if (!m || !L) return;
   for (const f of L.frames) if (m.getLayer(f.id)) m.setPaintProperty(f.id, 'raster-opacity', 0);
-  if (CAT.active && C.layers.radar){ const i = W.nowIndex(L), f = L.frames[i]; if (f && m.getLayer(f.id)) m.setPaintProperty(f.id, 'raster-opacity', .55); }
+  if (CAT.active && C.layers.radar && !C.roadsOnly){ const i = W.nowIndex(L), f = L.frames[i]; if (f && m.getLayer(f.id)) m.setPaintProperty(f.id, 'raster-opacity', .55); }
 }
 const repGlyph = {tornado:'T', hail:'H', wind:'W', flood:'F', snow:'S', ice:'I', freeze:'C', wildfire:'X', hurricane:'U', lightning:'L', heat:'E'};
 const repCat = p => p === 'snow' || p === 'ice' || p === 'freeze' ? 'winter' : p === 'tornado' || p === 'hail' || p === 'flood' ? p : 'wind';
+function renderRoads(){
+  const m = W.map; if (!m || !layersAdded || !m.getSource('cat-roads')) return;
+  const out = [];
+  if (roadsShown()) for (const f of roadList()){
+    const p = f.properties, base = {id:p.id, cause:p.cause, full:p.full ? 1 : 0};
+    if (f.geometry.type !== 'Point') out.push({type:'Feature', geometry:f.geometry, properties:base});
+    const at = p.at || (f.geometry.type === 'Point' ? f.geometry.coordinates : null);
+    if (at) out.push({type:'Feature', geometry:{type:'Point', coordinates:at}, properties:Object.assign({icon:'cat-road-' + p.cause + (p.full ? '' : '-p'),
+      r:p.cause === 'weather' ? 3 : p.cause === 'incident' ? 2 : 1}, base)});
+  }
+  m.getSource('cat-roads').setData({type:'FeatureCollection', features:out});
+  const bar = $('#kRoadsBar'); if (bar) bar.hidden = !(CAT.active && C.roadsOnly);
+  renderRoadsPanel();
+}
 function renderMap(list){
   const m = W.map; if (!m || !layersAdded) return;
   // 3.1: while an event is open, the map shows that event only (its warnings, footprints, reports and evacuations)
@@ -2090,7 +2186,8 @@ function renderMap(list){
     watch:evc.some(f => f.properties.kind === 'watch'), fcst:fcst.length > 0, obs:obsfp.length > 0 || kinds.has('tornado') || kinds.has('damage'),
     rep:rep.length > 0, repDmg:rep.some(f => f.properties.dmg), quake:eq.length > 0, mesh:!!(meshSrc && meshSrc.bands.length), hailEst:kinds.has('hail'),
     wind:kinds.has('hwind50') || kinds.has('hwind64'), cone:trop.some(f => f.properties.k === 'cone'), storm:trop.some(f => f.properties.k === 'pt'),
-    fire:fires.length > 0, shake:shake.length > 0, evac:new Set(evac.map(f => f.properties.st))};
+    fire:fires.length > 0, shake:shake.length > 0, evac:new Set(evac.map(f => f.properties.st)), roads:null};
+  renderRoads();
   renderLegend();
   keyFromView(); m.once('idle', keyFromView);
 }
@@ -2114,8 +2211,10 @@ function keyFromView(){
       obs:any('cat-obsfp-line', 'cat-obsfp-fill', 'cat-fp-tor'), rep:rp.length > 0, repDmg:rp.some(p => p.dmg === 1 || p.dmg === '1'), quake:has('cat-eq-dot'),
       mesh:any('cat-mesh-fill', 'cat-mesh-line'), hailEst:kinds.has('hail'), wind:has('cat-fp-wind') || kinds.has('hwind50') || kinds.has('hwind64'),
       cone:any('cat-trop-cone', 'cat-trop-coneline'), storm:has('cat-trop-pt'), fire:any('cat-fire-fill', 'cat-fire-line'), shake:any('cat-shake-fill', 'cat-shake-line'),
-      evac:new Set(props('cat-evac-fill', 'cat-evac-line', 'cat-evac-cline').map(p => p.st).filter(Boolean))};
+      evac:new Set(props('cat-evac-fill', 'cat-evac-line', 'cat-evac-cline').map(p => p.st).filter(Boolean)),
+      roads:props('cat-road-pt', 'cat-road-line', 'cat-road-pline').map(p => p.cause + (p.full === 1 || p.full === '1' ? '' : '-p'))};
     renderLegend();
+    const vn = $('#rViewN'); if (vn) vn.textContent = roadsInView(roadList()).length;
   }, 250);
 }
 // 3.0.1 map key: one compact column listing only what is drawn on the map right now (and switched on in Layers).
@@ -2129,7 +2228,13 @@ function renderLegend(){
   const pri = [['crit', '◆ Critical'], ['high', '▲ High'], ['elev', '● Elevated'], ['mon', '○ Monitor']];
   const ramp = (cols, labels) => `<span class="it"><span class="lg-ramp">${cols.map((c, i) => `<span style="background:${c}">${labels[i]}</span>`).join('')}</span></span>`;
   const hailSrc = on('mesh') && O.mesh && on('hailswath') && O.hailEst ? 'radar & reports' : on('mesh') && O.mesh ? 'radar-estimated' : 'estimated from reports';
-  const rows = [
+  const RO = !!C.roadsOnly;
+  const rIco = (k, hollow) => `<span class="lg-road${hollow ? ' p' : ''}" style="--c:${ROAD_CAUSE[k].color}">${esc(ROAD_CAUSE[k].letter)}</span>`;
+  const rSet = new Set(O.roads || []), rCauses = Object.keys(ROAD_CAUSE).filter(k => rSet.has(k) || rSet.has(k + '-p'));
+  const roadRow = roadsShown() && (rCauses.length || !O.view) ? row(...(O.view ? rCauses : Object.keys(ROAD_CAUSE).filter(k => C.roadCauses[k] !== false))
+      .map(k => item(rIco(k, !rSet.has(k) && rSet.has(k + '-p')), 'Closed: ' + ROAD_CAUSE[k].short.toLowerCase())),
+    [...rSet].some(x => /-p$/.test(x)) && item(rIco('weather', true), 'Hollow / dashed: lanes closed')) : '';
+  const rows = RO ? (roadRow || '') + (roadRow ? '' : '<div class="row"><span class="k-note">No road closures in this view</span></div>') : [
     row(...pri.filter(([k]) => !O.view || O.cls.has(k) || (k === 'mon' && O.cls.has('na'))).map(([k, t]) => item(sw(PCOLOR[k]), t))),
     row(O.obs && on('surveys') && item('<span class="lg-ln"></span>', 'Surveyed / observed'), O.warn && on('warnings') && item('<span class="lg-ln dot"></span>', 'Warning area'),
       O.watch && on('warnings') && item('<span class="lg-ln dash" style="border-color:#f9c74f"></span>', 'Watch'),
@@ -2142,10 +2247,11 @@ function renderLegend(){
     row(on('fires') && O.fire && item('<span class="lg-sw hatch"></span>', 'Wildfire perimeter'),
       on('shake') && O.shake && item(sw(shakeColor(5)) + sw(shakeColor(6)) + sw(shakeColor(7)), 'Shaking V · VI · VII+')),
     row(on('rain') && item(sw('linear-gradient(90deg,#7fcdff,#1e6eff,#ffd43b,#ff6b6b)'), `Rainfall, last ${C.rainH} h (radar)`),
-      on('density') && item(sw('linear-gradient(90deg,#14232f,#3b8bc2,#cde9ff)'), 'People per mi²'))
+      on('density') && item(sw('linear-gradient(90deg,#14232f,#3b8bc2,#cde9ff)'), 'People per mi²')),
+    roadRow
   ].join('');
   L.classList.toggle('min', !!C.legendMin);
-  L.innerHTML = `<span class="hd" role="button" tabindex="0" aria-expanded="${!C.legendMin}">Map key${O.view ? ' <span class="k-note" style="font-weight:400">· in view</span>' : ''} <span>${C.legendMin ? '▸' : '▾'}</span></span>` +
+  L.innerHTML = `<span class="hd" role="button" tabindex="0" aria-expanded="${!C.legendMin}">${RO ? 'Road closures' : 'Map key'}${O.view ? ' <span class="k-note" style="font-weight:400">· in view</span>' : ''} <span>${C.legendMin ? '▸' : '▾'}</span></span>` +
     (rows || '<div class="row"><span class="k-note">Nothing from the CAT layers in this view</span></div>');
 }
 function evacNote(){
@@ -2168,7 +2274,8 @@ function renderLayers(){
     tropical:`<span class="lg-sw" style="background:${WIND50}"></span><span class="lg-sw" style="background:${WIND64}"></span>`, fires:'<span class="lg-sw hatch"></span>',
     shake:[5, 6, 7].map(v => `<span class="lg-sw" style="background:${shakeColor(v)}"></span>`).join(''), warnings:'<span class="lg-ln dot"></span>',
     forecast:'<span class="lg-ln dash" style="border-color:#f8961e"></span>', surveys:'<span class="lg-ln"></span>', dmgrep:'<span class="lg-dot"></span>',
-    evac:'<span class="lg-sw ev-order"></span><span class="lg-sw ev-warning"></span><span class="lg-sw ev-shelter"></span>'};
+    evac:'<span class="lg-sw ev-order"></span><span class="lg-sw ev-warning"></span><span class="lg-sw ev-shelter"></span>',
+    roads:Object.values(ROAD_CAUSE).map(v => `<span class="lg-road" style="--c:${v.color}">${esc(v.letter)}</span>`).join('')};
   const cb = (k, t) => `<label><input type="checkbox" data-l="${k}" ${C.layers[k] ? 'checked' : ''}> ${t}${SWX[k] ? ` <span class="lsw">${SWX[k]}</span>` : ''}</label>`;
   const pend = (t, why) => `<div class="pend"><span>${t}</span><em>${why}</em></div>`;
   const rainSel = `<label class="sub">Rainfall period <select id="kRainH">${[24, 48, 72].map(hh => `<option value="${hh}" ${C.rainH === hh ? 'selected' : ''}>${hh} hours</option>`).join('')}</select></label>`;
@@ -2176,14 +2283,118 @@ function renderLayers(){
     <h4>Footprints</h4>${cb('mesh', 'Radar hail swaths (MRMS MESH, radar-estimated)')}${meshNote()}${cb('hailswath', 'Estimated hail swaths (from reports)')}${cb('surveys', 'Surveyed tornado / damage paths')}${cb('tropical', 'Hurricanes: cone, track & wind swath')}
     ${cb('fires', 'Wildfire perimeters')}${cb('shake', 'Earthquake shaking (ShakeMap)')}
     <h4>Public reports</h4>${cb('dmgrep', 'Reported storm damage')}${cb('hail', 'Hail reports')}${cb('tornado', 'Tornado reports')}${cb('wind', 'Wind reports')}${cb('flood', 'Flash flooding & river gauges')}${cb('winter', 'Winter storms / freeze reports')}
+    <h4>Transportation (separate from events)</h4>${cb('roads', 'Road closures (state DOT)')}<label class="sub">Storm-related, construction and other closures, labeled by cause. More options under Roads.</label>
     <h4>Other hazards & context</h4>${cb('quakes', 'Earthquakes')}${cb('rain', 'Rainfall (radar estimate)')}${C.layers.rain ? rainSel : ''}${cb('density', 'Population density (Census)')}
     ${cb('statenames', 'State names')}${cb('radar', 'Weather radar (latest)')}${cb('counties', 'County boundaries')}${cb('states', 'State boundaries')}${cb('pins', 'My pins (private to this device)')}
     <h4>Overlay opacity</h4><input type="range" min="0.15" max="1" step="0.05" value="${C.opacity}" id="kOpacity" aria-label="Overlay opacity">
     <h4>Not available yet</h4>${pend('Storm surge inundation', 'Later phase')}
     ${pend('Public building footprints', 'Phase 4')}${pend('Power outages', 'Needs licensed feed')}`;
-  $$('[data-l]', P).forEach(x => x.addEventListener('change', () => { C.layers[x.dataset.l] = x.checked; saveC(); applyLayers(); renderLegend(); if (x.dataset.l === 'rain') renderLayers(); }));
+  $$('[data-l]', P).forEach(x => x.addEventListener('change', () => { C.layers[x.dataset.l] = x.checked; saveC(); applyLayers(); if (x.dataset.l === 'roads') renderRoads(); renderLegend(); keyFromView();
+    if (x.dataset.l === 'rain') renderLayers(); }));
   const rh = $('#kRainH'); if (rh) rh.addEventListener('change', () => { C.rainH = +rh.value; saveC(); applyLayers(); renderLegend(); });
   $('#kOpacity').addEventListener('input', e => { C.opacity = +e.target.value; saveC(); applyLayers(); });
+}
+
+// ---------------------------------------------------------------- 3.2: road closures panel, detail and export
+function setRoadsOnly(on){
+  C.roadsOnly = !!on; saveC();
+  applyLayers(); renderRoads(); renderLegend(); keyFromView();
+}
+function roadStateRows(){
+  const R = roadSrc(), st = (R && R.states) || {};
+  const counts = {}; for (const f of R ? R.feats : []) counts[f.properties.st] = (counts[f.properties.st] || 0) + 1;
+  const keys = C.demo ? Object.keys(st) : ROAD_STATES;
+  return keys.map(k => {
+    const s = st[k] || {};
+    const status = C.demo ? 'Demonstration' : s.ok === true ? (s.kept_previous ? 'Feed down · earlier data' : s.warning && !s.count ? 'No current data' : 'Current')
+      : s.ok === false ? 'Feed down' : s.needs ? 'Off · ' + s.needs : R ? 'Not collected' : 'Loading';
+    const cls = /^Current|^Demonstration/.test(status) ? 'Current' : /^Off|^Not/.test(status) ? 'Pending' : /earlier|No current/.test(status) ? 'Delayed' : 'Unavailable';
+    const note = s.warning || s.error || '';
+    return `<tr><td><b>${esc(k)}</b> <span class="k-note">${esc(s.name || '')}</span></td><td style="text-align:right">${counts[k] || 0}</td><td class="k-stat ${cls}">${esc(status)}</td></tr>` +
+      (note && !s.needs ? `<tr><td colspan="3" class="k-note" style="padding-top:0">${esc(W.clip(note, 140))}</td></tr>` : '');
+  }).join('');
+}
+function renderRoadsPanel(){
+  const P = $('#kRoads'); if (!P) return;
+  P.hidden = !roadsOpen; $('#kRoadsBtn').setAttribute('aria-expanded', String(roadsOpen)); $('#kRoadsBtn').classList.toggle('on', roadsOpen || roadsShown());
+  if (!roadsOpen) return;
+  const R = roadSrc(), all = R ? R.feats : [], list = roadList(), inView = roadsInView(list);
+  const by = k => all.filter(f => f.properties.cause === k).length;
+  const st = srcStatus('roads', 30, 45), sr = W.SRC.roads;
+  const gen = R && R.generated ? when(R.generated) : '—';
+  P.innerHTML = `<h4>Road closures</h4>
+    <label><input type="checkbox" id="rOn" ${C.layers.roads || C.roadsOnly ? 'checked' : ''}> Show road closures on the map</label>
+    <div class="k-exp" style="margin:.35em 0"><button id="rOnly" class="${C.roadsOnly ? 'on' : ''}" aria-pressed="${!!C.roadsOnly}">${C.roadsOnly ? 'Show weather layers again' : 'Closures only (hide weather layers)'}</button></div>
+    <h4>Cause</h4>${Object.entries(ROAD_CAUSE).map(([k, v]) => `<label><input type="checkbox" data-rc="${k}" ${C.roadCauses[k] !== false ? 'checked' : ''}>
+      <span class="lg-road" style="--c:${v.color}">${esc(v.letter)}</span> ${esc(v.label)} <span class="k-note">(${by(k)})</span></label>`).join('')}
+    <label><input type="checkbox" id="rFull" ${C.roadFullOnly ? 'checked' : ''}> Full closures only (hide storm-related lane closures)</label>
+    <h4>Export closures <span class="k-note" style="font-weight:400">· <span id="rViewN">${inView.length}</span> in view · ${list.length} with these filters</span></h4>
+    <div class="k-exp"><button data-rx="csv:view">In view (CSV)</button><button data-rx="geo:view">In view (GeoJSON)</button><button data-rx="kml:view">In view (KML)</button></div>
+    <div class="k-exp"><button data-rx="csv:all">All (CSV)</button><button data-rx="geo:all">All (GeoJSON)</button><button data-rx="kml:all">All (KML)</button></div>
+    <h4>States</h4><table class="k-tbl k-rst"><tbody>${roadStateRows()}</tbody></table>
+    <label class="sub">${C.demo ? 'Demonstration closures (labeled DEMO); live closures are not shown in demonstration mode.' :
+      `State DOT traveler information, collected every 15 minutes · file written ${esc(gen)} · ${esc(st)}${sr && sr.error ? ': ' + esc(W.clip(sr.error, 90)) : ''}`}</label>
+    <label class="sub">Full closures of any cause; lane closures only when storm-related. Kept apart from events: never scored or grouped. Confirm with the state 511 service before travel.</label>`;
+  $('#rOn', P).addEventListener('change', e => { C.layers.roads = e.target.checked; if (!e.target.checked) C.roadsOnly = false; saveC(); applyLayers(); renderRoads(); renderLegend(); keyFromView(); if (layersOpen) renderLayers(); });
+  $('#rOnly', P).addEventListener('click', () => { if (!C.roadsOnly) C.layers.roads = true; setRoadsOnly(!C.roadsOnly); });
+  $$('[data-rc]', P).forEach(x => x.addEventListener('change', () => { C.roadCauses[x.dataset.rc] = x.checked; saveC(); renderRoads(); keyFromView(); }));
+  $('#rFull', P).addEventListener('change', e => { C.roadFullOnly = e.target.checked; saveC(); renderRoads(); keyFromView(); });
+  $$('[data-rx]', P).forEach(b => b.addEventListener('click', () => { const [k, scope] = b.dataset.rx.split(':'); exportRoads(k, scope); }));
+}
+const roadKind = p => p.full ? 'Road closed' : 'Lanes closed';
+const roadWhen = t => t ? (/Z$/.test(t) ? when(Date.parse(t)) : t.replace('T', ' ').slice(0, 16) + ' local') : '';
+function openRoad(id){
+  const R = roadSrc(), f = R && R.feats.find(x => x.properties.id === id); if (!f) return;
+  const p = f.properties, c = ROAD_CAUSE[p.cause];
+  const row = (k, v) => v ? `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>` : '';
+  openModal(`${roadKind(p)}: ${p.road || p.st}`, `<p><span class="k-tag road" style="--c:${c.color}">${esc(c.label)}</span> <span class="k-tag">${esc(roadKind(p))}</span>${C.demo || p.src === 'Demonstration' ? ' <span class="k-tag">DEMO</span>' : ''}</p>
+    <p>${esc(p.desc || '')}</p>
+    <table class="k-tbl">${row('State', p.st)}${row('Road', p.road)}${row('Direction', p.dir)}${row('County', p.county)}${row('Reported type', p.sub)}
+      ${row('Started', roadWhen(p.start))}${row('Expected to end', roadWhen(p.end))}${row('Updated', roadWhen(p.upd))}${row('Source', p.src)}</table>
+    <p class="k-note">Road closures are shown for situational awareness. They are not part of any catastrophe event or score. Closures change quickly; confirm with the state's 511 service.</p>
+    <div class="k-exp"><button id="rZoom">${ICON.zoom}<span>Zoom to closure</span></button></div>`);
+  $('#rZoom').addEventListener('click', () => { closeModal(); focusRoad(f); });
+}
+function focusRoad(f){
+  const m = W.map; if (!m) return;
+  const b = bboxOf(f.geometry), pad = .02;
+  m.fitBounds([[b[0] - pad, b[1] - pad], [b[2] + pad, b[3] + pad]], {padding:80*W.S, maxZoom:12, duration:900});
+  if (m.getSource('cat-focus')) m.getSource('cat-focus').setData({type:'FeatureCollection', features:[{type:'Feature', geometry:f.geometry.type === 'Point' ? f.geometry :
+    f.geometry, properties:{}}, {type:'Feature', geometry:{type:'Point', coordinates:f.properties.at || f.geometry.coordinates}, properties:{}}]});
+}
+function exportRoads(kind, scope){
+  const list = scope === 'view' ? roadsInView(roadList()) : roadList();
+  if (!list.length){ infoToast('No road closures to export with these settings'); return; }
+  const R = roadSrc(), demo = C.demo, tag = (demo ? 'DEMO-' : '') + stamp() + (scope === 'view' ? '-view' : '');
+  const filt = [Object.keys(ROAD_CAUSE).filter(k => C.roadCauses[k] !== false).map(k => ROAD_CAUSE[k].short).join(' + '), C.roadFullOnly ? 'full closures only' : '',
+    scope === 'view' ? 'current map view' : 'all collected states'].filter(Boolean).join(', ');
+  const notice = 'State DOT traveler information (public). Closures change quickly; confirm with the state 511 service. Not part of any catastrophe event, score, coverage or claim determination.';
+  if (kind === 'csv'){
+    const rows = list.map(f => { const p = f.properties, at = p.at || f.geometry.coordinates;
+      return [p.id, p.st, ROAD_CAUSE[p.cause].label, p.full ? 'Full closure' : 'Lanes closed', p.road, p.dir, p.county, p.sub, p.desc, p.start || '', p.end || '', p.upd || '', p.src,
+        at ? at[1] : null, at ? at[0] : null, demo ? 'yes' : 'no']; });
+    download(`road-closures-${tag}.csv`, toCSV(['closure_id', 'state', 'cause', 'closure', 'road', 'direction', 'county', 'reported_type', 'description', 'start', 'expected_end',
+      'updated', 'source', 'latitude', 'longitude', 'demonstration'], rows), 'text/csv');
+  } else if (kind === 'geo'){
+    download(`road-closures-${tag}.geojson`, JSON.stringify({type:'FeatureCollection', name:'Road closures' + (demo ? ' (DEMO)' : ''), generated:new Date().toISOString(),
+      data_time:R && R.generated ? new Date(R.generated).toISOString() : null, filters:filt, notice, demonstration:demo,
+      features:list.map(f => ({type:'Feature', geometry:f.geometry, properties:Object.assign({}, f.properties, {cause_label:ROAD_CAUSE[f.properties.cause].label,
+        closure:f.properties.full ? 'Full closure' : 'Lanes closed', at:undefined})}))}), 'application/geo+json');
+  } else {
+    const folders = Object.entries(ROAD_CAUSE).map(([k, v]) => ({name:v.label, features:list.filter(f => f.properties.cause === k).flatMap(f => {
+      const p = f.properties, d = `${roadKind(p)}. ${p.desc || ''}`, data = {state:p.st, cause:v.label, closure:p.full ? 'Full closure' : 'Lanes closed', road:p.road, direction:p.dir,
+        county:p.county, start:p.start || '', expected_end:p.end || '', updated:p.upd || '', source:p.src, demonstration:demo ? 'yes' : 'no'};
+      const nm = `${p.road || p.st}${demo ? ' (DEMO)' : ''}`;
+      const out = [{name:nm, description:d, geom:{type:'Point', coordinates:p.at || f.geometry.coordinates}, style:'road_' + k, data}];
+      if (f.geometry.type !== 'Point') out.push({name:nm + ' (segment)', description:d, geom:f.geometry, style:'road_' + k + '_line', data});
+      return out;
+    })}));
+    const styles = {};
+    for (const [k, v] of Object.entries(ROAD_CAUSE)){ styles['road_' + k] = {color:k === 'construction' ? '#f08c00' : v.color, scale:.8, label:0};
+      styles['road_' + k + '_line'] = {color:k === 'construction' ? '#f08c00' : v.color, width:4, fillOpacity:0}; }
+    download(`road-closures-${tag}.kml`, window.CATX.kml({name:'Road closures' + (demo ? ' (DEMO)' : ''), description:`${notice} Filters: ${filt}.`, styles, folders}),
+      'application/vnd.google-earth.kml+xml');
+  }
 }
 
 // ---------------------------------------------------------------- selection & detail
@@ -2535,6 +2746,10 @@ function onMapClick(ev){
   lastInteract = Date.now();
   const m = W.map, p = ev.point, pad = 10*W.S;
   const box = [[p.x - pad, p.y - pad], [p.x + pad, p.y + pad]];
+  const rl = ['cat-road-pt', 'cat-road-line', 'cat-road-pline'].filter(id => m.getLayer(id) && m.getLayoutProperty(id, 'visibility') !== 'none');
+  const rh = rl.length ? m.queryRenderedFeatures(box, {layers:rl}).find(f => f.properties.id) : null;
+  if (rh){ openRoad(rh.properties.id); return; }
+  if (C.roadsOnly) return;
   const layers = ['cat-rep-dot', 'cat-eq-dot', 'cat-trop-pt', 'cat-label', 'cat-label-elev', 'cat-label-mon', 'cat-obsfp-line', 'cat-obsfp-fill', 'cat-fp-tor', 'cat-fp-hail', 'cat-evac-fill', 'cat-mesh-fill', 'cat-fire-fill', 'cat-fp-wind', 'cat-shake-fill',
     'cat-warn-fill', 'cat-evcounty-fill', 'cat-trop-cone', 'cat-fcst-fill'].filter(id => m.getLayer(id) && m.getLayoutProperty(id, 'visibility') !== 'none');
   const hit = m.queryRenderedFeatures(box, {layers}).find(f => f.properties.eid);
@@ -3764,6 +3979,7 @@ async function refreshAll(quiet){
   if (!quiet || stale(P2.rivfc && P2.rivfc.time, 30)) jobs.push(loadRiverForecast().then(rebuild));
   if (!quiet || stale(P2.evac && P2.evac.time, 5) || (W.SRC.evac && W.SRC.evac.ok === false && stale(W.SRC.evac.lastAttempt, 5))) jobs.push(loadEvac().then(rebuild));
   if (!quiet || stale(P2.mesh && P2.mesh.time, 10) || (W.SRC.mesh && W.SRC.mesh.ok === false && stale(W.SRC.mesh.lastAttempt, 10))) jobs.push(loadMesh().then(rebuild));
+  if (!quiet || stale(P2.roads && P2.roads.time, 5) || (W.SRC.roads && W.SRC.roads.ok === false && stale(W.SRC.roads.lastAttempt, 5))) jobs.push(loadRoads().then(() => { renderRoads(); keyFromView(); }));
   if (!quiet || !W.spcTime[3] || Date.now() - W.spcTime[3] > 60*60000) jobs.push(W.loadSpc(3));   // day 3 is used by the daily briefing
   if (quiet || refreshing) return;
   // manual refresh: show progress until every source has answered, then rebuild and confirm
