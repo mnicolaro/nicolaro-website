@@ -96,7 +96,7 @@ def eia_territory(idx):
         if not name:
             continue
         wb = openpyxl.load_workbook(io.BytesIO(z.read(name)), read_only=True, data_only=True)
-        terr, miss = {}, 0
+        terr, names, miss = {}, {}, 0
         for ws in wb.worksheets:
             rows = ws.iter_rows(values_only=True)
             head = None
@@ -108,7 +108,9 @@ def eia_territory(idx):
                     continue
                 try:
                     u, st, co = row[head['Utility Number']], row[head['State']], row[head['County']]
-                except (KeyError, IndexError):
+                    if 'Utility Name' in head and u:
+                        names[str(int(u))] = str(row[head['Utility Name']] or '')
+                except (KeyError, IndexError, ValueError):
                     continue
                 if not u or not st or not co:
                     continue
@@ -118,7 +120,7 @@ def eia_territory(idx):
                     continue
                 terr.setdefault(str(int(u)), set()).add(f)
         if terr:
-            return {k: sorted(v) for k, v in terr.items()}, yr, miss
+            return {k: sorted(v) for k, v in terr.items()}, names, yr, miss
     raise RuntimeError(f'EIA-861 service territory not available: {last}')
 
 
@@ -179,6 +181,14 @@ STATE_NAMES = {n.lower(): a for n, a in {
     'Vermont': 'VT', 'Virginia': 'VA', 'Washington': 'WA', 'West Virginia': 'WV', 'Wisconsin': 'WI', 'Wyoming': 'WY', 'Puerto Rico': 'PR'}.items()}
 
 
+# ODIN utilities whose EIA number no longer has its own service area: companies merged since (EIA lists the merged company) or a
+# parent company reporting for its subsidiaries. Matched by EIA utility name.
+ALIASES = [
+    (r'^(metropolitan edison|pennsylvania electric|pennsylvania power|west penn power)', r'firstenergy pennsylvania'),
+    (r'^avangrid', r'new york state elec|rochester gas|central maine power|united illuminating'),
+]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', required=True)
@@ -187,28 +197,39 @@ def main():
     a = ap.parse_args()
 
     idx, by_fips = county_index()
-    terr, terr_year = None, None
+    terr, terr_year, eia_names, learned, t = None, None, {}, {}, {}
     if a.territory and os.path.exists(a.territory):
         try:
             t = json.load(open(a.territory))
-            if NOW - t.get('built', 0) < 45 * 86400 and t.get('utilities'):
-                terr, terr_year = t['utilities'], t.get('year')
+            learned = t.get('learned') or {}
+            if NOW - t.get('built', 0) < 45 * 86400 and t.get('utilities') and t.get('names'):
+                terr, terr_year, eia_names = t['utilities'], t.get('year'), t['names']
         except Exception:
-            pass
+            t = {}
     if terr is None:
-        terr, terr_year, miss = eia_territory(idx)
+        terr, eia_names, terr_year, miss = eia_territory(idx)
         print(f'EIA-861 {terr_year}: {len(terr)} utilities, {miss} county names not matched')
-        if a.territory:
-            os.makedirs(os.path.dirname(os.path.abspath(a.territory)), exist_ok=True)
-            json.dump({'built': NOW, 'year': terr_year, 'utilities': terr}, open(a.territory, 'w'), separators=(',', ':'))
+        t = {'built': NOW}
 
     utils = odin_status()
     counties, unmatched, sample_areas = odin_counties(idx, by_fips)
     coverage, no_terr = {}, []
+    # counties each utility has reported outages in, kept between runs: a fallback service area
+    for f, c in counties.items():
+        for uid in c['utils']:
+            if f not in learned.setdefault(uid, []):
+                learned[uid].append(f)
     for u in utils:
         if not u['active']:
             continue
-        fs = terr.get(u['eia'])
+        fs = set(terr.get(u['eia']) or [])
+        if not fs:
+            for pat, target in ALIASES:
+                if re.search(pat, u['name'], re.I):
+                    for k, nm in eia_names.items():
+                        if re.search(target, nm, re.I):
+                            fs |= set(terr.get(k) or [])
+        fs |= set(learned.get(u['eia']) or [])
         if not fs:
             no_terr.append(u['name'])
             continue
@@ -220,6 +241,10 @@ def main():
             if uid not in coverage[f]:
                 coverage[f].append(uid)
 
+    if a.territory:
+        os.makedirs(os.path.dirname(os.path.abspath(a.territory)), exist_ok=True)
+        json.dump({'built': t.get('built', NOW), 'year': terr_year, 'utilities': terr, 'names': eia_names, 'learned': learned},
+                  open(a.territory, 'w'), separators=(',', ':'))
     gen = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     iso = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ') if t else None
     out = {'product': 'power-outages', 'version': 1, 'generated': gen,
