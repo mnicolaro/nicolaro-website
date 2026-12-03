@@ -67,7 +67,7 @@ def get_json(url, **kw):
 
 
 # ------------------------------------------------------------------ classification
-STORM = re.compile(r"\b(flood\w*|high water|water (?:over|on|across) (?:the )?(?:road|roadway|highway)|wash(?:ed)? ?out|storm\w*|snow\w*|ice|icy|icing|"
+STORM = re.compile(r"\b(flood\w*|high water|water (?:over|on|across) (?:the )?(?:road|roadway|highway)|wash(?:ed)? ?out|storm(?! ?(?:drain|sewer|water|pipe|inlet|basin|culvert))\w*|snow\w*|ice|icy|icing|"
                    r"winter weather|freez\w+|sleet|blizzard|(?:mud|rock|land|earth)\s?slides?|slides?|slip ?out|rock ?fall|fallen rocks?|debris flow|"
                    r"downed (?:trees?|power|utility|utilities|lines?|wires?|poles?)|trees? (?:down|in (?:the )?wires?|on (?:the )?road(?:way)?|fallen)|fallen trees?|"
                    r"(?:power )?lines? down|wires? down|poles? down|high winds?|wind damage|wild ?fire|brush fire|forest fire|grass fire|vegetation fire|smoke|"
@@ -91,6 +91,10 @@ def cause_of(text, default):
     if CONSTR.search(t):
         return 'construction'
     return default
+
+
+NOT_ROAD = re.compile(r"^\W*(?:the )?(?:rest area|welcome center|visitor center|weigh station|truck parking|park(?:ing)? and ride|scenic overlook)s?\b|"
+                      r"\b(?:rest area|welcome center|visitor center|weigh station)s? (?:is |are )?closed", re.I)
 
 
 def keep(cause, full):
@@ -576,6 +580,8 @@ def src_ibi(st, samples):
             samples[st].append({k: v for k, v in e.items() if k not in ('EncodedPolyline', 'DetourPolyline')})
         et, sub, orig = str(e.get('EventType') or ''), str(e.get('EventSubType') or ''), str(e.get('OriginalEventType') or '')
         lanes, desc = str(e.get('LanesAffected') or ''), str(e.get('Description') or '')
+        if NOT_ROAD.search(desc):
+            continue
         text = ' '.join([sub, orig, desc, lanes, str(e.get('Comment') or '')])
         full = truthy(e.get('IsFullClosure')) or et.lower() == 'closures' or bool(FULL.search(lanes + ' ' + desc))
         if not full and not CLOSED.search(lanes + ' ' + desc):
@@ -598,9 +604,37 @@ def src_ibi(st, samples):
 
 
 # ------------------------------------------------------------------ Ohio: OHGO public API (key required)
+def local_utc(t, zone='America/New_York'):
+    """'2026-12-02T07:00:00' published in local time → epoch seconds"""
+    from zoneinfo import ZoneInfo
+    if not t:
+        return None
+    try:
+        d = datetime.fromisoformat(str(t).replace('Z', '+00:00'))
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=ZoneInfo(zone))
+        return d.timestamp()
+    except ValueError:
+        return None
+
+
+def daily_window_open(text, zone='America/New_York'):
+    """'... between 07:00 AM and 04:00 PM' → is that daily window open now? (no window → True)"""
+    from zoneinfo import ZoneInfo
+    m = re.search(r'between (\d{1,2}:\d{2}\s*[AP]M) and (\d{1,2}:\d{2}\s*[AP]M)', text, re.I)
+    if not m:
+        return True
+    t0 = datetime.strptime(m.group(1).upper().replace(' ', ''), '%I:%M%p').time()
+    t1 = datetime.strptime(m.group(2).upper().replace(' ', ''), '%I:%M%p').time()
+    now = datetime.now(ZoneInfo(zone)).time()
+    if (t0.hour, t0.minute) == (0, 0) and t1 >= datetime.strptime('11:58PM', '%I:%M%p').time():
+        return True
+    return t0 <= now <= t1 if t0 < t1 else (now >= t0 or now <= t1)
+
+
 def src_oh(samples):
     key = os.environ.get('OHGO_KEY', '').strip()
-    out = []
+    out, dup = [], set()
     for ep, default in (('incidents', 'incident'), ('construction', 'construction')):
         j = get_json(f'https://publicapi.ohgo.com/api/v1/{ep}?page-all=true&api-key={urllib.parse.quote(key)}', timeout=60)
         rows = j.get('results', j) if isinstance(j, dict) else j
@@ -620,10 +654,20 @@ def src_oh(samples):
             cause = cause_of(f"{e.get('category') or ''} {desc}", default)
             if not keep(cause, full):
                 continue
-            if not active(e.get('startDate'), e.get('endDate')):
+            a, b = local_utc(e.get('startDate')), local_utc(e.get('endDate'))
+            if (a and a > NOW) or (b and b < NOW) or not daily_window_open(desc):
                 continue
+            k = (re.sub(r'\W+', '', desc.lower())[:120], e.get('routeName'))
+            if k in dup:
+                continue
+            dup.add(k)
+            line = None
+            for wz in e.get('workZones') or []:
+                pl = wz.get('polyline') if isinstance(wz, dict) else None
+                if pl and len(pl) >= 2 and (not line or len(pl) > len(line)):
+                    line = pl
             ft = feature('OH', f"{ep[0]}{e.get('id')}", 'OHGO (ODOT)', cause, full, e.get('routeName') or e.get('location') or '', desc or e.get('location') or '',
-                         e.get('longitude'), e.get('latitude'), None, e.get('startDate'), e.get('endDate'), e.get('lastUpdated'),
+                         e.get('longitude'), e.get('latitude'), line, a, b, e.get('lastUpdated'),
                          e.get('direction') or '', e.get('county') or '', e.get('category') or ep)
             if ft:
                 out.append(ft)
