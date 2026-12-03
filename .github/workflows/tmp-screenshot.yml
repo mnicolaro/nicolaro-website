@@ -21,7 +21,7 @@ jobs:
           cat > shot.js <<'JS'
           const { chromium } = require('playwright');
           (async () => {
-            const b = await chromium.launch(); const p = await b.newPage({viewport:{width:1920, height:1080}});
+            const b = await chromium.launch({args:['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']}); const p = await b.newPage({viewport:{width:1920, height:1080}});
             await p.goto('http://localhost:8080/weather/cat/'); await p.waitForTimeout(30000);
             await p.screenshot({path:'shots/cat-national.png'});
             const views = [['gulf', [-89, 28.5], 5.2], ['northeast', [-72, 40.8], 6.3], ['westcoast', [-122.6, 37.6], 7.5]];
