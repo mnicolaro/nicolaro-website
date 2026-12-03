@@ -25,7 +25,7 @@ jobs:
             await p.goto('http://localhost:8080/weather/cat/'); await p.waitForTimeout(30000);
             await p.screenshot({path:'shots/cat-national.png'});
             const views = [['gulf', [-89, 28.5], 5.2], ['northeast', [-72, 40.8], 6.3], ['westcoast', [-122.6, 37.6], 7.5]];
-            for (const [n, c, z] of views){ await p.evaluate(([c, z]) => window.WW.map.jumpTo({center:c, zoom:z}), [c, z]); await p.waitForTimeout(9000); await p.screenshot({path:`shots/cat-${n}.png`}); }
+            for (const [n, c, z] of views){ await p.evaluate(([c, z]) => { window.WW.map.jumpTo({center:c, zoom:z}); }, [c, z]); await p.waitForTimeout(9000); await p.screenshot({path:`shots/cat-${n}.png`}); }
             await p.goto('http://localhost:8080/weather/'); await p.waitForTimeout(20000); await p.screenshot({path:'shots/weatherwall-unchanged.png'});
             await b.close();
           })();
