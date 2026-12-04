@@ -903,6 +903,27 @@ function groupObservations(O){
   return evs;
 }
 
+// 3.2.2: one weather system often arrives as several events with the same name (warnings and watches from neighbouring NWS offices,
+// snow or rain reports just beyond the grouping distance). Events of the same family and the same name that overlap in time and lie
+// near each other (within these distances, in degrees) become one event. Severe storms, fires, quakes and named storms are not merged.
+const MERGE_GAP = {winter:4, flood:2.5, freeze:4, highwind:3, heat:4};
+function mergeLookalikes(evs, outlooks){
+  for (let again = true; again;){
+    again = false;
+    find: for (let i = 0; i < evs.length; i++) for (let j = i + 1; j < evs.length; j++){
+      const a = evs[i], b = evs[j], gap = MERGE_GAP[a.family];
+      if (gap == null || a.family !== b.family || a.name !== b.name || !!a.demo !== !!b.demo) continue;
+      const t = FAMILY[a.family].t*3600000;
+      if (a.t0 > b.t1 + t || b.t0 > a.t1 + t || bboxGap(a.bbox, b.bbox) > gap) continue;
+      const ka = a.members.filter(m => m.key).map(m => m.key), kb = b.members.filter(m => m.key).map(m => m.key);
+      if (ka.length && kb.length && !ka.some(k => kb.includes(k))) continue;
+      evs[i] = assess({members:a.members.concat(b.members), related:a.related.concat(b.related)}, outlooks);
+      evs.splice(j, 1); again = true; break find;
+    }
+  }
+  return evs;
+}
+
 // ---------------------------------------------------------------- Phase 2: footprints per event
 // 3.0.1 map colours: priority keeps red / orange / amber / grey. Hazard layers use hues that never repeat a priority colour:
 // hail size = one cool ramp (radar or report-based), hurricane wind = violet (3.2.1; the ocean is teal), shaking = sand to brown, wildfire = hatched.
@@ -1394,7 +1415,7 @@ function rebuild(){
       const outlooks = O.filter(o => o.src === 'spc');
       if (!C.demo) for (const o of O) if (o.src === 'quake' && SHAKE_MIN(o.q)) loadShake(o.q);
       if (CO.ready) for (const o of O) if (o.counties == null && o.lon != null){ const c = countyAt(o.lon, o.lat); o.counties = c ? [c.fips] : []; }
-      const evs = groupObservations(O).map(e => assess(e, outlooks));
+      const evs = mergeLookalikes(groupObservations(O).map(e => assess(e, outlooks)), outlooks);
       const now = Date.now(), ready = feedsReady();
       // Phase 3: history register, escalation tracking and CAT alerts. Until every core feed has answered once in this
       // session the run only records a baseline, so partially loaded data is never reported as escalation or as an alert.
@@ -1504,7 +1525,7 @@ function filtered(){
   return EVENTS.filter(e => {
     if (F.priority === 'ch' && !(e.pclass === 'crit' || e.pclass === 'high')) return false;
     if (F.priority !== 'all' && F.priority !== 'ch' && e.pclass !== F.priority) return false;
-    if (F.peril !== 'all' && e.family !== F.peril && !(F.peril === 'forecast' && e.family === 'outlook')) return false;
+    if (F.peril === 'hail' ? !(e.perils && e.perils.has('hail')) : F.peril !== 'all' && e.family !== F.peril && !(F.peril === 'forecast' && e.family === 'outlook')) return false;   // 3.2.2: hail
     if (F.region !== 'all' && !e.regions.includes(F.region)) return false;
     if (F.state !== 'all' && !e.states.includes(F.state)) return false;
     if (F.status !== 'all' && e.status !== F.status) return false;
@@ -1603,7 +1624,7 @@ function build(){
         <div class="row2">
           <select id="fPri" aria-label="Priority filter"><option value="all">All priorities</option><option value="ch">Critical + High</option>
             <option value="crit">Critical</option><option value="high">High</option><option value="elev">Elevated</option><option value="mon">Monitor</option></select>
-          <select id="fPer" aria-label="Peril filter"><option value="all">All perils</option>${Object.entries(FAMILY).filter(([k]) => k !== 'outlook').map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}<option value="forecast">Forecast threats</option></select>
+          <select id="fPer" aria-label="Peril filter"><option value="all">All perils</option>${Object.entries(FAMILY).filter(([k]) => k !== 'outlook').map(([k, v]) => `<option value="${k}">${v.label}</option>${k === 'severe' ? '<option value="hail">Hail</option>' : ''}`).join('')}<option value="forecast">Forecast threats</option></select>
           <select id="fReg" aria-label="Region filter"><option value="all">All regions</option>${REGIONS.map(r => `<option>${r}</option>`).join('')}</select>
           <select id="fSt" aria-label="State filter"><option value="all">All states</option></select>
           <select id="fStat" aria-label="Status filter"><option value="all">Any status</option><option>Active</option><option>Recent</option><option>Ended</option><option>Historical</option><option>Forecast</option></select>
@@ -1707,7 +1728,7 @@ const FILTER_LABEL = {
 function activeFilters(){
   const out = [];
   if (F.priority !== 'all') out.push((FILTER_LABEL.priority[F.priority] || F.priority) + ' only');
-  if (F.peril !== 'all') out.push(F.peril === 'forecast' ? 'Forecast threats' : (FAMILY[F.peril] ? FAMILY[F.peril].label : F.peril));
+  if (F.peril !== 'all') out.push(F.peril === 'forecast' ? 'Forecast threats' : F.peril === 'hail' ? 'Hail' : (FAMILY[F.peril] ? FAMILY[F.peril].label : F.peril));
   if (F.region !== 'all') out.push(F.region);
   if (F.state !== 'all') out.push(F.state);
   if (F.status !== 'all') out.push(F.status);
