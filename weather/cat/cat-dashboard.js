@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.2.1';
+const BUILD = '3.2.2';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -3119,6 +3119,8 @@ function escalationReasons(rec, snap, now){
   }
   return why;
 }
+// The kind of an escalation reason, without its numbers ("8 new damage reports" and "5 new damage reports" are one kind)
+const escKind = x => x.replace(/^Priority rose from .*/, 'Priority rose').replace(/ in [\d.]+ (min|h)$/, '').replace(/[\d.,″"]+/g, '#');
 // Called after every engine run with the freshly assessed events
 function trackEvents(evs, now, firstBuild){
   const Hh = hist(), used = new Set();
@@ -3139,8 +3141,8 @@ function trackEvents(evs, now, firstBuild){
     if (!fresh && !settle && !firstBuild){
       const why = escalationReasons(rec, snap, now);
       if (why.length){       // newer reasons replace older ones of the same kind ("8 new damage reports" replaces "5 new damage reports")
-        const kind = x => x.replace(/^Priority rose from .*/, 'Priority rose').replace(/ in [\d.]+ (min|h)$/, '').replace(/[\d.,″"]+/g, '#'), seen = new Set(why.map(kind));
-        const older = rec.esc && now - rec.esc.t < 3*3600000 ? rec.esc.why.filter(x => !seen.has(kind(x))) : [];
+        const seen = new Set(why.map(escKind));
+        const older = rec.esc && now - rec.esc.t < 3*3600000 ? rec.esc.why.filter(x => !seen.has(escKind(x))) : [];
         rec.esc = {t:now, why:why.concat(older).slice(0, 6)};
       }
     }
@@ -3341,7 +3343,22 @@ function alertHits(e){
 let alertLog = null;
 const getLog = () => alertLog || (alertLog = pstore.get(LOG_KEY, []));
 const saveLog = () => { alertLog = getLog().slice(-300); pstore.set(LOG_KEY, alertLog); };
+const ACK_KEEP = 24*3600000;   // 3.2.2: acknowledged alerts leave the Alerts screen 24 hours after acknowledgement (they stay in the event's history)
+const ackAlert = (x, now) => { if (!x.ack){ x.ack = true; x.ackT = now || Date.now(); } };
+// 3.2.2: clears the Alerts screen. Acknowledged alerts go 24 hours after acknowledgement (alerts acknowledged before 3.2.2 count from
+// when they fired); alerts for events no longer on the map go 24 hours after they fired, acknowledged or not.
+function pruneLog(now){
+  const log = getLog(), live = new Set(EVENTS.filter(e => e.status !== 'Ended' && e.status !== 'Historical').map(e => e.recId));
+  const keep = log.filter(x => x.ack ? now - (x.ackT || x.t) < ACK_KEEP : live.has(x.rec) || now - x.t < ACK_KEEP);
+  if (keep.length !== log.length){ alertLog = keep; saveLog(); }
+}
+// 3.2.2: every alert is also written to the event's history record, which keeps it after it leaves the Alerts screen
+function recordAlertInHistory(f){
+  const r = hist().ev[f.rec]; if (!r) return;
+  r.alerts = (r.alerts || []).concat({t:f.t, rule:f.rule, text:f.text}).slice(-60);
+}
 function evaluateAlerts(evs, now){
+  pruneLog(now);
   if (!AL.enabled) return;
   const state = pstore.get(AS_KEY, null), firstEver = !state, st = state || {};
   const fired = [];
@@ -3350,17 +3367,35 @@ function evaluateAlerts(evs, now){
     e.alertHits = alertHits(e);
     for (const h of e.alertHits){
       const key = e.recId + '|' + h.rule, prev = st[key];
-      const worse = !prev || h.lvl > prev.lvl*(h.rule === 'escalation' ? 1 : 1.1) + (h.rule === 'escalation' ? 0 : 0.001);
-      if (!worse) continue;
-      if (prev && now - prev.t < AL.gapMin*60000 && h.rule !== 'critical') continue;
-      st[key] = {lvl:h.lvl, t:now};
+      if (h.rule === 'escalation'){
+        // 3.2.2: escalation alerts only for a new kind of reason. Before, the escalation time stamp changed on every refresh
+        // while an event kept growing, so the same "Escalating" alert repeated every hour all day.
+        const kinds = e.escWhy.map(escKind), had = prev && now - prev.t < 12*3600000 ? prev.kinds || [] : [];
+        const added = e.escWhy.filter(x => !had.includes(escKind(x)));
+        if (!added.length) continue;
+        if (prev && now - prev.t < AL.gapMin*60000) continue;
+        st[key] = {lvl:h.lvl, t:now, kinds:[...new Set(had.concat(kinds))]};
+        h.text = 'Escalating: ' + added.slice(0, 2).join('; ');
+      } else {
+        const worse = !prev || h.lvl > prev.lvl*1.1 + 0.001;
+        if (!worse) continue;
+        if (prev && now - prev.t < AL.gapMin*60000) continue;     // 3.2.2: Critical no longer skips the repeat limit
+        st[key] = {lvl:h.lvl, t:now};
+      }
       fired.push({id:hash(key + now), t:now, rec:e.recId, eid:e.id, rule:h.rule, text:h.text, name:e.name, cls:e.pclass, ack:false, demo:!!e.demo});
     }
   }
   for (const k of Object.keys(st)) if (now - st[k].t > 14*86400000) delete st[k];
   pstore.set(AS_KEY, st);
   if (!fired.length) return;
-  getLog().push(...fired); saveLog();
+  // 3.2.2: a newer alert of the same type for the same event replaces its unacknowledged row instead of adding a duplicate
+  const log = getLog();
+  for (const f of fired){
+    recordAlertInHistory(f);
+    const old = log.find(x => !x.ack && x.rec === f.rec && x.rule === f.rule && !!x.demo === !!f.demo);
+    if (old) Object.assign(old, {t:f.t, text:f.text, eid:f.eid, name:f.name, cls:f.cls}); else log.push(f);
+  }
+  saveLog(); saveHist(true);
   const quiet = quietNow(AL.quietOn, AL.quietFrom, AL.quietTo);
   if (quiet) return;
   if (firstEver){ alertToast([], `${new Set(fired.map(f => f.rec)).size} events meet your CAT alert thresholds. Open Alerts to review them.`); return; }
@@ -3388,13 +3423,14 @@ function alertToast(groups, summary){
     '<div class="bt"><button data-t="ack">Acknowledge</button><button data-t="view">View alerts</button></div>';
   t.hidden = false;
   $$('[data-t]', t).forEach(b => b.addEventListener('click', () => {
-    if (b.dataset.t === 'ack'){ for (const x of getLog()) x.ack = true; saveLog(); } else openAlerts();
+    if (b.dataset.t === 'ack'){ const now = Date.now(); for (const x of getLog()) ackAlert(x, now); saveLog(); } else openAlerts();
     t.hidden = true; renderBadges(); render();
   }));
   clearTimeout(alertToastTimer); alertToastTimer = setTimeout(() => { t.hidden = true; }, 90000);
 }
 const unackedFor = rid => getLog().some(x => !x.ack && x.rec === rid && !!x.demo === !!C.demo);
 function openAlerts(){
+  pruneLog(Date.now());
   const log = getLog().filter(x => !!x.demo === !!C.demo).slice().reverse();
   const un = log.filter(x => !x.ack).length;
   const rows = log.slice(0, 120).map(x => `<div class="k-rep ${x.ack ? 'ack' : ''}"><b class="pc-${x.cls || 'na'}" style="color:var(--pi)">${x.ack ? '' : '● '}${esc(x.name)}</b>
@@ -3404,12 +3440,13 @@ function openAlerts(){
   const quiet = quietNow(AL.quietOn, AL.quietFrom, AL.quietTo);
   openModal(`CAT alerts${un ? ' (' + un + ' new)' : ''}`, `<p class="k-note">${AL.enabled ? 'Alerts are on.' : '<b>Alerts are off.</b>'} ${quiet ? 'Quiet hours now: alerts are recorded silently.' : ''}
     Alerts are checked each time data refreshes while this page is open. They are not delivered when the app or browser is closed.
+    Acknowledged alerts clear from this list after 24 hours and stay in each event's history.
     <b>CAT alerts supplement, and do not replace, official emergency warnings.</b></p>
     <div class="k-exp"><button id="kAckAll" ${un ? '' : 'disabled'}>Acknowledge all</button><button id="kAlCfg">Alert settings</button></div>
     ${rows || '<p class="k-empty">No CAT alerts yet.</p>'}`);
-  $('#kAckAll').addEventListener('click', () => { for (const x of getLog()) if (!!x.demo === !!C.demo) x.ack = true; saveLog(); renderBadges(); render(); openAlerts(); });
+  $('#kAckAll').addEventListener('click', () => { const now = Date.now(); for (const x of getLog()) if (!!x.demo === !!C.demo) ackAlert(x, now); saveLog(); renderBadges(); render(); openAlerts(); });
   $('#kAlCfg').addEventListener('click', openAlertSettings);
-  $$('#kMBody [data-ack]').forEach(b => b.addEventListener('click', () => { const x = getLog().find(y => y.id === b.dataset.ack); if (x) x.ack = true; saveLog(); renderBadges(); render(); openAlerts(); }));
+  $$('#kMBody [data-ack]').forEach(b => b.addEventListener('click', () => { const x = getLog().find(y => y.id === b.dataset.ack); if (x) ackAlert(x); saveLog(); renderBadges(); render(); openAlerts(); }));
   $$('#kMBody [data-go]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); closeModal(); select(a.dataset.go, true); }));
   $$('#kMBody [data-hist]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); openHistRecord(a.dataset.hist); }));
 }
@@ -3570,6 +3607,7 @@ function openHistRecord(rid){
       ['States', (r.states || []).join(', ')], ['Counties of concern', `${co.length}`], ['Largest impact area', r.area != null ? fmtN(r.area) + ' mi²' : 'N/A'],
       ['Damage reports (peak)', r.dmg], ['Measurements', r.sevTxt || '—'],
       ['Potential damage', (r.dmgChars || []).map(p => DAMAGE[p] ? DAMAGE[p].label : p).join(', ')]].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(String(b ?? '—'))}</dd>`).join('')}</dl>
+    ${r.alerts && r.alerts.length ? `<h3>CAT alerts</h3>${r.alerts.slice().reverse().map(a => `<div class="k-rep"><span class="k-note">${esc(when(a.t))} · ${esc((AL_RULES.find(x => x[0] === a.rule) || [0, a.rule])[1])}</span><div>${esc(a.text)}</div></div>`).join('')}` : ''}
     ${r.esc ? `<p class="k-note"><b>Last escalation (${esc(when(r.esc.t))}):</b> ${esc(r.esc.why.join('; '))}</p>` : ''}
     <h3>Priority history</h3>${histChart(r)}
     ${co.length ? `<h3>Counties</h3><p class="k-note">${co.slice(0, 80).map(c => esc(c.name + ' ' + c.st + ' (' + c.fips + ')')).join(', ')}${co.length > 80 ? ` and ${co.length - 80} more` : ''}</p>` : ''}
