@@ -1,0 +1,21 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // The owner's Firebase Authentication UID must also be set in
+    // firestore.rules and firebase-config.js.
+    function isOwner() {
+      return request.auth != null && request.auth.uid == 'REPLACE_WITH_OWNER_UID';
+    }
+    match /submissions/{uploaderUid}/{submissionId}/{clipId} {
+      // Guests only upload to their own user-id folder.
+      // One clip: up to 300 MiB, and only a video MIME type.
+      allow create: if request.auth != null
+        && request.auth.uid == uploaderUid
+        && request.resource.size > 0
+        && request.resource.size <= 314572800
+        && request.resource.contentType.matches('video/.*');
+      allow get: if isOwner() || (request.auth != null && request.auth.uid == uploaderUid);
+      allow list, update, delete: if false;
+    }
+  }
+}
