@@ -4,7 +4,7 @@ service firebase.storage {
     // The owner's Firebase Authentication UID must also be set in
     // firestore.rules and firebase-config.js.
     function isOwner() {
-      return request.auth != null && request.auth.uid == 'REPLACE_WITH_OWNER_UID';
+      return request.auth != null && request.auth.uid == 'eiSGl8yBhFZiyArQ3ZTmVv8Ab8C2';
     }
     match /submissions/{uploaderUid}/{submissionId}/{clipId} {
       // Guests only upload to their own user-id folder.
