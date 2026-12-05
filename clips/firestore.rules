@@ -1,0 +1,52 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    // Replace this string with the Firebase Authentication UID of
+    // the authorized owner account. Never use a publicly visible password.
+    function isOwner() { return signedIn() && request.auth.uid == 'REPLACE_WITH_OWNER_UID'; }
+
+    match /submissions/{submissionId} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uploaderUid', 'name', 'scene', 'clipCount', 'createdAt'])
+        && request.resource.data.uploaderUid == request.auth.uid
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() <= 100
+        && request.resource.data.scene is int
+        && request.resource.data.scene >= 1 && request.resource.data.scene <= 14
+        && request.resource.data.clipCount is int
+        && request.resource.data.clipCount >= 1
+        && request.resource.data.createdAt == request.time;
+      // A guest can see only their own submission. Owner can see all.
+      allow get, list: if isOwner()
+        || (signedIn() && resource.data.uploaderUid == request.auth.uid);
+      allow update, delete: if false;
+
+      match /clips/{clipId} {
+        function uploader() {
+          return signedIn()
+            && get(/databases/$(database)/documents/submissions/$(submissionId)).data.uploaderUid == request.auth.uid;
+        }
+        allow create: if uploader()
+          && request.resource.data.keys().hasOnly(['name','order','size','path','createdAt','downloadedAt'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 250
+          && request.resource.data.order is int
+          && request.resource.data.order > 0
+          && request.resource.data.size is int
+          && request.resource.data.size > 0 && request.resource.data.size <= 314572800
+          && request.resource.data.path is string
+          && request.resource.data.path.matches('submissions/' + request.auth.uid + '/' + submissionId + '/' + clipId)
+          && request.resource.data.downloadedAt == null
+          && request.resource.data.createdAt == request.time;
+        allow get, list: if isOwner() || uploader();
+        allow update: if isOwner()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['downloadedAt'])
+          && request.resource.data.downloadedAt == request.time;
+        allow delete: if false;
+      }
+    }
+  }
+}
