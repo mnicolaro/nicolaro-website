@@ -12,4 +12,4 @@ export const firebaseConfig = {
 
 // Until the owner Google account is registered, video uploads remain disabled.
 // This UID must match the secure Firestore and Storage rules.
-export const ownerUid = "REPLACE_WITH_OWNER_UID";
+export const ownerUid = "eiSGl8yBhFZiyArQ3ZTmVv8Ab8C2";
