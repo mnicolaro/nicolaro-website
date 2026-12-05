@@ -1,15 +1,15 @@
-// Replace these values with your dedicated Christmas video Firebase project's
-// Web app config from Firebase Console > Project settings > Your apps.
-// The Firebase web API key is public configuration, not an admin secret.
-// Do NOT put service account credentials or secrets in this file.
-export const firebaseConfig = null;
-// Example: export const firebaseConfig = {
-//   apiKey: "...",
-//   authDomain: "...firebaseapp.com",
-//   projectId: "...",
-//   storageBucket: "...firebasestorage.app",
-//   appId: "..."
-// };
-// This must match the Google sign-in user's Firebase Authentication UID,
-// not their email address. It must also match BOTH security rule files.
+// Firebase web configuration for DoyleGangChristmas2026.
+// This is public client configuration, not a service-account key.
+// Access to private family videos is enforced by Firebase security rules.
+export const firebaseConfig = {
+  apiKey: "AIzaSyDKw54BL33fyp0urCCJ4JWzn4q_HIFP3wI",
+  authDomain: "doylegangchristmas2026.firebaseapp.com",
+  projectId: "doylegangchristmas2026",
+  storageBucket: "doylegangchristmas2026.firebasestorage.app",
+  messagingSenderId: "549916599411",
+  appId: "1:549916599411:web:ea13f34915009ef5bff606"
+};
+
+// Until the owner Google account is registered, video uploads remain disabled.
+// This UID must match the secure Firestore and Storage rules.
 export const ownerUid = "REPLACE_WITH_OWNER_UID";
