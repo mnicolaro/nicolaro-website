@@ -1,0 +1,140 @@
+import { firebaseConfig, ownerUid } from "./firebase-config.js";
+const el = id => document.getElementById(id);
+const names = [
+"Ride Out with the 310 Doyle Gang","The Stagecoach Breakdown","High Noon at the Espresso Saloon",
+"The Great Reindeer Rustle","The Best Man’s Campfire Toast","The Telegraph of Doom (Airport Delays)",
+"The Customs & Passport Check","Border Patrol & Lost Luggage","The Olive Oil & Vino Saloon",
+"The Watering Hole Mirage","Tuxedos in the Swimming Hole","The Midnight Sleigh Fix",
+"The Final Ambush (Gift Wrap Chaos)","Christmas Eve with the 310 Doyle Gang"];
+names.forEach((name, i) => { const opt=document.createElement("option"); opt.value=String(i+1); opt.textContent=`Scene ${i+1} — ${name}`; el("scene-select").append(opt); });
+let selected=[], busy=false;
+const status=(message,error=false)=>{el("status").textContent=message;el("status").className=error?"status-error":"status-ok";};
+const size=n=>n<1024*1024?`${Math.round(n/1024)} KB`:`${(n/1024/1024).toFixed(1)} MB`;
+function render(){
+  const list=el("clip-list");list.replaceChildren();el("clip-count").textContent=`(${selected.length})`;
+  selected.forEach((clip,i)=>{
+    const card=document.createElement("div");card.className="file-card";
+    const video=document.createElement("video");video.muted=true;video.playsInline=true;video.preload="metadata";video.src=clip.preview;video.title="Preview "+clip.file.name;video.controls=true;
+    const info=document.createElement("div");const name=document.createElement("div");name.className="name";name.textContent=`${i+1}. ${clip.file.name}`;
+    const small=document.createElement("small");small.textContent=size(clip.file.size);info.append(name,small);
+    const actions=document.createElement("div");actions.className="actions";
+    [["↑","Move earlier",()=>move(i,-1)],["↓","Move later",()=>move(i,1)],["Remove","Remove clip",()=>remove(i)]].forEach(([label,title,action],j)=>{
+      const b=document.createElement("button");b.type="button";b.className="secondary";b.textContent=label;b.title=title;b.disabled=busy||(j===0&&i===0)||(j===1&&i===selected.length-1);b.addEventListener("click",action);actions.append(b);
+    });
+    card.append(video,info,actions);list.append(card);
+  });
+}
+function move(i,delta){const next=i+delta;if(next<0||next>=selected.length||busy)return;[selected[i],selected[next]]=[selected[next],selected[i]];render();}
+function remove(i){if(busy)return;URL.revokeObjectURL(selected[i].preview);selected.splice(i,1);render();}
+el("video-files").addEventListener("change",event=>{
+  if(busy)return;
+  for(const file of event.target.files){
+    if(!file.type.startsWith("video/")&&!/\.(mov|mp4|m4v)$/i.test(file.name)){status(`Skipped unsupported file: ${file.name}`,true);continue;}
+    if(file.size>300*1024*1024){status(`Clip is over the 300 MB per-file limit: ${file.name}`,true);continue;}
+    selected.push({file,preview:URL.createObjectURL(file)});
+  }
+  event.target.value="";render();
+});
+render();
+const configured=!!(firebaseConfig && firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.storageBucket && ownerUid && !ownerUid.includes("REPLACE"));
+let auth,db,storage,api,store,fs,liveUser=null;
+if(configured){
+  try {
+    [api,fs,store]=await Promise.all([
+      import("https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js"),
+      import("https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js"),
+      import("https://www.gstatic.com/firebasejs/12.6.0/firebase-storage.js")
+    ]);
+    const authApi=await import("https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js");
+    const application=api.initializeApp(firebaseConfig);
+    auth=authApi.getAuth(application);db=fs.getFirestore(application);storage=store.getStorage(application);
+    el("setup-notice").textContent="Private clip storage is connected. Complete your information, arrange your clips and submit.";
+    el("send").disabled=false;
+    authApi.onAuthStateChanged(auth,user=>{liveUser=user; if(user?.uid===ownerUid)ownerView();});
+    el("owner-login").addEventListener("click",async()=>{
+      try {
+        const provider=new authApi.GoogleAuthProvider();
+        const result=await authApi.signInWithPopup(auth,provider);
+        if(result.user.uid!==ownerUid){alert("This account is not the authorized owner. No submissions will be shown.");return;}
+        await ownerView();
+      }catch(e){el("owner-status").textContent="Unable to sign in: "+e.message;el("owner-tools").classList.remove("hidden");}
+    });
+    el("owner-logout").addEventListener("click",async()=>{await authApi.signOut(auth);el("owner-tools").classList.add("hidden");});
+  }catch(error){el("setup-notice").textContent="Upload service unavailable. Please try again later.";status(error.message,true);}
+} else {
+  el("setup-notice").textContent="Private video storage is not connected yet. You can select and arrange your clips, but submissions are not open. Please keep your recordings safe until the upload service is activated.";
+  el("owner-login").disabled=true;
+}
+el("upload-form").addEventListener("submit",async(event)=>{
+  event.preventDefault();if(!configured||busy){status("Uploads are not yet available.",true);return;}
+  const name=el("actor-name").value.trim(),scene=Number(el("scene-select").value);
+  if(name.length<2||!Number.isInteger(scene)||scene<1||scene>14||!selected.length){status("Enter your name, scene number and at least one clip.",true);return;}
+  busy=true;el("send").disabled=true;el("progress").classList.remove("hidden");render();
+  try {
+    const authApi=await import("https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js");
+    if(!auth.currentUser)await authApi.signInAnonymously(auth);
+    if(!auth.currentUser)throw Error("Could not establish a secure upload session.");
+    const uid=auth.currentUser.uid;
+    const submissionRef=fs.doc(fs.collection(db,"submissions"));
+    await fs.setDoc(submissionRef,{uploaderUid:uid,name,scene,clipCount:selected.length,createdAt:fs.serverTimestamp()});
+    for(let i=0;i<selected.length;i++){
+      const entry=selected[i],clipRef=fs.doc(fs.collection(submissionRef,"clips"));
+      const path=`submissions/${uid}/${submissionRef.id}/${clipRef.id}`;
+      const fileType=entry.file.type.startsWith("video/")?entry.file.type:(/\.mov$/i.test(entry.file.name)?"video/quicktime":"video/mp4");
+      status(`Uploading clip ${i+1} of ${selected.length}: ${entry.file.name}`);
+      const task=store.uploadBytesResumable(store.ref(storage,path),entry.file,{contentType:fileType,customMetadata:{fileName:entry.file.name}});
+      await new Promise((resolve,reject)=>task.on("state_changed",snap=>{
+        el("progress").value=Math.round(((i+(snap.bytesTransferred/snap.totalBytes))/selected.length)*100);
+      },reject,resolve));
+      await fs.setDoc(clipRef,{name:entry.file.name,order:i+1,size:entry.file.size,path,createdAt:fs.serverTimestamp(),downloadedAt:null});
+    }
+    status(`Success! All ${selected.length} clips have been submitted in your chosen order. Thank you, ${name}!`);
+    selected.forEach(x=>URL.revokeObjectURL(x.preview));selected=[];render();el("video-files").value="";el("progress").value=100;
+  }catch(error){status("Upload did not finish. "+error.message+" Please contact the organizer before trying again to prevent duplicate clips.",true);}
+  finally{busy=false;el("send").disabled=false;render();}
+});
+async function ownerView(){
+  if(!auth.currentUser||auth.currentUser.uid!==ownerUid)return;
+  el("owner-tools").classList.remove("hidden");el("owner-status").textContent="Loading family submissions…";
+  await refreshOwner();
+}
+el("owner-refresh").addEventListener("click",refreshOwner);
+async function refreshOwner(){
+  if(!configured||auth.currentUser?.uid!==ownerUid)return;
+  const target=el("submissions");target.replaceChildren();
+  try {
+    const subs=await fs.getDocs(fs.query(fs.collection(db,"submissions"),fs.orderBy("createdAt","desc")));
+    if(subs.empty){el("owner-status").textContent="No submissions yet.";return;}
+    let clipsTotal=0,downloaded=0;
+    for(const document of subs.docs){
+      const data=document.data(),files=await fs.getDocs(fs.query(fs.collection(document.ref,"clips"),fs.orderBy("order")));
+      const box=document.createElement("article");box.className="owner-row";
+      const title=document.createElement("h3");title.textContent=`Scene ${data.scene} — ${data.name}`;box.append(title);
+      for(const clip of files.docs){
+        clipsTotal++;const item=clip.data();if(item.downloadedAt)downloaded++;
+        const row=document.createElement("div");row.className="owner-file";
+        const details=document.createElement("div"),label=document.createElement("strong");label.textContent=`${item.order}. ${item.name}`;
+        const state=document.createElement("small");state.className=item.downloadedAt?"downloaded":"pending";state.textContent=item.downloadedAt?"✓ Download recorded":"○ Not downloaded";
+        details.append(label,state);
+        const button=document.createElement("button");button.type="button";button.className="secondary";button.textContent=item.downloadedAt?"Download again":"Download clip";
+        button.addEventListener("click",async()=>{
+          button.disabled=true;button.textContent="Preparing download…";
+          try{
+            // getBlob reads with Firebase authentication. Storage bucket CORS must allow site origin.
+            const blob=await store.getBlob(store.ref(storage,item.path));
+            const url=URL.createObjectURL(blob),anchor=document.createElement("a");
+            anchor.href=url;anchor.download=`Scene-${data.scene}-${String(item.order).padStart(2,"0")}-${item.name.replace(/[^a-zA-Z0-9._-]/g,"_")}`;
+            document.body.append(anchor);anchor.click();anchor.remove();
+            setTimeout(()=>URL.revokeObjectURL(url),60000);
+            if(!item.downloadedAt)await fs.updateDoc(clip.ref,{downloadedAt:fs.serverTimestamp()});
+            state.textContent="✓ Download recorded";state.className="downloaded";button.textContent="Download again";
+          }catch(e){button.textContent="Retry download";alert("Download failed: "+e.message);}
+          finally{button.disabled=false;}
+        });
+        row.append(details,button);box.append(row);
+      }
+      target.append(box);
+    }
+    el("owner-status").textContent=`${subs.size} submission(s) · ${clipsTotal} clips · ${downloaded} downloads previously recorded. Download status means the browser initiated a save, not verification that the file was saved to disk.`;
+  }catch(error){el("owner-status").textContent="Unable to display submissions: "+error.message;}
+}
