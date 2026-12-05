@@ -1,0 +1,56 @@
+// Copy this function and the doPost routing snippet into the existing
+// ChristmasVideoScript Code.gs project. This file is NOT automatically
+// deployed by GitHub Pages.
+//
+// At the start of doPost(e), immediately after:
+//   const p = e.parameter || {};
+// add:
+//   if (p.purpose === "script_download") {
+//     return recordScriptDownload_(p);
+//   }
+//
+// Keep the existing RSVP honeypot check and RSVP logic unchanged.
+
+function recordScriptDownload_(p) {
+  // Do not reveal whether a honeypot request was rejected.
+  if (String(p.company_website || "").trim() !== "") {
+    return ContentService.createTextOutput("Request received.");
+  }
+
+  const name = String(p.download_name || "").trim().replace(/\s+/g, " ");
+  if (name.length < 2 || name.length > 100) {
+    return ContentService.createTextOutput("Please enter your name.");
+  }
+
+  const spreadsheet = SpreadsheetApp.openById(SPREADSHEET_ID);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    let sheet = spreadsheet.getSheetByName("Script Downloads");
+    if (!sheet) {
+      sheet = spreadsheet.insertSheet("Script Downloads");
+      sheet.appendRow(["Requested At", "Name"]);
+      sheet.setFrozenRows(1);
+    }
+    // Prevent spreadsheet formula injection.
+    const safeName = /^[=+\-@\t\r]/.test(name) ? "'" + name : name;
+    sheet.appendRow([new Date(), safeName]);
+  } finally {
+    lock.releaseLock();
+  }
+
+  // This is a public static GitHub Pages URL: logging counts requests
+  // through this form, not all direct downloads or completed transfers.
+  const pdfUrl = "https://www.nicolaro.com/310-Doyle-Gang-Christmas-Trail.pdf";
+  return HtmlService.createHtmlOutput(
+    '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body ' +
+    'style="font-family:Georgia,serif;background:#fff0cc;color:#583016;text-align:center;padding:28px">' +
+    '<h1>Howdy, Partner!</h1><p>Thank you for signing in.</p>' +
+    '<p><a style="font-size:1.25rem" target="_blank" rel="noopener" href="' +
+    pdfUrl + '">Open the full Christmas script (PDF)</a></p></body></html>'
+  ).setTitle("310 Doyle Gang Christmas Script");
+}
+
+// AFTER editing Code.gs:
+// Deploy > Manage deployments > Edit > New version > Deploy.
+// The existing /exec URL can stay unchanged.
