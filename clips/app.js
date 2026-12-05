@@ -36,9 +36,11 @@ el("video-files").addEventListener("change",event=>{
   event.target.value="";render();
 });
 render();
-const configured=!!(firebaseConfig && firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.storageBucket && ownerUid && !ownerUid.includes("REPLACE"));
+const backendReady=!!(firebaseConfig && firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.storageBucket);
+const ownerReady=!!(ownerUid && !ownerUid.includes("REPLACE"));
+const configured=backendReady && ownerReady;
 let auth,db,storage,api,store,fs,liveUser=null;
-if(configured){
+if(backendReady){
   try {
     [api,fs,store]=await Promise.all([
       import("https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js"),
@@ -48,21 +50,49 @@ if(configured){
     const authApi=await import("https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js");
     const application=api.initializeApp(firebaseConfig);
     auth=authApi.getAuth(application);db=fs.getFirestore(application);storage=store.getStorage(application);
-    el("setup-notice").textContent="Private clip storage is connected. Complete your information, arrange your clips and submit.";
-    el("send").disabled=false;
-    authApi.onAuthStateChanged(auth,user=>{liveUser=user; if(user?.uid===ownerUid)ownerView();});
-    el("owner-login").addEventListener("click",async()=>{
-      try {
-        const provider=new authApi.GoogleAuthProvider();
-        const result=await authApi.signInWithPopup(auth,provider);
-        if(result.user.uid!==ownerUid){alert("This account is not the authorized owner. No submissions will be shown.");return;}
-        await ownerView();
-      }catch(e){el("owner-status").textContent="Unable to sign in: "+e.message;el("owner-tools").classList.remove("hidden");}
+    if(ownerReady){
+      el("setup-notice").textContent="Private clip storage is connected. Complete your information, arrange your clips and submit.";
+      el("send").disabled=false;
+    } else {
+      el("setup-notice").textContent="Firebase is connected. Uploads stay closed until the owner's account and private security rules are configured. Please keep your recordings safe.";
+      el("owner-login").textContent="Register owner Google sign-in";
+    }
+    authApi.onAuthStateChanged(auth,user=>{
+      liveUser=user;
+      if(user?.uid===ownerUid && ownerReady)ownerView();
     });
-    el("owner-logout").addEventListener("click",async()=>{await authApi.signOut(auth);el("owner-tools").classList.add("hidden");});
-  }catch(error){el("setup-notice").textContent="Upload service unavailable. Please try again later.";status(error.message,true);}
+    el("owner-login").addEventListener("click",async()=>{
+      try{
+        const result=await authApi.signInWithPopup(auth,new authApi.GoogleAuthProvider());
+        if(!ownerReady){
+          el("owner-tools").classList.remove("hidden");
+          el("owner-refresh").disabled=true;
+          const output=el("owner-status");
+          output.textContent="Owner registration complete. Firebase UID for this signed-in Google account: "+result.user.uid+". Copy this UID to configure the owner-only security rules. No family videos are accessible yet.";
+          return;
+        }
+        if(result.user.uid!==ownerUid){
+          el("owner-tools").classList.remove("hidden");
+          el("owner-status").textContent="This Google account is not the designated owner. No video submissions are accessible.";
+          return;
+        }
+        await ownerView();
+      }catch(e){
+        el("owner-status").textContent="Unable to sign in: "+e.message;
+        el("owner-tools").classList.remove("hidden");
+      }
+    });
+    el("owner-logout").addEventListener("click",async()=>{
+      await authApi.signOut(auth);
+      el("owner-tools").classList.add("hidden");
+    });
+  }catch(error){
+    el("setup-notice").textContent="Upload service unavailable. Please try again later.";
+    status(error.message,true);
+    el("owner-login").disabled=true;
+  }
 } else {
-  el("setup-notice").textContent="Private video storage is not connected yet. You can select and arrange your clips, but submissions are not open. Please keep your recordings safe until the upload service is activated.";
+  el("setup-notice").textContent="Private video storage is not connected yet. You can select and arrange your clips, but submissions are not open.";
   el("owner-login").disabled=true;
 }
 el("upload-form").addEventListener("submit",async(event)=>{
