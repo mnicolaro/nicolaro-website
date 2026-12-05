@@ -38,7 +38,9 @@ el("video-files").addEventListener("change",event=>{
 render();
 const backendReady=!!(firebaseConfig && firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.storageBucket);
 const ownerReady=!!(ownerUid && !ownerUid.includes("REPLACE"));
-const configured=backendReady && ownerReady;
+// Uploads stay disabled until both Firebase security rule sets are published and verified.
+const uploadsEnabled=false;
+const configured=backendReady && ownerReady && uploadsEnabled;
 let auth,db,storage,api,store,fs,liveUser=null;
 if(backendReady){
   try {
@@ -50,16 +52,18 @@ if(backendReady){
     const authApi=await import("https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js");
     const application=api.initializeApp(firebaseConfig);
     auth=authApi.getAuth(application);db=fs.getFirestore(application);storage=store.getStorage(application);
-    if(ownerReady){
+    if(configured){
       el("setup-notice").textContent="Private clip storage is connected. Complete your information, arrange your clips and submit.";
       el("send").disabled=false;
+    } else if(ownerReady) {
+      el("setup-notice").textContent="Your owner account is registered. Uploads remain disabled until the private Storage and Firestore security rules are published and tested.";
     } else {
       el("setup-notice").textContent="Firebase is connected. Uploads stay closed until the owner's account and private security rules are configured. Please keep your recordings safe.";
       el("owner-login").textContent="Register owner Google sign-in";
     }
     authApi.onAuthStateChanged(auth,user=>{
       liveUser=user;
-      if(user?.uid===ownerUid && ownerReady)ownerView();
+      if(user?.uid===ownerUid && configured)ownerView();
     });
     el("owner-login").addEventListener("click",async()=>{
       try{
@@ -76,7 +80,8 @@ if(backendReady){
           el("owner-status").textContent="This Google account is not the designated owner. No video submissions are accessible.";
           return;
         }
-        await ownerView();
+        if(configured) await ownerView();
+        else { el("owner-tools").classList.remove("hidden"); el("owner-refresh").disabled=true; el("owner-status").textContent="Owner account verified. We are finishing the secure storage setup before opening downloads."; }
       }catch(e){
         el("owner-status").textContent="Unable to sign in: "+e.message;
         el("owner-tools").classList.remove("hidden");
