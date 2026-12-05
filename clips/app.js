@@ -106,8 +106,8 @@ async function refreshOwner(){
     const subs=await fs.getDocs(fs.query(fs.collection(db,"submissions"),fs.orderBy("createdAt","desc")));
     if(subs.empty){el("owner-status").textContent="No submissions yet.";return;}
     let clipsTotal=0,downloaded=0;
-    for(const document of subs.docs){
-      const data=document.data(),files=await fs.getDocs(fs.query(fs.collection(document.ref,"clips"),fs.orderBy("order")));
+    for(const submissionDoc of subs.docs){
+      const data=submissionDoc.data(),files=await fs.getDocs(fs.query(fs.collection(submissionDoc.ref,"clips"),fs.orderBy("order")));
       const box=document.createElement("article");box.className="owner-row";
       const title=document.createElement("h3");title.textContent=`Scene ${data.scene} — ${data.name}`;box.append(title);
       for(const clip of files.docs){
