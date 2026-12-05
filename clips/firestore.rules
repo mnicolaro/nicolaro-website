@@ -4,7 +4,7 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     // Replace this string with the Firebase Authentication UID of
     // the authorized owner account. Never use a publicly visible password.
-    function isOwner() { return signedIn() && request.auth.uid == 'REPLACE_WITH_OWNER_UID'; }
+    function isOwner() { return signedIn() && request.auth.uid == 'eiSGl8yBhFZiyArQ3ZTmVv8Ab8C2'; }
 
     match /submissions/{submissionId} {
       allow create: if signedIn()
