@@ -1,4 +1,4 @@
-import { firebaseConfig, ownerUid, appCheckSiteKey } from "./firebase-config.js?v=owner-test-20261206b";
+import { firebaseConfig, ownerUid, appCheckSiteKey, uploadNotificationUrl } from "./firebase-config.js?v=email-alert-20261206";
 const el = id => document.getElementById(id);
 const names = [
 "Ride Out with the 310 Doyle Gang","The Stagecoach Breakdown","High Noon at the Espresso Saloon",
@@ -152,6 +152,24 @@ el("upload-form").addEventListener("submit",async(event)=>{
         el("progress").value=Math.round(((i+(snap.bytesTransferred/snap.totalBytes))/selected.length)*100);
       },reject,resolve));
       await fs.setDoc(clipRef,{name:entry.file.name,order:i+1,size:entry.file.size,path,createdAt:fs.serverTimestamp(),downloadedAt:null});
+    }
+    // Only notify after all video objects AND their Firestore clip records exist.
+    // Email is best-effort and never changes the success state of the upload.
+    if (uploadNotificationUrl && /^https:\/\/script\.google\.com\/macros\/s\//.test(uploadNotificationUrl)) {
+      const notice = new URLSearchParams({
+        purpose:"clip_upload_notice",
+        actor_name:name,
+        scene:String(scene),
+        clip_count:String(selected.length),
+        submission_id:submissionRef.id,
+        company_website:""
+      });
+      fetch(uploadNotificationUrl,{
+        method:"POST",
+        mode:"no-cors",
+        body:notice,
+        keepalive:true
+      }).catch(error=>console.warn("Upload email request could not be sent:",error));
     }
     status(`Success! All ${selected.length} clips have been submitted in your chosen order. Thank you, ${name}!`);
     selected.forEach(x=>URL.revokeObjectURL(x.preview));selected=[];render();el("video-files").value="";el("progress").value=100;
