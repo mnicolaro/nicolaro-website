@@ -21,7 +21,9 @@ service cloud.firestore {
       // A guest can see only their own submission. Owner can see all.
       allow get, list: if isOwner()
         || (signedIn() && resource.data.uploaderUid == request.auth.uid);
-      allow update, delete: if false;
+      allow update: if false;
+      // Only the designated owner can remove an entire submission.
+      allow delete: if isOwner();
 
       match /clips/{clipId} {
         function uploader() {
@@ -45,7 +47,8 @@ service cloud.firestore {
         allow update: if isOwner()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['downloadedAt'])
           && request.resource.data.downloadedAt == request.time;
-        allow delete: if false;
+        // The owner may remove clip metadata after deleting the video from Storage.
+        allow delete: if isOwner();
       }
     }
   }
