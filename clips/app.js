@@ -1,4 +1,4 @@
-import { firebaseConfig, ownerUid, appCheckSiteKey, uploadNotificationUrl } from "./firebase-config.js?v=email-live-20261206b";
+import { firebaseConfig, ownerUid, appCheckSiteKey, uploadNotificationUrl } from "./firebase-config.js?v=original-appscript-20261206";
 const el = id => document.getElementById(id);
 const names = [
 "Ride Out with the 310 Doyle Gang","The Stagecoach Breakdown","High Noon at the Espresso Saloon",
