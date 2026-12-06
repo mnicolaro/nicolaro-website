@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.2.2';
+const BUILD = '3.2.3';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -3364,13 +3364,14 @@ function alertHits(e){
 let alertLog = null;
 const getLog = () => alertLog || (alertLog = pstore.get(LOG_KEY, []));
 const saveLog = () => { alertLog = getLog().slice(-300); pstore.set(LOG_KEY, alertLog); };
-const ACK_KEEP = 24*3600000;   // 3.2.2: acknowledged alerts leave the Alerts screen 24 hours after acknowledgement (they stay in the event's history)
+const STALE = 24*3600000;
 const ackAlert = (x, now) => { if (!x.ack){ x.ack = true; x.ackT = now || Date.now(); } };
-// 3.2.2: clears the Alerts screen. Acknowledged alerts go 24 hours after acknowledgement (alerts acknowledged before 3.2.2 count from
-// when they fired); alerts for events no longer on the map go 24 hours after they fired, acknowledged or not.
+// 3.2.3: clears the Alerts screen the way What's Changed does. Acknowledged alerts leave at once (each alert is already saved in its
+// event's history); alerts for events no longer on the map leave 24 hours after they last fired.
+const alertRecs = x => x.recs || [x.rec];
 function pruneLog(now){
   const log = getLog(), live = new Set(EVENTS.filter(e => e.status !== 'Ended' && e.status !== 'Historical').map(e => e.recId));
-  const keep = log.filter(x => x.ack ? now - (x.ackT || x.t) < ACK_KEEP : live.has(x.rec) || now - x.t < ACK_KEEP);
+  const keep = log.filter(x => !x.ack && (alertRecs(x).some(r => live.has(r)) || now - x.t < STALE));
   if (keep.length !== log.length){ alertLog = keep; saveLog(); }
 }
 // 3.2.2: every alert is also written to the event's history record, which keeps it after it leaves the Alerts screen
@@ -3409,18 +3410,21 @@ function evaluateAlerts(evs, now){
   for (const k of Object.keys(st)) if (now - st[k].t > 14*86400000) delete st[k];
   pstore.set(AS_KEY, st);
   if (!fired.length) return;
-  // 3.2.2: a newer alert of the same type for the same event replaces its unacknowledged row instead of adding a duplicate
+  // 3.2.3: a newer alert of the same type for the same event, or for another event with the same name (one storm reported by several
+  // NWS offices), updates the unacknowledged row instead of adding another
   const log = getLog();
   for (const f of fired){
     recordAlertInHistory(f);
-    const old = log.find(x => !x.ack && x.rec === f.rec && x.rule === f.rule && !!x.demo === !!f.demo);
-    if (old) Object.assign(old, {t:f.t, text:f.text, eid:f.eid, name:f.name, cls:f.cls}); else log.push(f);
+    const old = log.find(x => !x.ack && x.rule === f.rule && !!x.demo === !!f.demo && (alertRecs(x).includes(f.rec) || x.name === f.name));
+    if (old) Object.assign(old, {t:f.t, text:f.text, eid:f.eid, rec:f.rec, recs:[...new Set(alertRecs(old).concat(f.rec))], name:f.name,
+      cls:RANK(f.cls) > RANK(old.cls) ? f.cls : old.cls, n:(old.n || 1) + 1});
+    else log.push(f);
   }
   saveLog(); saveHist(true);
   const quiet = quietNow(AL.quietOn, AL.quietFrom, AL.quietTo);
   if (quiet) return;
-  if (firstEver){ alertToast([], `${new Set(fired.map(f => f.rec)).size} events meet your CAT alert thresholds. Open Alerts to review them.`); return; }
-  const byEv = [...new Map(fired.map(f => [f.rec, fired.filter(g => g.rec === f.rec)])).values()];
+  if (firstEver){ alertToast([], `${new Set(fired.map(f => f.name)).size} events meet your CAT alert thresholds. Open Alerts to review them.`); return; }
+  const byEv = [...new Map(fired.map(f => [f.name, fired.filter(g => g.name === f.name)])).values()];
   alertToast(byEv.length <= AL.digest ? byEv : [], byEv.length > AL.digest ? `${byEv.length} events triggered CAT alerts. Open Alerts to review them.` : '');
   if (AL.sound) chime(fired.some(f => f.cls === 'crit') ? 2 : 1);
   if (AL.browser && !W.IN_APP && 'Notification' in window && Notification.permission === 'granted' && document.hidden){
@@ -3444,30 +3448,42 @@ function alertToast(groups, summary){
     '<div class="bt"><button data-t="ack">Acknowledge</button><button data-t="view">View alerts</button></div>';
   t.hidden = false;
   $$('[data-t]', t).forEach(b => b.addEventListener('click', () => {
-    if (b.dataset.t === 'ack'){ const now = Date.now(); for (const x of getLog()) ackAlert(x, now); saveLog(); } else openAlerts();
+    if (b.dataset.t === 'ack'){ const now = Date.now(); for (const x of getLog()) ackAlert(x, now); pruneLog(now); saveLog(); } else openAlerts();
     t.hidden = true; renderBadges(); render();
   }));
   clearTimeout(alertToastTimer); alertToastTimer = setTimeout(() => { t.hidden = true; }, 90000);
 }
-const unackedFor = rid => getLog().some(x => !x.ack && x.rec === rid && !!x.demo === !!C.demo);
+const unackedFor = rid => getLog().some(x => !x.ack && alertRecs(x).includes(rid) && !!x.demo === !!C.demo);
+// 3.2.3: open alerts grouped by event name, newest first: one row per storm however many alerts or records it has
+function alertGroups(){
+  const g = new Map();
+  for (const x of getLog()) if (!x.ack && !!x.demo === !!C.demo) (g.get(x.name) || g.set(x.name, []).get(x.name)).push(x);
+  return [...g.values()].map(a => a.sort((p, q) => q.t - p.t)).sort((p, q) => q[0].t - p[0].t);
+}
 function openAlerts(){
   pruneLog(Date.now());
-  const log = getLog().filter(x => !!x.demo === !!C.demo).slice().reverse();
-  const un = log.filter(x => !x.ack).length;
-  const rows = log.slice(0, 120).map(x => `<div class="k-rep ${x.ack ? 'ack' : ''}"><b class="pc-${x.cls || 'na'}" style="color:var(--pi)">${x.ack ? '' : '● '}${esc(x.name)}</b>
-    <span class="k-note">${esc(when(x.t))} · ${esc((AL_RULES.find(r => r[0] === x.rule) || [0, x.rule])[1])}${x.ack ? ' · acknowledged' : ''}</span>
-    <div>${esc(x.text)} ${EVENTS.some(e => e.id === x.eid) ? `<a href="#" data-go="${esc(x.eid)}">Open event</a>` : `<a href="#" data-hist="${esc(x.rec)}">History</a>`}
-    ${x.ack ? '' : `<button data-ack="${esc(x.id)}" style="margin-left:.5em">Acknowledge</button>`}</div></div>`).join('');
+  const groups = alertGroups(), ruleName = k => (AL_RULES.find(r => r[0] === k) || [0, k])[1];
+  const rows = groups.slice(0, 120).map(a => {
+    const x = a[0], cls = a.reduce((c, y) => RANK(y.cls) > RANK(c) ? y.cls : c, x.cls), n = a.reduce((k, y) => k + (y.n || 1), 0);
+    const texts = [...new Set(a.map(y => y.text))].slice(0, 3);
+    return `<div class="k-rep"><b class="pc-${cls || 'na'}" style="color:var(--pi)">● ${esc(x.name)}</b>
+    <span class="k-note">${esc(when(x.t))} · ${esc([...new Set(a.map(y => ruleName(y.rule)))].join(', '))}${n > 1 ? ` · ${n} alerts` : ''}</span>
+    <div>${texts.map(esc).join('<br>')}</div>
+    <div>${EVENTS.some(e => e.id === x.eid) ? `<a href="#" data-go="${esc(x.eid)}">Open event</a>` : `<a href="#" data-hist="${esc(x.rec)}">History</a>`}
+    <button data-ackn="${esc(x.name)}" style="margin-left:.5em">Acknowledge</button></div></div>`;
+  }).join('');
   const quiet = quietNow(AL.quietOn, AL.quietFrom, AL.quietTo);
-  openModal(`CAT alerts${un ? ' (' + un + ' new)' : ''}`, `<p class="k-note">${AL.enabled ? 'Alerts are on.' : '<b>Alerts are off.</b>'} ${quiet ? 'Quiet hours now: alerts are recorded silently.' : ''}
+  openModal(`CAT alerts${groups.length ? ' (' + groups.length + ')' : ''}`, `<p class="k-note">${AL.enabled ? 'Alerts are on.' : '<b>Alerts are off.</b>'} ${quiet ? 'Quiet hours now: alerts are recorded silently.' : ''}
     Alerts are checked each time data refreshes while this page is open. They are not delivered when the app or browser is closed.
-    Acknowledged alerts clear from this list after 24 hours and stay in each event's history.
+    Alerts for the same storm are combined into one row. Acknowledged alerts leave this list and stay in each event's history.
     <b>CAT alerts supplement, and do not replace, official emergency warnings.</b></p>
-    <div class="k-exp"><button id="kAckAll" ${un ? '' : 'disabled'}>Acknowledge all</button><button id="kAlCfg">Alert settings</button></div>
-    ${rows || '<p class="k-empty">No CAT alerts yet.</p>'}`);
-  $('#kAckAll').addEventListener('click', () => { const now = Date.now(); for (const x of getLog()) if (!!x.demo === !!C.demo) ackAlert(x, now); saveLog(); renderBadges(); render(); openAlerts(); });
+    <div class="k-exp"><button id="kAckAll" ${groups.length ? '' : 'disabled'}>Acknowledge all</button><button id="kAlCfg">Alert settings</button></div>
+    ${rows || '<p class="k-empty">No alerts waiting. Past alerts are in each event\'s history.</p>'}`);
+  const done = () => { pruneLog(Date.now()); saveLog(); renderBadges(); render(); openAlerts(); };
+  $('#kAckAll').addEventListener('click', () => { const now = Date.now(); for (const x of getLog()) if (!!x.demo === !!C.demo) ackAlert(x, now); done(); });
   $('#kAlCfg').addEventListener('click', openAlertSettings);
-  $$('#kMBody [data-ack]').forEach(b => b.addEventListener('click', () => { const x = getLog().find(y => y.id === b.dataset.ack); if (x) ackAlert(x); saveLog(); renderBadges(); render(); openAlerts(); }));
+  $$('#kMBody [data-ackn]').forEach(b => b.addEventListener('click', () => { const now = Date.now();
+    for (const x of getLog()) if (x.name === b.dataset.ackn && !!x.demo === !!C.demo) ackAlert(x, now); done(); }));
   $$('#kMBody [data-go]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); closeModal(); select(a.dataset.go, true); }));
   $$('#kMBody [data-hist]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); openHistRecord(a.dataset.hist); }));
 }
@@ -3521,7 +3537,7 @@ function renderBadges(){
   const ch = computeChanges(), n = ch ? ch.events : 0;
   const b = $('#kChanges'); if (b){ b.classList.toggle('hot', n > 0); $('.bdg', b).textContent = n ? String(n) : ''; $('.bdg', b).hidden = !n;
     b.setAttribute('aria-label', `What's Changed: ${n} event${n === 1 ? '' : 's'} with new developments`); }
-  const un = getLog().filter(x => !x.ack && !!x.demo === !!C.demo).length, a = $('#kAlerts');
+  const un = alertGroups().length, a = $('#kAlerts');
   if (a){ a.classList.toggle('hot', un > 0); $('.bdg', a).textContent = un ? String(un) : ''; $('.bdg', a).hidden = !un; a.setAttribute('aria-label', `CAT alerts: ${un} not acknowledged`); }
 }
 
@@ -4075,6 +4091,7 @@ function show(){
   startTimers(); refreshAll(true); rebuild(); render();
 }
 function hide(){
+  pendingShow = false;   // 3.2.3: Weather Wall chosen before the map finished starting: don't bring CAT back when it does
   if (!CAT.active) return;
   const m = W.map;
   if (m) catView = {c:m.getCenter(), z:m.getZoom()}; store.set('cat.view', catView);
