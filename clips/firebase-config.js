@@ -19,4 +19,4 @@ export const appCheckSiteKey = "6Lf_XUAuAAAAAHouv3ksbvrJkg0wZp36CUbFnUMc";
 
 // Google Apps Script /exec URL for free owner upload-email alerts.
 // Keep blank until the new Apps Script web app is deployed.
-export const uploadNotificationUrl = "";
+export const uploadNotificationUrl = "https://script.google.com/macros/s/AKfycbw_HvvH6SqcDu6p8Id1koxxEAAKIkKgnBsf3qTjQFjS8_pfBPoBeQEVGZCjmOZi5kLR/exec";
