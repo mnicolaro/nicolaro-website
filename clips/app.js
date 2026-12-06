@@ -1,4 +1,4 @@
-import { firebaseConfig, ownerUid } from "./firebase-config.js";
+import { firebaseConfig, ownerUid, appCheckSiteKey } from "./firebase-config.js";
 const el = id => document.getElementById(id);
 const names = [
 "Ride Out with the 310 Doyle Gang","The Stagecoach Breakdown","High Noon at the Espresso Saloon",
@@ -51,6 +51,15 @@ if(backendReady){
     ]);
     const authApi=await import("https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js");
     const application=api.initializeApp(firebaseConfig);
+    // Initialize App Check before connecting Firestore or Storage.
+    // Enforcement remains OFF in Firebase until metrics and real visitors are tested.
+    if(appCheckSiteKey){
+      const appCheckApi=await import("https://www.gstatic.com/firebasejs/12.6.0/firebase-app-check.js");
+      appCheckApi.initializeAppCheck(application,{
+        provider:new appCheckApi.ReCaptchaEnterpriseProvider(appCheckSiteKey),
+        isTokenAutoRefreshEnabled:true
+      });
+    }
     auth=authApi.getAuth(application);db=fs.getFirestore(application);storage=store.getStorage(application);
     if(configured){
       el("setup-notice").textContent="Private clip storage is connected. Complete your information, arrange your clips and submit.";
