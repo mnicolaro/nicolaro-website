@@ -156,20 +156,37 @@ el("upload-form").addEventListener("submit",async(event)=>{
     // Only notify after all video objects AND their Firestore clip records exist.
     // Email is best-effort and never changes the success state of the upload.
     if (uploadNotificationUrl && /^https:\/\/script\.google\.com\/macros\/s\//.test(uploadNotificationUrl)) {
-      const notice = new URLSearchParams({
+      // Traditional form POST avoids cross-origin fetch restrictions with
+      // Google Apps Script. The iframe keeps the visitor on this page.
+      // Submission is fire-and-forget: the browser cannot verify email delivery.
+      const frame=document.createElement("iframe");
+      frame.name="doyle-email-"+submissionRef.id;
+      frame.title="Upload email notification response";
+      frame.style.display="none";
+      const form=document.createElement("form");
+      form.action=uploadNotificationUrl;
+      form.method="POST";
+      form.target=frame.name;
+      form.style.display="none";
+      const fields={
         purpose:"clip_upload_notice",
         actor_name:name,
         scene:String(scene),
         clip_count:String(selected.length),
         submission_id:submissionRef.id,
         company_website:""
-      });
-      fetch(uploadNotificationUrl,{
-        method:"POST",
-        mode:"no-cors",
-        body:notice,
-        keepalive:true
-      }).catch(error=>console.warn("Upload email request could not be sent:",error));
+      };
+      for(const [key,value] of Object.entries(fields)){
+        const input=document.createElement("input");
+        input.type="hidden";
+        input.name=key;
+        input.value=value;
+        form.append(input);
+      }
+      document.body.append(frame,form);
+      form.submit();
+      // Keep target alive for cross-origin navigation before removing it.
+      setTimeout(()=>{form.remove();frame.remove();},120000);
     }
     status(`Success! All ${selected.length} clips have been submitted in your chosen order. Thank you, ${name}!`);
     selected.forEach(x=>URL.revokeObjectURL(x.preview));selected=[];render();el("video-files").value="";el("progress").value=100;
