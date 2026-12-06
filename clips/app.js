@@ -190,11 +190,13 @@ async function refreshOwner(){
         if(confirmation!=="DELETE")return;
         deleteButton.disabled=true;
         deleteButton.textContent="Deleting…";
-        let deleted=0;
+        deleteError.textContent="";
+        let deleted=0,step="starting deletion";
         try{
           for(const clip of files.docs){
             const item=clip.data();
             if(item.path){
+              step="deleting video from Storage";
               try{
                 await store.deleteObject(store.ref(storage,item.path));
               }catch(error){
@@ -203,21 +205,27 @@ async function refreshOwner(){
                 if(error.code!=="storage/object-not-found")throw error;
               }
             }
+            step="deleting clip record from Firestore";
             await fs.deleteDoc(clip.ref);
             deleted++;
             el("owner-status").textContent=`Deleting ${deleted} of ${files.size} clips from ${data.name}…`;
           }
+          step="deleting submission record from Firestore";
           await fs.deleteDoc(submissionDoc.ref);
           el("owner-status").textContent=`Submission for ${data.name} deleted from Storage and Firestore.`;
           await refreshOwner();
         }catch(error){
           deleteButton.disabled=false;
           deleteButton.textContent="Retry deletion";
-          el("owner-status").textContent=
-            `Deletion stopped after ${deleted} clip(s): ${error.message}. The remaining files have not been removed. If this is a permission-denied error, publish the updated Storage and Firestore rules first.`;
+          const message=`Deletion failed while ${step}. Error: ${error.code||"unknown"} — ${error.message}. ${deleted} of ${files.size} clip records deleted.`;
+          deleteError.textContent=message;
+          el("owner-status").textContent=message;
         }
       });
-      box.append(deleteButton);
+      const deleteError=document.createElement("p");
+      deleteError.className="delete-error";
+      deleteError.setAttribute("role","alert");
+      box.append(deleteButton,deleteError);
       for(const clip of files.docs){
         clipsTotal++;const item=clip.data();if(item.downloadedAt)downloaded++;
         const row=document.createElement("div");row.className="owner-file";
