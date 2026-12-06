@@ -18,5 +18,5 @@ export const ownerUid = "eiSGl8yBhFZiyArQ3ZTmVv8Ab8C2";
 export const appCheckSiteKey = "6Lf_XUAuAAAAAHouv3ksbvrJkg0wZp36CUbFnUMc";
 
 // Google Apps Script /exec URL for free owner upload-email alerts.
-// Keep blank until the new Apps Script web app is deployed.
-export const uploadNotificationUrl = "https://script.google.com/macros/s/AKfycbw_HvvH6SqcDu6p8Id1koxxEAAKIkKgnBsf3qTjQFjS8_pfBPoBeQEVGZCjmOZi5kLR/exec";
+// Reuses the existing Christmas RSVP / script-download deployment.
+export const uploadNotificationUrl = "https://script.google.com/macros/s/AKfycbx4KhMeanpM5ycrFAsWa2eGNjVFX5SBm0k17e-iuSHe2Sd5azSZ2G5VWx7l5K_TUjBc/exec";
