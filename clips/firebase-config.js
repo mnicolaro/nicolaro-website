@@ -16,3 +16,7 @@ export const ownerUid = "eiSGl8yBhFZiyArQ3ZTmVv8Ab8C2";
 
 // Public reCAPTCHA Enterprise site key, registered with Firebase App Check.
 export const appCheckSiteKey = "6Lf_XUAuAAAAAHouv3ksbvrJkg0wZp36CUbFnUMc";
+
+// Google Apps Script /exec URL for free owner upload-email alerts.
+// Keep blank until the new Apps Script web app is deployed.
+export const uploadNotificationUrl = "";
