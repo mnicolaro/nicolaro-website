@@ -38,17 +38,15 @@ el("video-files").addEventListener("change",event=>{
 render();
 const backendReady=!!(firebaseConfig && firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.storageBucket);
 const ownerReady=!!(ownerUid && !ownerUid.includes("REPLACE"));
-// Controlled owner-only test. Family uploads stay disabled until the test passes.
-const uploadsEnabled=false;
+// Family uploading enabled after controlled owner tests and App Check verification.
+// Firebase Storage and Firestore rules remain the source of access control.
+const uploadsEnabled=true;
 const configured=backendReady && ownerReady;
 const isOwnerSignedIn=()=>!!(auth && auth.currentUser && auth.currentUser.uid===ownerUid);
 function syncUploadAccess(){
-  const enabled=configured && (uploadsEnabled || isOwnerSignedIn());
-  el("send").disabled=!enabled || busy;
-  if(enabled && !uploadsEnabled){
-    el("setup-notice").textContent="OWNER TEST MODE — Only the registered owner may test upload. Family submissions are not open yet. Please use a short sample video.";
-  } else if(configured && !uploadsEnabled){
-    el("setup-notice").textContent="Family submissions are closed. Scroll to Owner's download desk and sign in with the registered owner Google account to enable OWNER TEST MODE.";
+  el("send").disabled=!configured || busy;
+  if(configured){
+    el("setup-notice").textContent="🎬 The 310 Doyle Gang editing room is open! Enter your name, choose your scene, arrange your clips in order, and submit them. No Google sign-in is needed for actors.";
   }
 }
 let auth,db,storage,api,store,fs,liveUser=null;
@@ -131,8 +129,8 @@ if(backendReady){
 }
 el("upload-form").addEventListener("submit",async(event)=>{
   event.preventDefault();
-  if(!configured||busy||(!uploadsEnabled&&!isOwnerSignedIn())){
-    status("Only the registered owner can upload during this controlled test.",true);return;
+  if(!configured||!uploadsEnabled||busy){
+    status("Video uploads are currently unavailable.",true);return;
   }
   const name=el("actor-name").value.trim(),scene=Number(el("scene-select").value);
   if(name.length<2||!Number.isInteger(scene)||scene<1||scene>14||!selected.length){status("Enter your name, scene number and at least one clip.",true);return;}
