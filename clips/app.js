@@ -1,4 +1,4 @@
-import { firebaseConfig, ownerUid, appCheckSiteKey, uploadNotificationUrl } from "./firebase-config.js?v=email-alert-20261206";
+import { firebaseConfig, ownerUid, appCheckSiteKey, uploadNotificationUrl } from "./firebase-config.js?v=email-live-20261206b";
 const el = id => document.getElementById(id);
 const names = [
 "Ride Out with the 310 Doyle Gang","The Stagecoach Breakdown","High Noon at the Espresso Saloon",
@@ -155,43 +155,58 @@ el("upload-form").addEventListener("submit",async(event)=>{
     }
     // Only notify after all video objects AND their Firestore clip records exist.
     // Email is best-effort and never changes the success state of the upload.
-    if (uploadNotificationUrl && /^https:\/\/script\.google\.com\/macros\/s\//.test(uploadNotificationUrl)) {
-      // Traditional form POST avoids cross-origin fetch restrictions with
-      // Google Apps Script. The iframe keeps the visitor on this page.
-      // Submission is fire-and-forget: the browser cannot verify email delivery.
-      const frame=document.createElement("iframe");
-      frame.name="doyle-email-"+submissionRef.id;
-      frame.title="Upload email notification response";
-      frame.style.display="none";
-      const form=document.createElement("form");
-      form.action=uploadNotificationUrl;
-      form.method="POST";
-      form.target=frame.name;
-      form.style.display="none";
-      const fields={
-        purpose:"clip_upload_notice",
-        actor_name:name,
-        scene:String(scene),
-        clip_count:String(selected.length),
-        submission_id:submissionRef.id,
-        company_website:""
-      };
-      for(const [key,value] of Object.entries(fields)){
-        const input=document.createElement("input");
-        input.type="hidden";
-        input.name=key;
-        input.value=value;
-        form.append(input);
-      }
-      document.body.append(frame,form);
-      form.submit();
-      // Keep target alive for cross-origin navigation before removing it.
-      setTimeout(()=>{form.remove();frame.remove();},120000);
-    }
+    sendEmailNotice({
+      name,scene,clipCount:selected.length,submissionId:submissionRef.id
+    });
     status(`Success! All ${selected.length} clips have been submitted in your chosen order. Thank you, ${name}!`);
     selected.forEach(x=>URL.revokeObjectURL(x.preview));selected=[];render();el("video-files").value="";el("progress").value=100;
   }catch(error){status("Upload did not finish. "+error.message+" Please contact the organizer before trying again to prevent duplicate clips.",true);}
   finally{busy=false;syncUploadAccess();render();}
+});
+
+// This form intentionally doesn't claim delivery: Apps Script is cross-origin.
+// The owner can trigger a harmless diagnostic without uploading a new video.
+function sendEmailNotice({name,scene,clipCount,submissionId}){
+  if(!uploadNotificationUrl || !/^https:\/\/script\.google\.com\/macros\/s\//.test(uploadNotificationUrl))return false;
+  const frame=document.createElement("iframe");
+  frame.name="doyle-email-"+submissionId;
+  frame.title="Upload email notification response";
+  frame.style.display="none";
+  const form=document.createElement("form");
+  form.action=uploadNotificationUrl;
+  form.method="POST";
+  form.target=frame.name;
+  form.style.display="none";
+  const fields={
+    purpose:"clip_upload_notice",
+    actor_name:name,
+    scene:String(scene),
+    clip_count:String(clipCount),
+    submission_id:submissionId,
+    company_website:""
+  };
+  for(const [key,value] of Object.entries(fields)){
+    const input=document.createElement("input");
+    input.type="hidden";
+    input.name=key;
+    input.value=value;
+    form.append(input);
+  }
+  document.body.append(frame,form);
+  form.submit();
+  setTimeout(()=>{form.remove();frame.remove();},120000);
+  return true;
+}
+el("owner-email-test").addEventListener("click",()=>{
+  if(auth?.currentUser?.uid!==ownerUid){
+    el("owner-status").textContent="Sign in as the owner to test email notifications.";
+    return;
+  }
+  const diagnosticId="EmailTest"+Date.now();
+  const sent=sendEmailNotice({name:"Owner Email Test",scene:1,clipCount:1,submissionId:diagnosticId});
+  el("owner-status").textContent=sent
+    ?"Test email request submitted to Google Apps Script. Check mike@nicolaro.com and Apps Script → Executions; this does not confirm delivery."
+    :"Email notifications are not configured. Refresh the website and retry.";
 });
 async function ownerView(){
   if(!auth.currentUser||auth.currentUser.uid!==ownerUid)return;
