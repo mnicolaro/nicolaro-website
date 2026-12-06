@@ -74,8 +74,11 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
 .clip-deadline{max-width:700px;margin:26px auto;padding:24px 15px;border:4px double #813b20;background:#fff0bd;color:#622a19;box-shadow:0 6px 0 #8a4c25;display:grid;gap:10px;text-align:center}.clip-deadline-kicker{letter-spacing:.12em;text-transform:uppercase;font:bold .88rem Georgia,serif}.clip-deadline strong{font:bold clamp(1.35rem,3.5vw,2.35rem) Georgia,serif;line-height:1.2}.clip-deadline span:last-child{font-size:1.02rem}.clip-upload-link{border-bottom:3px double #87542e;margin:25px auto 8px;padding-bottom:25px}.clip-upload-link>.button{max-width:440px;display:inline-flex}.clip-upload-link p{font-size:1.04rem}
 
 /* Expandable Wanted Posters sidebar for future family characters. */
-.bulletin-wanted-layout{display:grid;grid-template-columns:minmax(0,1fr) 230px;align-items:start;gap:18px;margin:20px auto 35px}
-.bulletin-wanted-layout .bulletin-board#signup{margin:0;min-width:0}
+.bulletin-wanted-layout{display:grid;grid-template-columns:minmax(165px,1fr) minmax(0,1064px) minmax(165px,1fr);align-items:start;gap:18px;margin:20px auto 35px;width:min(calc(100vw - 36px),1640px);position:relative;left:50%;transform:translateX(-50%)}
+.bulletin-wanted-layout .bulletin-board#signup{margin:0;min-width:0;grid-column:2}
+.wanted-sidebar--left{grid-column:1;grid-row:1}
+.wanted-sidebar--right{grid-column:3;grid-row:1}
+.wanted-placeholder{font:700 1.03rem/1.5 Georgia,serif;color:#fff0ce;border:3px dashed #dbad75;border-radius:5px;padding:20px 10px;background:#38241852}
 .wanted-sidebar{position:relative;padding:14px 10px 22px;border:7px ridge #80522d;border-radius:9px;background:repeating-linear-gradient(0deg,#694226 0px,#a26b3c 6px,#84522b 65px,#4c2917 69px);box-shadow:0 12px 23px #39241f45;text-align:center}
 .wanted-sidebar h2{font:bold 1.3rem Georgia,serif;color:#fff0cb;text-shadow:1px 2px #2d180c;margin:3px 0 12px}
 .wanted-gallery{display:grid;gap:16px}
@@ -85,7 +88,7 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
 .wanted-fallback{border:5px double #6f3f18;background:#ead2a0;min-height:260px;display:flex;flex-direction:column;gap:10px;justify-content:center;padding:15px 5px;font-family:Georgia,serif}
 .wanted-fallback strong{font-size:2.1rem;line-height:1}.wanted-fallback b{font-size:1.4rem}.wanted-fallback em{font-style:normal;font-weight:bold}
 .wanted-sidebar .wanted-caption{font-size:.85rem;color:#fff1d6;margin:12px 2px 0}
-@media(max-width:920px){.bulletin-wanted-layout{grid-template-columns:minmax(0,1fr)}.wanted-gallery{grid-template-columns:repeat(auto-fit,minmax(175px,220px));justify-content:center}.wanted-sidebar{padding:15px}}
+@media(max-width:1450px){.bulletin-wanted-layout{width:100%;left:auto;transform:none;grid-template-columns:minmax(0,1fr);max-width:1064px}.bulletin-wanted-layout .bulletin-board#signup{grid-column:1;grid-row:1}.wanted-sidebar--left{display:none}.wanted-sidebar--right{grid-column:1;grid-row:2}.wanted-gallery{grid-template-columns:repeat(auto-fit,minmax(175px,220px));justify-content:center}.wanted-sidebar{padding:15px}}
 @media(max-width:520px){.wanted-gallery{grid-template-columns:minmax(0,260px)}}
 </style>
 </head>
@@ -122,6 +125,10 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
 </section>
 
 <div class="bulletin-wanted-layout">
+<aside class="wanted-sidebar wanted-sidebar--left" aria-label="Future wanted posters">
+<h2>★ Wanted Posters ★</h2>
+<div class="wanted-gallery"><div class="wanted-placeholder">MORE OUTLAWS<br>COMING SOON!</div></div>
+</aside>
 <section class="bulletin-board" id="signup" aria-labelledby="sign-title">
 <article class="western-notice">
 <div class="notice-star" aria-hidden="true">★ &nbsp; ★ &nbsp; ★</div>
@@ -181,7 +188,7 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
 <div class="notice-signature">— The 310 Doyle Gang</div>
 </article>
 </section>
-<aside class="wanted-sidebar" aria-labelledby="wanted-sidebar-title">
+<aside class="wanted-sidebar wanted-sidebar--right" aria-labelledby="wanted-sidebar-title">
 <h2 id="wanted-sidebar-title">★ Wanted Posters ★</h2>
 <div class="wanted-gallery">
 <a class="wanted-tile" href="wanted-posters/calamity-connie.webp" target="_blank" rel="noopener" aria-label="View Calamity Connie wanted poster">
