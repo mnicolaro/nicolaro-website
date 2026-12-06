@@ -38,9 +38,17 @@ el("video-files").addEventListener("change",event=>{
 render();
 const backendReady=!!(firebaseConfig && firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.storageBucket);
 const ownerReady=!!(ownerUid && !ownerUid.includes("REPLACE"));
-// Uploads stay disabled until both Firebase security rule sets are published and verified.
+// Controlled owner-only test. Family uploads stay disabled until the test passes.
 const uploadsEnabled=false;
-const configured=backendReady && ownerReady && uploadsEnabled;
+const configured=backendReady && ownerReady;
+const isOwnerSignedIn=()=>!!(auth && auth.currentUser && auth.currentUser.uid===ownerUid);
+function syncUploadAccess(){
+  const enabled=configured && (uploadsEnabled || isOwnerSignedIn());
+  el("send").disabled=!enabled || busy;
+  if(enabled && !uploadsEnabled){
+    el("setup-notice").textContent="OWNER TEST MODE — Only the registered owner may test upload. Family submissions are not open yet. Please use a short sample video.";
+  }
+}
 let auth,db,storage,api,store,fs,liveUser=null;
 if(backendReady){
   try {
@@ -61,17 +69,17 @@ if(backendReady){
       });
     }
     auth=authApi.getAuth(application);db=fs.getFirestore(application);storage=store.getStorage(application);
-    if(configured){
+    if(configured && uploadsEnabled){
       el("setup-notice").textContent="Private clip storage is connected. Complete your information, arrange your clips and submit.";
-      el("send").disabled=false;
     } else if(ownerReady) {
-      el("setup-notice").textContent="Your owner account is registered. Uploads remain disabled until the private Storage and Firestore security rules are published and tested.";
+      el("setup-notice").textContent="Family uploads are paused. Sign in as the owner below to run a controlled test with a small video.";
     } else {
       el("setup-notice").textContent="Firebase is connected. Uploads stay closed until the owner's account and private security rules are configured. Please keep your recordings safe.";
       el("owner-login").textContent="Register owner Google sign-in";
     }
     authApi.onAuthStateChanged(auth,user=>{
       liveUser=user;
+      syncUploadAccess();
       if(user?.uid===ownerUid && configured)ownerView();
     });
     el("owner-login").addEventListener("click",async()=>{
@@ -89,6 +97,7 @@ if(backendReady){
           el("owner-status").textContent="This Google account is not the designated owner. No video submissions are accessible.";
           return;
         }
+        syncUploadAccess();
         if(configured) await ownerView();
         else { el("owner-tools").classList.remove("hidden"); el("owner-refresh").disabled=true; el("owner-status").textContent="Owner account verified. We are finishing the secure storage setup before opening downloads."; }
       }catch(e){
@@ -110,13 +119,16 @@ if(backendReady){
   el("owner-login").disabled=true;
 }
 el("upload-form").addEventListener("submit",async(event)=>{
-  event.preventDefault();if(!configured||busy){status("Uploads are not yet available.",true);return;}
+  event.preventDefault();
+  if(!configured||busy||(!uploadsEnabled&&!isOwnerSignedIn())){
+    status("Only the registered owner can upload during this controlled test.",true);return;
+  }
   const name=el("actor-name").value.trim(),scene=Number(el("scene-select").value);
   if(name.length<2||!Number.isInteger(scene)||scene<1||scene>14||!selected.length){status("Enter your name, scene number and at least one clip.",true);return;}
   busy=true;el("send").disabled=true;el("progress").classList.remove("hidden");render();
   try {
     const authApi=await import("https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js");
-    if(!auth.currentUser)await authApi.signInAnonymously(auth);
+    if(!auth.currentUser && uploadsEnabled)await authApi.signInAnonymously(auth);
     if(!auth.currentUser)throw Error("Could not establish a secure upload session.");
     const uid=auth.currentUser.uid;
     const submissionRef=fs.doc(fs.collection(db,"submissions"));
@@ -135,7 +147,7 @@ el("upload-form").addEventListener("submit",async(event)=>{
     status(`Success! All ${selected.length} clips have been submitted in your chosen order. Thank you, ${name}!`);
     selected.forEach(x=>URL.revokeObjectURL(x.preview));selected=[];render();el("video-files").value="";el("progress").value=100;
   }catch(error){status("Upload did not finish. "+error.message+" Please contact the organizer before trying again to prevent duplicate clips.",true);}
-  finally{busy=false;el("send").disabled=false;render();}
+  finally{busy=false;syncUploadAccess();render();}
 });
 async function ownerView(){
   if(!auth.currentUser||auth.currentUser.uid!==ownerUid)return;
