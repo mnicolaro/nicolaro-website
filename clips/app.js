@@ -1,4 +1,4 @@
-import { firebaseConfig, ownerUid, appCheckSiteKey } from "./firebase-config.js";
+import { firebaseConfig, ownerUid, appCheckSiteKey } from "./firebase-config.js?v=owner-test-20261206b";
 const el = id => document.getElementById(id);
 const names = [
 "Ride Out with the 310 Doyle Gang","The Stagecoach Breakdown","High Noon at the Espresso Saloon",
@@ -47,6 +47,8 @@ function syncUploadAccess(){
   el("send").disabled=!enabled || busy;
   if(enabled && !uploadsEnabled){
     el("setup-notice").textContent="OWNER TEST MODE — Only the registered owner may test upload. Family submissions are not open yet. Please use a short sample video.";
+  } else if(configured && !uploadsEnabled){
+    el("setup-notice").textContent="Family submissions are closed. Scroll to Owner's download desk and sign in with the registered owner Google account to enable OWNER TEST MODE.";
   }
 }
 let auth,db,storage,api,store,fs,liveUser=null;
@@ -80,7 +82,16 @@ if(backendReady){
     authApi.onAuthStateChanged(auth,user=>{
       liveUser=user;
       syncUploadAccess();
-      if(user?.uid===ownerUid && configured)ownerView();
+      if(user?.uid===ownerUid && configured) {
+        el("owner-login").textContent="Owner signed in ✓";
+        ownerView();
+      } else {
+        el("owner-login").textContent="Owner sign-in";
+        if(user) {
+          el("owner-tools").classList.remove("hidden");
+          el("owner-status").textContent="A Google account is signed in, but its Firebase UID does not match the registered owner. Please use the same account you used for owner registration.";
+        }
+      }
     });
     el("owner-login").addEventListener("click",async()=>{
       try{
