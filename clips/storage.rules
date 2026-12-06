@@ -15,7 +15,9 @@ service firebase.storage {
         && request.resource.size <= 314572800
         && request.resource.contentType.matches('video/.*');
       allow get: if isOwner() || (request.auth != null && request.auth.uid == uploaderUid);
-      allow list, update, delete: if false;
+      allow list, update: if false;
+      // Only the authorized owner may permanently delete video objects.
+      allow delete: if isOwner();
     }
   }
 }
