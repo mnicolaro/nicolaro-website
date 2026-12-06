@@ -185,18 +185,37 @@ async function refreshOwner(){
         details.append(label,state);
         const button=document.createElement("button");button.type="button";button.className="secondary";button.textContent=item.downloadedAt?"Download again":"Download clip";
         button.addEventListener("click",async()=>{
-          button.disabled=true;button.textContent="Preparing download…";
+          if(button.disabled)return;
+          button.disabled=true;
+          button.textContent="Downloading clip…";
+          el("owner-status").textContent="Retrieving the video from private Firebase Storage. The download has not been marked as completed.";
           try{
-            // getBlob reads with Firebase authentication. Storage bucket CORS must allow site origin.
-            const blob=await store.getBlob(store.ref(storage,item.path));
-            const url=URL.createObjectURL(blob),anchor=document.createElement("a");
-            anchor.href=url;anchor.download=`Scene-${data.scene}-${String(item.order).padStart(2,"0")}-${item.name.replace(/[^a-zA-Z0-9._-]/g,"_")}`;
+            // Keep the file private: fetch using Firebase Authentication and Storage Rules.
+            // Direct browser reads require bucket CORS for https://www.nicolaro.com.
+            const downloadTask=store.getBlob(store.ref(storage,item.path));
+            let timer;
+            const deadline=new Promise((_,reject)=>{
+              timer=setTimeout(()=>reject(new Error("The download request timed out. The Storage bucket may need its CORS policy configured for www.nicolaro.com.")),90000);
+            });
+            let blob;
+            try { blob=await Promise.race([downloadTask,deadline]); }
+            finally { clearTimeout(timer); }
+            const url=URL.createObjectURL(blob);
+            const anchor=document.createElement("a");
+            anchor.href=url;
+            anchor.download=`Scene-${data.scene}-${String(item.order).padStart(2,"0")}-${item.name.replace(/[^a-zA-Z0-9._-]/g,"_")}`;
             document.body.append(anchor);anchor.click();anchor.remove();
             setTimeout(()=>URL.revokeObjectURL(url),60000);
+            // This marks browser-initiated saving, not a verified Finder/Downloads file.
             if(!item.downloadedAt)await fs.updateDoc(clip.ref,{downloadedAt:fs.serverTimestamp()});
-            state.textContent="✓ Download recorded";state.className="downloaded";button.textContent="Download again";
-          }catch(e){button.textContent="Retry download";alert("Download failed: "+e.message);}
-          finally{button.disabled=false;}
+            state.textContent="✓ Download recorded";
+            state.className="downloaded";
+            button.textContent="Download again";
+            el("owner-status").textContent="The browser started saving the video. Check your Downloads folder.";
+          }catch(e){
+            button.textContent="Retry download";
+            el("owner-status").textContent="Download failed: "+e.message+" The clip remains stored privately in Firebase; it has not been marked downloaded.";
+          }finally{button.disabled=false;}
         });
         row.append(details,button);box.append(row);
       }
