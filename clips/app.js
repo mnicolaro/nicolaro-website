@@ -175,6 +175,49 @@ async function refreshOwner(){
       const data=submissionDoc.data(),files=await fs.getDocs(fs.query(fs.collection(submissionDoc.ref,"clips"),fs.orderBy("order")));
       const box=document.createElement("article");box.className="owner-row";
       const title=document.createElement("h3");title.textContent=`Scene ${data.scene} — ${data.name}`;box.append(title);
+      // Explicit, owner-only destructive action. Deletes Storage objects first,
+      // then clip records, and finally the parent submission record.
+      const deleteButton=document.createElement("button");
+      deleteButton.type="button";
+      deleteButton.className="secondary delete-submission";
+      deleteButton.textContent="Delete submission";
+      deleteButton.title="Permanently remove this submission and all of its uploaded videos";
+      deleteButton.addEventListener("click",async()=>{
+        if(!auth.currentUser || auth.currentUser.uid!==ownerUid)return;
+        const confirmation=window.prompt(
+          `Permanently delete Scene ${data.scene} — ${data.name} and all ${files.size} clip(s)? This cannot be undone. Type DELETE to confirm:`
+        );
+        if(confirmation!=="DELETE")return;
+        deleteButton.disabled=true;
+        deleteButton.textContent="Deleting…";
+        let deleted=0;
+        try{
+          for(const clip of files.docs){
+            const item=clip.data();
+            if(item.path){
+              try{
+                await store.deleteObject(store.ref(storage,item.path));
+              }catch(error){
+                // Storage may already have been cleaned manually. In that
+                // case we can safely remove the stale Firestore metadata.
+                if(error.code!=="storage/object-not-found")throw error;
+              }
+            }
+            await fs.deleteDoc(clip.ref);
+            deleted++;
+            el("owner-status").textContent=`Deleting ${deleted} of ${files.size} clips from ${data.name}…`;
+          }
+          await fs.deleteDoc(submissionDoc.ref);
+          el("owner-status").textContent=`Submission for ${data.name} deleted from Storage and Firestore.`;
+          await refreshOwner();
+        }catch(error){
+          deleteButton.disabled=false;
+          deleteButton.textContent="Retry deletion";
+          el("owner-status").textContent=
+            `Deletion stopped after ${deleted} clip(s): ${error.message}. The remaining files have not been removed. If this is a permission-denied error, publish the updated Storage and Firestore rules first.`;
+        }
+      });
+      box.append(deleteButton);
       for(const clip of files.docs){
         clipsTotal++;const item=clip.data();if(item.downloadedAt)downloaded++;
         const row=document.createElement("div");row.className="owner-file";
