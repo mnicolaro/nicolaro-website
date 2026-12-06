@@ -13,3 +13,6 @@ export const firebaseConfig = {
 // Until the owner Google account is registered, video uploads remain disabled.
 // This UID must match the secure Firestore and Storage rules.
 export const ownerUid = "eiSGl8yBhFZiyArQ3ZTmVv8Ab8C2";
+
+// Public reCAPTCHA Enterprise site key, registered with Firebase App Check.
+export const appCheckSiteKey = "6Lf_XUAuAAAAAHouv3ksbvrJkg0wZp36CUbFnUMc";
