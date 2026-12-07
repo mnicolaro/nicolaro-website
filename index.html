@@ -90,6 +90,16 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
 .wanted-sidebar .wanted-caption{font-size:.85rem;color:#fff1d6;margin:12px 2px 0}
 @media(max-width:1450px){.bulletin-wanted-layout{width:100%;left:auto;transform:none;grid-template-columns:minmax(0,1fr);max-width:1064px}.bulletin-wanted-layout .bulletin-board#signup{grid-column:1;grid-row:1}.wanted-sidebar--left{display:none}.wanted-sidebar--right{grid-column:1;grid-row:2}.wanted-gallery{grid-template-columns:repeat(auto-fit,minmax(175px,220px));justify-content:center}.wanted-sidebar{padding:15px}}
 @media(max-width:520px){.wanted-gallery{grid-template-columns:minmax(0,260px)}}
+
+.scene-schedule li{padding:0}
+.scene-download{display:flex;align-items:flex-start;gap:10px;width:100%;height:100%;padding:12px 10px;border:0;background:transparent;text-align:left;color:inherit;cursor:pointer;font:inherit;border-radius:8px}
+.scene-download .scene-info{flex:1;min-width:0}
+.scene-download-icon{font-size:1.25rem;color:#823d24;flex:none;font-weight:900;line-height:31px}
+.scene-download:hover{background:#f5dca4}
+.scene-download:focus-visible{outline:3px solid #357da3;outline-offset:2px}
+.scene-download:disabled{cursor:wait;opacity:.65}
+.scene-download-help{font-weight:700;color:#683019;margin-bottom:8px}
+#scene-download-status:not(:empty){background:#fff3d4;border:1px solid #b68d4b;padding:7px 12px;border-radius:7px}
 </style>
 </head>
 <body>
@@ -146,21 +156,23 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
 </ul>
 <h3 class="notice-subhead">📜 Scene schedule &amp; assignments</h3>
 <p class="notice-caption">Scenes are listed in movie order—not as filming dates. Check the 14-page packet for the complete dialogue and setup for your scene.</p>
+<p class="notice-caption scene-download-help">📜 Tap or click a scene below to download only that scene's PDF packet.</p>
+<p id="scene-download-status" class="notice-caption" role="status" aria-live="polite"></p>
 <ol class="scene-schedule">
-<li><span class="scene-number">01</span><span><strong>Ride Out with the 310 Doyle Gang</strong><small>Cuzzola / Riccie (June)</small></span></li>
-<li><span class="scene-number">02</span><span><strong>The Stagecoach Breakdown</strong><small>Frank &amp; Liz</small></span></li>
-<li><span class="scene-number">03</span><span><strong>High Noon at the Espresso Saloon</strong><small>Mike, Lucy, Kim &amp; Paul; Alex &amp; Samantha; Michael &amp; Yenny</small></span></li>
-<li><span class="scene-number">04</span><span><strong>The Great Reindeer Rustle</strong><small>The Vigliotti Family (Angie &amp; Aaron, with Arlo)</small></span></li>
-<li><span class="scene-number">05</span><span><strong>The Best Man’s Campfire Toast</strong><small>Courtney, Nico &amp; Vincent</small></span></li>
-<li><span class="scene-number">06</span><span><strong>The Telegraph of Doom (Airport Delays)</strong><small>Cuzzola / Laudati (Anthony Jr &amp; Corrine)</small></span></li>
-<li><span class="scene-number">07</span><span><strong>The Customs &amp; Passport Check</strong><small>Aunt Lucy, Aunt Connie &amp; Joey</small></span></li>
-<li><span class="scene-number">08</span><span><strong>Border Patrol &amp; Lost Luggage</strong><small>Gianna &amp; Tommy</small></span></li>
-<li><span class="scene-number">09</span><span><strong>The Olive Oil &amp; Vino Saloon</strong><small>Paul, Kellie, Gabby, Will, Margo &amp; Willow</small></span></li>
-<li><span class="scene-number">10</span><span><strong>The Watering Hole Mirage</strong><small>Uncle Mike &amp; Little Michael</small></span></li>
-<li><span class="scene-number">11</span><span><strong>Tuxedos in the Swimming Hole</strong><small>Jonathan &amp; Veronica (and children)</small></span></li>
-<li><span class="scene-number">12</span><span><strong>The Midnight Sleigh Fix</strong><small>Anthony &amp; Lisa</small></span></li>
-<li><span class="scene-number">13</span><span><strong>The Final Ambush (Gift Wrap Chaos)</strong><small>George &amp; Wanda</small></span></li>
-<li><span class="scene-number">14</span><span><strong>Christmas Eve with the 310 Doyle Gang</strong><small>Krysta &amp; Spencer</small></span></li>
+<li><button type="button" class="scene-download" data-scene="1" aria-label="Download Scene 1 PDF packet"><span class="scene-number">01</span><span class="scene-info"><strong>Ride Out with the 310 Doyle Gang</strong><small>Cuzzola / Riccie (June)</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
+<li><button type="button" class="scene-download" data-scene="2" aria-label="Download Scene 2 PDF packet"><span class="scene-number">02</span><span class="scene-info"><strong>The Stagecoach Breakdown</strong><small>Frank &amp; Liz</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
+<li><button type="button" class="scene-download" data-scene="3" aria-label="Download Scene 3 PDF packet"><span class="scene-number">03</span><span class="scene-info"><strong>High Noon at the Espresso Saloon</strong><small>Mike, Lucy, Kim &amp; Paul; Alex &amp; Samantha; Michael &amp; Yenny</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
+<li><button type="button" class="scene-download" data-scene="4" aria-label="Download Scene 4 PDF packet"><span class="scene-number">04</span><span class="scene-info"><strong>The Great Reindeer Rustle</strong><small>The Vigliotti Family (Angie &amp; Aaron, with Arlo)</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
+<li><button type="button" class="scene-download" data-scene="5" aria-label="Download Scene 5 PDF packet"><span class="scene-number">05</span><span class="scene-info"><strong>The Best Man’s Campfire Toast</strong><small>Courtney, Nico &amp; Vincent</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
+<li><button type="button" class="scene-download" data-scene="6" aria-label="Download Scene 6 PDF packet"><span class="scene-number">06</span><span class="scene-info"><strong>The Telegraph of Doom (Airport Delays)</strong><small>Cuzzola / Laudati (Anthony Jr &amp; Corrine)</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
+<li><button type="button" class="scene-download" data-scene="7" aria-label="Download Scene 7 PDF packet"><span class="scene-number">07</span><span class="scene-info"><strong>The Customs &amp; Passport Check</strong><small>Aunt Lucy, Aunt Connie &amp; Joey</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
+<li><button type="button" class="scene-download" data-scene="8" aria-label="Download Scene 8 PDF packet"><span class="scene-number">08</span><span class="scene-info"><strong>Border Patrol &amp; Lost Luggage</strong><small>Gianna &amp; Tommy</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
+<li><button type="button" class="scene-download" data-scene="9" aria-label="Download Scene 9 PDF packet"><span class="scene-number">09</span><span class="scene-info"><strong>The Olive Oil &amp; Vino Saloon</strong><small>Paul, Kellie, Gabby, Will, Margo &amp; Willow</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
+<li><button type="button" class="scene-download" data-scene="10" aria-label="Download Scene 10 PDF packet"><span class="scene-number">10</span><span class="scene-info"><strong>The Watering Hole Mirage</strong><small>Uncle Mike &amp; Little Michael</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
+<li><button type="button" class="scene-download" data-scene="11" aria-label="Download Scene 11 PDF packet"><span class="scene-number">11</span><span class="scene-info"><strong>Tuxedos in the Swimming Hole</strong><small>Jonathan &amp; Veronica (and children)</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
+<li><button type="button" class="scene-download" data-scene="12" aria-label="Download Scene 12 PDF packet"><span class="scene-number">12</span><span class="scene-info"><strong>The Midnight Sleigh Fix</strong><small>Anthony &amp; Lisa</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
+<li><button type="button" class="scene-download" data-scene="13" aria-label="Download Scene 13 PDF packet"><span class="scene-number">13</span><span class="scene-info"><strong>The Final Ambush (Gift Wrap Chaos)</strong><small>George &amp; Wanda</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
+<li><button type="button" class="scene-download" data-scene="14" aria-label="Download Scene 14 PDF packet"><span class="scene-number">14</span><span class="scene-info"><strong>Christmas Eve with the 310 Doyle Gang</strong><small>Krysta &amp; Spencer</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
 </ol>
 <div class="script-signin" id="script-download">
 <h3 class="notice-subhead">📖 Full Christmas script</h3>
@@ -203,4 +215,64 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
 </main>
 <footer>🎄 The 310 Doyle Gang Family Christmas · 2026 🎄<br><small>Made for the family with love, laughter, and a little cowboy chaos.</small></footer>
 
+<script>
+(function(){
+  // Each of the 14 pages is a standalone scene packet in the master PDF.
+  const master="310-Doyle-Gang-Christmas-Trail.pdf";
+  const status=document.getElementById("scene-download-status");
+  let libPromise=null,sourcePromise=null;
+  function loadPdfLib(){
+    if(window.PDFLib)return Promise.resolve(window.PDFLib);
+    if(libPromise)return libPromise;
+    libPromise=new Promise((resolve,reject)=>{
+      const js=document.createElement("script");
+      js.src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js";
+      js.onload=()=>window.PDFLib?resolve(window.PDFLib):reject(new Error("PDF library could not load."));
+      js.onerror=()=>reject(new Error("PDF library could not load. Check your connection."));
+      document.head.appendChild(js);
+    }).catch(e=>{libPromise=null;throw e;});
+    return libPromise;
+  }
+  function getSource(){
+    if(!sourcePromise){
+      sourcePromise=fetch(master).then(r=>{
+        if(!r.ok)throw new Error("Could not retrieve the Christmas script PDF.");
+        return r.arrayBuffer();
+      }).catch(e=>{sourcePromise=null;throw e;});
+    }
+    return sourcePromise;
+  }
+  async function downloadScene(button){
+    if(button.disabled)return;
+    const n=Number(button.dataset.scene);
+    if(!Number.isInteger(n)||n<1||n>14)return;
+    button.disabled=true;
+    status.textContent="Preparing Scene "+n+" PDF…";
+    try{
+      const [PDFLib,bytes]=await Promise.all([loadPdfLib(),getSource()]);
+      const full=await PDFLib.PDFDocument.load(bytes);
+      if(full.getPageCount()!==14)throw new Error("The script packet has changed; please use the full-script download and contact the organizer.");
+      const single=await PDFLib.PDFDocument.create();
+      const [page]=await single.copyPages(full,[n-1]);
+      single.addPage(page);
+      single.setTitle("310 Doyle Gang Christmas — Scene "+n);
+      const output=await single.save();
+      const blob=new Blob([output],{type:"application/pdf"});
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement("a");
+      a.href=url;
+      a.download="310-Doyle-Gang-Scene-"+String(n).padStart(2,"0")+".pdf";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+      status.textContent="Scene "+n+" PDF download started. Check your Downloads folder.";
+    }catch(err){
+      console.error("Scene download failed",err);
+      status.textContent="Scene "+n+" download failed: "+err.message;
+    }finally{button.disabled=false;}
+  }
+  document.querySelectorAll(".scene-download").forEach(b=>b.addEventListener("click",()=>downloadScene(b)));
+})();
+</script>
 </body></html>
