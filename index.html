@@ -100,6 +100,15 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
 .scene-download:disabled{cursor:wait;opacity:.65}
 .scene-download-help{font-weight:700;color:#683019;margin-bottom:8px}
 #scene-download-status:not(:empty){background:#fff3d4;border:1px solid #b68d4b;padding:7px 12px;border-radius:7px}
+
+.scene-name-dialog{border:5px ridge #855329;border-radius:12px;max-width:min(420px,calc(100vw - 28px));width:100%;padding:25px 22px;background:#f4dfb4;color:#452716;box-shadow:0 16px 40px #1d100a80;font-family:Georgia,serif}
+.scene-name-dialog::backdrop{background:#211207b5}
+.scene-name-dialog h3{font-size:1.5rem;margin:0 0 8px}
+.scene-name-dialog p{margin:7px 0 14px}
+.scene-name-dialog label{display:block;font-weight:bold;margin-top:10px}
+.scene-name-dialog input{width:100%;font:inherit;padding:11px;border:2px solid #9b6c38;border-radius:7px;background:#fffaf0;color:#302019}
+.scene-name-dialog .scene-dialog-actions{display:flex;gap:12px;justify-content:flex-end;margin-top:21px;flex-wrap:wrap}
+.scene-name-dialog button{cursor:pointer}
 </style>
 </head>
 <body>
@@ -158,6 +167,29 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
 <p class="notice-caption">Scenes are listed in movie order—not as filming dates. Check the 14-page packet for the complete dialogue and setup for your scene.</p>
 <p class="notice-caption scene-download-help">📜 Tap or click a scene below to download only that scene's PDF packet.</p>
 <p id="scene-download-status" class="notice-caption" role="status" aria-live="polite"></p>
+<dialog id="scene-name-dialog" class="scene-name-dialog" aria-labelledby="scene-dialog-heading">
+<form id="scene-name-form" method="dialog">
+<h3 id="scene-dialog-heading">Scene script download</h3>
+<p id="scene-dialog-caption">Enter your first and last name to download your scene packet. We'll record who requested each scene.</p>
+<label for="scene-first-name">First name</label>
+<input id="scene-first-name" name="first_name" autocomplete="given-name" maxlength="60" required>
+<label for="scene-last-name">Last name</label>
+<input id="scene-last-name" name="last_name" autocomplete="family-name" maxlength="60" required>
+<div class="scene-dialog-actions">
+<button type="button" class="button" id="scene-dialog-cancel">Cancel</button>
+<button type="submit" class="button" id="scene-dialog-download">Download scene PDF</button>
+</div>
+</form>
+</dialog>
+<iframe id="scene-log-target" name="scene-log-target" title="Scene download receipt" hidden style="display:none"></iframe>
+<form id="scene-log-form" action="https://script.google.com/macros/s/AKfycbx4KhMeanpM5ycrFAsWa2eGNjVFX5SBm0k17e-iuSHe2Sd5azSZ2G5VWx7l5K_TUjBc/exec" method="post" target="scene-log-target" hidden>
+<input type="hidden" name="purpose" value="scene_download">
+<input type="hidden" name="first_name" id="log-first">
+<input type="hidden" name="last_name" id="log-last">
+<input type="hidden" name="scene" id="log-scene">
+<input type="hidden" name="scene_title" id="log-title">
+<input type="hidden" name="company_website" value="">
+</form>
 <ol class="scene-schedule">
 <li><button type="button" class="scene-download" data-scene="1" aria-label="Download Scene 1 PDF packet"><span class="scene-number">01</span><span class="scene-info"><strong>Ride Out with the 310 Doyle Gang</strong><small>Cuzzola / Riccie (June)</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
 <li><button type="button" class="scene-download" data-scene="2" aria-label="Download Scene 2 PDF packet"><span class="scene-number">02</span><span class="scene-info"><strong>The Stagecoach Breakdown</strong><small>Frank &amp; Liz</small></span><span class="scene-download-icon" aria-hidden="true">↓</span></button></li>
@@ -242,7 +274,23 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
     }
     return sourcePromise;
   }
-  async function downloadScene(button){
+  const dialog=document.getElementById("scene-name-dialog");
+  const nameForm=document.getElementById("scene-name-form");
+  const firstInput=document.getElementById("scene-first-name");
+  const lastInput=document.getElementById("scene-last-name");
+  let chosenButton=null;
+  document.getElementById("scene-dialog-cancel").addEventListener("click",()=>dialog.close());
+  function requestScene(button){
+    chosenButton=button;
+    const n=Number(button.dataset.scene);
+    document.getElementById("scene-dialog-caption").textContent=
+      "Enter your first and last name to download Scene "+n+". We'll record who requested the packet.";
+    firstInput.value=sessionStorage.getItem("doyleSceneFirst")||"";
+    lastInput.value=sessionStorage.getItem("doyleSceneLast")||"";
+    dialog.showModal();
+    (firstInput.value?lastInput:firstInput).focus();
+  }
+  async function downloadScene(button,first,last){
     if(button.disabled)return;
     const n=Number(button.dataset.scene);
     if(!Number.isInteger(n)||n<1||n>14)return;
@@ -251,20 +299,25 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
     try{
       const [PDFLib,bytes]=await Promise.all([loadPdfLib(),getSource()]);
       const full=await PDFLib.PDFDocument.load(bytes);
-      if(full.getPageCount()!==14)throw new Error("The script packet has changed; please use the full-script download and contact the organizer.");
+      if(full.getPageCount()!==14)throw new Error("The script packet has changed; please contact the organizer.");
       const single=await PDFLib.PDFDocument.create();
       const [page]=await single.copyPages(full,[n-1]);
       single.addPage(page);
       single.setTitle("310 Doyle Gang Christmas — Scene "+n);
       const output=await single.save();
       const blob=new Blob([output],{type:"application/pdf"});
+      // Send name and scene to the existing Christmas Apps Script.
+      // This is a cross-origin form, so the page cannot verify spreadsheet receipt.
+      document.getElementById("log-first").value=first;
+      document.getElementById("log-last").value=last;
+      document.getElementById("log-scene").value=String(n);
+      document.getElementById("log-title").value=button.querySelector("strong")?.textContent||"";
+      document.getElementById("scene-log-form").submit();
       const url=URL.createObjectURL(blob);
       const a=document.createElement("a");
       a.href=url;
       a.download="310-Doyle-Gang-Scene-"+String(n).padStart(2,"0")+".pdf";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      document.body.appendChild(a);a.click();a.remove();
       setTimeout(()=>URL.revokeObjectURL(url),60000);
       status.textContent="Scene "+n+" PDF download started. Check your Downloads folder.";
     }catch(err){
@@ -272,7 +325,19 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
       status.textContent="Scene "+n+" download failed: "+err.message;
     }finally{button.disabled=false;}
   }
-  document.querySelectorAll(".scene-download").forEach(b=>b.addEventListener("click",()=>downloadScene(b)));
+  nameForm.addEventListener("submit",e=>{
+    e.preventDefault();
+    if(!chosenButton || !nameForm.reportValidity())return;
+    const first=firstInput.value.trim().replace(/\\s+/g," ");
+    const last=lastInput.value.trim().replace(/\\s+/g," ");
+    if(!first||!last)return;
+    try{sessionStorage.setItem("doyleSceneFirst",first);sessionStorage.setItem("doyleSceneLast",last);}catch(e){}
+    const button=chosenButton;
+    dialog.close();
+    chosenButton=null;
+    downloadScene(button,first,last);
+  });
+  document.querySelectorAll(".scene-download").forEach(b=>b.addEventListener("click",()=>requestScene(b)));
 })();
 </script>
 </body></html>
