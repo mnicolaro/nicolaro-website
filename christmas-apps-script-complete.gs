@@ -44,7 +44,7 @@ function clean_(value,max) {
 }
 function safeCell_(value,max) {
   const s = clean_(value,max || 2500);
-  return /^[=+\\-@\\t\\r]/.test(s) ? "'" + s : s;
+  return /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
 }
 function isSpam_(p) {
   return String(p.company_website || "").trim() !== "";
@@ -58,7 +58,7 @@ function recordRSVP_(p) {
   const participating = clean_(p.participation,10);
   const yes = participating === "Yes";
   const count = yes ? Number(p.count) : 0;
-  if (!household || !contact || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)
+  if (!household || !contact || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
     || !["Yes","No"].includes(participating)
     || (yes && (!Number.isInteger(count) || count < 1 || count > 100))) {
     return ContentService.createTextOutput("Invalid RSVP. Please check the required fields.");
@@ -83,7 +83,7 @@ function recordRSVP_(p) {
 
 function recordScriptDownload_(p) {
   if (isSpam_(p)) return ContentService.createTextOutput("Request received.");
-  const name = clean_(p.download_name,100).replace(/\\s+/g," ");
+  const name = clean_(p.download_name,100).replace(/\s+/g," ");
   if (name.length < 2) return ContentService.createTextOutput("Please enter your name.");
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
@@ -113,10 +113,10 @@ function recordScriptDownload_(p) {
  */
 function recordSceneDownload_(p) {
   if (isSpam_(p)) return ContentService.createTextOutput("ignored");
-  const first = clean_(p.first_name,60).replace(/\\s+/g," ");
-  const last = clean_(p.last_name,60).replace(/\\s+/g," ");
+  const first = clean_(p.first_name,60).replace(/\s+/g," ");
+  const last = clean_(p.last_name,60).replace(/\s+/g," ");
   const scene = Number(p.scene);
-  const title = clean_(p.scene_title,180).replace(/[\\r\\n\\t]/g," ");
+  const title = clean_(p.scene_title,180).replace(/[\r\n\t]/g," ");
   if (!first || !last || !Number.isInteger(scene) || scene < 1 || scene > 14) {
     return ContentService.createTextOutput("invalid");
   }
@@ -140,7 +140,7 @@ function recordSceneDownload_(p) {
 
 function recordClipUploadNotice_(p) {
   if (isSpam_(p)) return ContentService.createTextOutput("ignored");
-  const name = clean_(p.actor_name,100).replace(/[\\r\\n\\t]+/g," ");
+  const name = clean_(p.actor_name,100).replace(/[\r\n\t]+/g," ");
   const scene = Number(p.scene);
   const clipCount = Number(p.clip_count);
   const submissionId = clean_(p.submission_id,80);
