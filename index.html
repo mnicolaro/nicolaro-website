@@ -328,8 +328,8 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
   nameForm.addEventListener("submit",e=>{
     e.preventDefault();
     if(!chosenButton || !nameForm.reportValidity())return;
-    const first=firstInput.value.trim().replace(/\\s+/g," ");
-    const last=lastInput.value.trim().replace(/\\s+/g," ");
+    const first=firstInput.value.trim().replace(/\s+/g," ");
+    const last=lastInput.value.trim().replace(/\s+/g," ");
     if(!first||!last)return;
     try{sessionStorage.setItem("doyleSceneFirst",first);sessionStorage.setItem("doyleSceneLast",last);}catch(e){}
     const button=chosenButton;
