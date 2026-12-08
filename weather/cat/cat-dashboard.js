@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.2.4';
+const BUILD = '3.2.5';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -3254,7 +3254,7 @@ function computeChanges(){
     if ((R.first ? r.last < R.t - 24*3600000 : r.first <= R.t) || byRec.has(r.id) || R.ev[r.id] || RANK(r.peak.c) < 1) continue;
     out.push({kind:'new', rec:r.id, eid:null, name:r.name, cls:r.peak.c, text:`${R.first ? 'Recent event' : 'New event since your last review'}, now ended (peak ${PNAME(r.peak.c)}${r.peak.s != null ? ' ' + r.peak.s : ''})`, t:r.last});
   }
-  return {since:R.t, first:!!R.first, items:out, events:new Set(out.map(x => x.rec)).size};
+  return {since:R.t, first:!!R.first, items:out, events:new Set(out.map(x => alertArea(x.name))).size};   // 3.2.5: counted by area and hazard
 }
 function markReviewed(rid){
   const R = ensureReview(); if (!R) return;
@@ -3274,15 +3274,24 @@ const CH_LABEL = {track:['Being tracked', '◉'], new:['New event', '✚'], evac
 function openChanges(){
   const ch = computeChanges();
   if (!ch){ openModal("What's Changed", '<p class="k-empty">Waiting for the first data refresh before setting a review baseline.</p>'); return; }
+  // 3.2.5: one card per area and kind of hazard, like the Alerts screen: "Southeast — Flooding" and "Southeast — Flash flooding" are one card.
+  // Live events come first within a card; identical lines from different events are shown once.
   const groups = new Map();
-  for (const it of ch.items) (groups.get(it.rec) || groups.set(it.rec, []).get(it.rec)).push(it);
-  const order = [...groups.entries()].sort((a, b) => RANK(b[1][0].cls) - RANK(a[1][0].cls) || b[1].length - a[1].length);
-  const html = order.map(([rid, items]) => {
-    const it0 = items[0], [k, , glyph] = classInfo(it0.cls || 'na');
-    return `<div class="k-chg pc-${k}"><div class="hd"><span class="k-badge">${glyph} ${esc(PNAME(it0.cls))}</span>
-      ${it0.eid ? `<a href="#" data-go="${esc(it0.eid)}">${esc(it0.name)}</a>` : `<a href="#" data-hist="${esc(rid)}">${esc(it0.name)}</a>`}
-      <span class="sp"></span><button data-rv="${esc(rid)}">Mark reviewed</button></div>
-      <ul class="k-list2">${items.map(x => `<li><span class="k-chk ${x.kind}${x.up ? ' up' : ''}">${CH_LABEL[x.kind][1]} ${esc(CH_LABEL[x.kind][0])}</span> ${esc(x.text)}</li>`).join('')}</ul></div>`;
+  for (const it of ch.items){ const a = alertArea(it.name); (groups.get(a) || groups.set(a, []).get(a)).push(it); }
+  const order = [...groups.entries()].map(([area, items]) => {
+    items.sort((p, q) => (q.eid ? 1 : 0) - (p.eid ? 1 : 0) || RANK(q.cls) - RANK(p.cls));
+    return [area, items, items.reduce((c, y) => RANK(y.cls) > RANK(c) ? y.cls : c, items[0].cls)];
+  }).sort((a, b) => RANK(b[2]) - RANK(a[2]) || b[1].length - a[1].length);
+  const cardRecs = order.map(([, items]) => [...new Set(items.map(x => x.rec))]);
+  const html = order.map(([area, items, cls], gi) => {
+    const it0 = items[0], [k, , glyph] = classInfo(cls || 'na'), names = [...new Set(items.map(x => x.name))], many = names.length > 1;
+    const seen = new Set(), lines = items.filter(x => { const key = x.kind + '|' + x.text; return !seen.has(key) && seen.add(key); });
+    const label = x => many ? `<span class="k-note">${esc(x.name.replace(/^.+? — /, ''))}${x.eid ? '' : ' (ended)'}:</span> ` : '';
+    return `<div class="k-chg pc-${k}"><div class="hd"><span class="k-badge">${glyph} ${esc(PNAME(cls))}</span>
+      ${it0.eid ? `<a href="#" data-go="${esc(it0.eid)}">${esc(area)}</a>` : `<a href="#" data-hist="${esc(it0.rec)}">${esc(area)}</a>`}
+      <span class="sp"></span><button data-rv="${gi}">Mark reviewed</button></div>
+      ${many ? `<p class="k-note">${names.length} events: ${esc(names.join(' · '))}</p>` : ''}
+      <ul class="k-list2">${lines.map(x => `<li><span class="k-chk ${x.kind}${x.up ? ' up' : ''}">${CH_LABEL[x.kind][1]} ${esc(CH_LABEL[x.kind][0])}</span> ${label(x)}${esc(x.text)}</li>`).join('')}</ul></div>`;
   }).join('');
   const counts = Object.entries(CH_LABEL).map(([kk, [l]]) => [l, ch.items.filter(x => x.kind === kk).length]).filter(x => x[1]);
   openModal("What's Changed", `<p><b>${ch.first ? 'Not reviewed yet on this device' : 'Since your last review: ' + esc(when(ch.since))}</b> ${ch.first ? '' : `<span class="k-note">(${esc(ago(ch.since))})</span>`}</p>
@@ -3294,7 +3303,7 @@ function openChanges(){
     ${C.demo ? '<b>Demonstration mode: changes are tracked separately and are not saved.</b>' : ''}</p>`);
   $$('#kMBody [data-go]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); closeModal(); select(a.dataset.go, true); }));
   $$('#kMBody [data-hist]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); openHistRecord(a.dataset.hist); }));
-  $$('#kMBody [data-rv]').forEach(b => b.addEventListener('click', () => { markReviewed(b.dataset.rv); openChanges(); }));
+  $$('#kMBody [data-rv]').forEach(b => b.addEventListener('click', () => { for (const rid of cardRecs[+b.dataset.rv]) markReviewed(rid); openChanges(); }));
   $('#kRvAll').addEventListener('click', () => { markReviewed(null); closeModal(); infoToast('All developments marked as reviewed'); });
 }
 
@@ -3492,8 +3501,10 @@ function openAlerts(){
     <b>CAT alerts supplement, and do not replace, official emergency warnings.</b></p>
     <div class="k-exp"><button id="kAckAll" ${groups.length ? '' : 'disabled'}>Acknowledge all</button><button id="kAlCfg">Alert settings</button></div>
     ${rows || '<p class="k-empty">No alerts waiting. Past alerts are in each event\'s history.</p>'}`);
-  const done = () => { pruneLog(Date.now()); saveLog(); renderBadges(); render(); openAlerts(); };
-  $('#kAckAll').addEventListener('click', () => { const now = Date.now(); for (const x of getLog()) if (!!x.demo === !!C.demo) ackAlert(x, now); done(); });
+  // 3.2.5: Acknowledge all, or acknowledging the last row, closes the window (as Mark all as reviewed does in What's Changed)
+  const done = all => { pruneLog(Date.now()); saveLog(); renderBadges(); render();
+    if (all || !alertGroups().length){ closeModal(); infoToast('All CAT alerts acknowledged'); } else openAlerts(); };
+  $('#kAckAll').addEventListener('click', () => { const now = Date.now(); for (const x of getLog()) if (!!x.demo === !!C.demo) ackAlert(x, now); done(true); });
   $('#kAlCfg').addEventListener('click', openAlertSettings);
   $$('#kMBody [data-ackn]').forEach(b => b.addEventListener('click', () => { const now = Date.now();
     for (const x of getLog()) if (alertArea(x.name) === b.dataset.ackn && !!x.demo === !!C.demo) ackAlert(x, now); done(); }));
