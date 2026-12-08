@@ -3501,8 +3501,10 @@ function openAlerts(){
     <b>CAT alerts supplement, and do not replace, official emergency warnings.</b></p>
     <div class="k-exp"><button id="kAckAll" ${groups.length ? '' : 'disabled'}>Acknowledge all</button><button id="kAlCfg">Alert settings</button></div>
     ${rows || '<p class="k-empty">No alerts waiting. Past alerts are in each event\'s history.</p>'}`);
-  const done = () => { pruneLog(Date.now()); saveLog(); renderBadges(); render(); openAlerts(); };
-  $('#kAckAll').addEventListener('click', () => { const now = Date.now(); for (const x of getLog()) if (!!x.demo === !!C.demo) ackAlert(x, now); done(); });
+  // 3.2.5: Acknowledge all, or acknowledging the last row, closes the window (as Mark all as reviewed does in What's Changed)
+  const done = all => { pruneLog(Date.now()); saveLog(); renderBadges(); render();
+    if (all || !alertGroups().length){ closeModal(); infoToast('All CAT alerts acknowledged'); } else openAlerts(); };
+  $('#kAckAll').addEventListener('click', () => { const now = Date.now(); for (const x of getLog()) if (!!x.demo === !!C.demo) ackAlert(x, now); done(true); });
   $('#kAlCfg').addEventListener('click', openAlertSettings);
   $$('#kMBody [data-ackn]').forEach(b => b.addEventListener('click', () => { const now = Date.now();
     for (const x of getLog()) if (alertArea(x.name) === b.dataset.ackn && !!x.demo === !!C.demo) ackAlert(x, now); done(); }));
