@@ -40,16 +40,17 @@ def get(url, timeout=60, tries=2, head=False):
 
 
 def events_from_index(html):
-    """[(slug, title)] from the index page's links to storms/<slug>/index.html"""
+    """{slug: [{t, lat, lon}]} from the index page's links to storms/<slug>/index.html (lat/lon from the link's map position)"""
     titles = {}
     for m in re.finditer(r'href="([^"]*?storms/([A-Za-z0-9_\-]+)/index\.html[^"]*)"[^>]*>(.*?)</a>', html, re.S | re.I):
         slug = m.group(2)
         title = re.sub(r'<[^>]+>', ' ', m.group(3))
         title = re.sub(r'\s+', ' ', title).strip()
+        # the link's map position (#zoom/lat/lon) says where that disaster is; shared folders hold several disasters
+        h = re.search(r'#[\d.]+/(-?[\d.]+)/(-?[\d.]+)', m.group(1))
         if not slug.startswith('tiles'):
-            titles.setdefault(slug, []).append(title or slug)
-    # a folder shared by several events (e.g. 2025_eri: Texas flooding, Midwest flooding, California fire) gets no single name
-    return [(slug, t[0] if len(set(t)) == 1 else None) for slug, t in titles.items()]
+            titles.setdefault(slug, []).append({'t': title or slug, 'lat': float(h.group(1)) if h else None, 'lon': float(h.group(2)) if h else None})
+    return titles
 
 
 def parse_wmts(xml_bytes, event=None):
@@ -101,14 +102,18 @@ def main():
     try:
         evs = events_from_index(get(BASE).decode('utf-8', 'replace'))
     except Exception as e:
-        evs = []
+        evs = {}
         notes.append(f'index: {e}')
-    for slug, title in evs:
+    for slug, ts in evs.items():
+        # one disaster per folder with no map position: its name goes on every layer. Shared folders (several disasters, each
+        # with a position) leave naming to the wall, which matches flights to the nearest listed disaster.
+        title = ts[0]['t'] if len({x['t'] for x in ts}) == 1 and ts[0]['lat'] is None else None
         try:
             got = parse_wmts(get(f'{BASE}storms/{slug}/services/WMTSCapabilities.xml'), title)
         except Exception:
             continue
         for L in got:
+            L['slug'] = slug
             layers.setdefault(L['u'], L)
     for ch in string.ascii_lowercase:
         try:
@@ -132,7 +137,8 @@ def main():
         print('No imagery layers found; keeping the previous file', file=sys.stderr)
         sys.exit(1)
     doc = {'product': 'noaa-imagery', 'generated': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-           'source': 'NOAA NGS Emergency Response Imagery, ' + BASE, 'events': len(evs), 'cors': cors, 'notes': notes, 'layers': out}
+           'source': 'NOAA NGS Emergency Response Imagery, ' + BASE, 'events': len(evs), 'cors': cors, 'notes': notes, 'layers': out,
+           'disasters': [{'slug': k, 't': x['t'], 'lat': x['lat'], 'lon': x['lon']} for k, ts in evs.items() for x in ts]}
     with open(a.out, 'w') as f:
         json.dump(doc, f, separators=(',', ':'))
     print(f'{len(out)} imagery layers from {len(evs)} events; newest {out[0]["d"]}; CORS {cors}')
