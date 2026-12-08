@@ -581,7 +581,10 @@ function TileView(el, state){
           if ((x1 - x0 + 1)*(y1 - y0 + 1) <= 600) for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++){
             const xx = ((x % n) + n) % n, url = tileUrl(L, z, xx, y); want.add(url);
             let im = d.imgs.get(url);
-            if (!im){ im = new Image(); im.alt = ''; im.decoding = 'async'; im.draggable = false; im.onerror = () => { im.style.visibility = 'hidden'; }; im.src = url; d.imgs.set(url, im); d.el.appendChild(im); }
+            if (!im){ im = new Image(); im.alt = ''; im.decoding = 'async'; im.draggable = false;
+              // a tile that fails (busy server, slow board connection) is retried once after 1.5 s, then hidden
+              im.onerror = () => { if (!im.retried){ im.retried = true; setTimeout(() => { if (im.isConnected) im.src = url + (url.includes('?') ? '&' : '?') + 'r=1'; }, 1500); } else im.style.visibility = 'hidden'; };
+              im.src = url; d.imgs.set(url, im); d.el.appendChild(im); }
             const l = sx(x/n), t = sy(y/n), sz = ws/n;
             im.style.left = l + 'px'; im.style.top = t + 'px'; im.style.width = im.style.height = (sz + .6) + 'px';
           }
