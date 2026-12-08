@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.3.6';
+const BUILD = '3.3.7';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -523,7 +523,7 @@ function loadNoaaImagery(){
       if (!r.ok) throw new Error(r.status === 404 ? 'Not published yet' : 'HTTP ' + r.status);
       const j = await r.json();
       if (!j || j.product !== 'noaa-imagery' || !Array.isArray(j.layers)) throw new Error('Unexpected response');
-      P2.noaaImg = {layers:j.layers, generated:Date.parse(j.generated) || null, time:Date.now()};
+      P2.noaaImg = {layers:j.layers, disasters:j.disasters || [], generated:Date.parse(j.generated) || null, time:Date.now()};
       W.srcMark('noaaimg', true, null, P2.noaaImg.generated || Date.now());
     } catch (e) { W.srcMark('noaaimg', false, e); }
   });
@@ -770,19 +770,36 @@ const padBox2 = b => { const p = padBox(b); return [p[0][0], p[0][1], p[1][0], p
 // 3.3.2: every NOAA flight in the catalog, grouped into disasters, each opening the same before / after view. Lets past
 // flights (e.g. last season's hurricanes) be viewed and tested when no current event has NOAA coverage.
 function noaaGroups(){
+  // 3.3.7: flights are grouped by place and date, never by folder: NOAA keeps several disasters in one shared folder (2026: the
+  // Mississippi–Tennessee winter storm, Hawaii and Saipan). Each group is named by the listed disaster whose map position lies in
+  // or near it, then by a single-disaster folder's name, otherwise by place.
   const L = ((P2.noaaImg && P2.noaaImg.layers) || []).slice().sort((a, b) => a.d.localeCompare(b.d)), groups = [];
-  const near = (a, b) => bboxGap(a, b) < 3;
   for (const x of L){
     const t = Date.parse(x.d + 'T12:00:00Z');
-    let g = x.ev ? groups.find(g2 => g2.ev === x.ev) : groups.find(g2 => !g2.ev && t - g2.t1 < 12*DAY && near(g2.bbox, x.b));
-    if (!g){ g = {ev:x.ev, t0:t, t1:t, bbox:x.b.slice(), days:new Set()}; groups.push(g); }
-    g.t1 = Math.max(g.t1, t); g.bbox = bboxUnion(g.bbox, x.b); g.days.add(x.d);
+    // flights NOAA filed under different disasters (e.g. Helene and Milton, two weeks apart) are never merged
+    let g = groups.find(g2 => t - g2.t1 < 14*DAY && bboxGap(g2.bbox, x.b) < 3 && (!x.ev || !g2.ev || g2.ev === x.ev));
+    if (!g){ g = {t0:t, t1:t, bbox:x.b.slice(), days:new Set(), evs:new Set(), ev:x.ev || null}; groups.push(g); }
+    if (!g.ev && x.ev) g.ev = x.ev;
+    g.t1 = Math.max(g.t1, t); g.bbox = bboxUnion(g.bbox, x.b); g.days.add(x.d); if (x.ev) g.evs.add(x.ev);
   }
-  for (const g of groups) if (!g.ev){
-    const cx = (g.bbox[0] + g.bbox[2])/2, cy = (g.bbox[1] + g.bbox[3])/2;
+  const DIS = (P2.noaaImg && P2.noaaImg.disasters) || [];
+  const place = (cx, cy) => {
     const c = CO.ready ? CO.list.find(k => k.bbox[0] <= cx && cx <= k.bbox[2] && k.bbox[1] <= cy && cy <= k.bbox[3]) : null;
-    g.name = `NOAA flights near ${c ? c.name + ', ' + c.st : cy.toFixed(1) + '°, ' + cx.toFixed(1) + '°'}`;
-  } else g.name = g.ev;
+    if (c) return `${c.name}, ${c.st}`;
+    if (cx > 144 && cx < 147 && cy > 12 && cy < 21) return 'Guam / Northern Mariana Islands';
+    if (cx > -68 && cx < -64 && cy > 17 && cy < 19) return 'Puerto Rico / U.S. Virgin Islands';
+    if (cx > -161 && cx < -154 && cy > 18 && cy < 23) return 'Hawaii';
+    return cy.toFixed(1) + '°, ' + cx.toFixed(1) + '°';
+  };
+  for (const g of groups){
+    const cx = (g.bbox[0] + g.bbox[2])/2, cy = (g.bbox[1] + g.bbox[3])/2, b = g.bbox;
+    const d = DIS.find(x => x.lat != null && x.lon >= b[0] - 1.5 && x.lon <= b[2] + 1.5 && x.lat >= b[1] - 1.5 && x.lat <= b[3] + 1.5 &&
+      (!/\((\d{4})\)/.test(x.t) || x.t.includes('(' + new Date(g.t0).getUTCFullYear() + ')')));
+    g.name = d ? d.t : g.evs.size === 1 ? [...g.evs][0] : `NOAA flights near ${place(cx, cy)}`;
+  }
+  // the same name twice (a long hurricane flown in two places): add where each group is
+  const count = {}; for (const g of groups) count[g.name] = (count[g.name] || 0) + 1;
+  for (const g of groups) if (count[g.name] > 1) g.name += ` — near ${place((g.bbox[0] + g.bbox[2])/2, (g.bbox[1] + g.bbox[3])/2)}`;
   return groups.sort((a, b) => b.t1 - a.t1);
 }
 async function openNoaaFlights(){
