@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.3.2';
+const BUILD = '3.3.3';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -511,7 +511,9 @@ function powerRow(e){
 // All free and public; tiles load straight from each provider.
 const IMG_CAT_URL = 'https://raw.githubusercontent.com/mnicolaro/nicolaro-website/data-imagery/noaa-imagery.json';
 const ESRI_IMG = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
-const GIBS_HLS = (layer, d) => `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/${layer}/default/${d}/GoogleMapsCompatible_Level12/{z}/{y}/{x}.png`;
+// 3.3.3: NASA pictures come from GIBS's WMS service, which draws any zoom from the 30 m data (map tiles may stop at a coarser level)
+const GIBS_HLS = (layer, d) => `https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.1.1&LAYERS=${layer}&STYLES=&FORMAT=image%2Fpng&TRANSPARENT=true&SRS=EPSG%3A3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&TIME=${d}`;
+const NASA_DAYS = 5;   // one day rarely covers a spot (a pass every 2–3 days); five days stacked, newest on top, nearly always do
 const DAY = 86400000, isoDay = t => new Date(t).toISOString().slice(0, 10);
 function loadNoaaImagery(){
   if (P2.noaaImg && Date.now() - P2.noaaImg.time < 3*3600000) return Promise.resolve();
@@ -535,6 +537,8 @@ function noaaFor(e){
   for (const x of hit) (byDay.get(x.d) || byDay.set(x.d, []).get(x.d)).push(x);
   return [...byDay.entries()].sort((a, b2) => a[0].localeCompare(b2[0])).map(([d, ls]) => ({d, layers:ls, ev:ls.find(x => x.ev)?.ev || null}));
 }
+// 3.3.3: an "after" exists when NOAA flew the area, or the event is old enough for NASA to have posted passes since it began
+const hasAfterImagery = e => !!e.noaaBrowse || noaaFor(e).length > 0 || Date.now() - e.t0 >= 4*DAY;
 let IMG = null;      // the open comparison: {e, maps:[before, after], x, before, after, nasaDay, beforeDay}
 function closeImagery(){
   if (!IMG) return;
@@ -547,8 +551,9 @@ function imgStyle(kind, e){
   const add = (id, tiles, maxzoom, attribution, extra) => { src[id] = Object.assign({type:'raster', tiles:[tiles], tileSize:256, maxzoom, attribution}, extra); layers.push({id, type:'raster', source:id}); };
   if (kind.t === 'esri') add('esri', ESRI_IMG, 19, 'Imagery © Esri, Maxar, Earthstar Geographics');
   else if (kind.t === 'nasa'){
-    add('hlsl', GIBS_HLS('HLS_L30_Nadir_BRDF_Adjusted_Reflectance', kind.d), 12, 'NASA GIBS · HLS (Landsat, Sentinel-2)');
-    add('hlss', GIBS_HLS('HLS_S30_Nadir_BRDF_Adjusted_Reflectance', kind.d), 12, 'NASA GIBS · HLS (Landsat, Sentinel-2)');
+    // oldest day first so the newest pass is drawn on top; each day's tiles are transparent where that day had no pass
+    for (const d of nasaDays(kind)) for (const L of ['L30', 'S30'])
+      add('hls' + L + d, GIBS_HLS(`HLS_${L}_Nadir_BRDF_Adjusted_Reflectance`, d), 14, 'NASA GIBS · HLS (Landsat, Sentinel-2)');
   } else if (kind.t === 'noaa'){
     add('esriu', ESRI_IMG, 19, 'Imagery © Esri, Maxar, Earthstar Geographics');      // underneath, outside the flight strips
     layers[layers.length - 1].paint = {'raster-opacity':.35, 'raster-saturation':-1};
@@ -563,17 +568,20 @@ function imgStyle(kind, e){
     paint:{'circle-radius':4.5, 'circle-color':['case', ['==', ['get','d'], 1], '#ff4d5e', '#ffffff'], 'circle-stroke-color':'#0d1620', 'circle-stroke-width':1.2, 'circle-opacity':.9}});
   return {version:8, sources:src, layers};
 }
+const nasaDays = k => { const out = [], t1 = Date.parse(k.d + 'T12:00:00Z'); for (let i = NASA_DAYS - 1; i >= 0; i--){ const t = t1 - i*DAY; if (!k.min || t >= Date.parse(k.min + 'T12:00:00Z')) out.push(isoDay(t)); } return out; };
+const nasaSpan = k => { const d = nasaDays(k); return d.length > 1 ? `${d[0]} to ${d[d.length - 1]}` : d[0]; };
 const imgLabel = k => k.t === 'esri' ? 'Esri World Imagery (sharp; date varies, usually before the event)'
-  : k.t === 'nasa' ? `NASA satellite, ${k.d} (30 m; clouds may cover the ground)` : `NOAA aerial photos, ${k.d} (shows individual roofs)`;
+  : k.t === 'nasa' ? `NASA satellite, ${nasaSpan(k)}, newest on top (30 m; clouds may cover the ground)` : `NOAA aerial photos, ${k.d} (shows individual roofs)`;
 async function openImagery(e){
   if (!e) return;
   closeImagery();
-  openModal('Before / after imagery: ' + e.name, '<p class="k-note">Looking for imagery…</p>');
   if (!C.demo || e.noaaBrowse) await loadNoaaImagery();
+  const single = !hasAfterImagery(e);
+  openModal((single ? 'Imagery: ' : 'Before / after imagery: ') + e.name, '<p class="k-note">Looking for imagery…</p>');
   const flights = C.demo && !e.noaaBrowse ? [] : noaaFor(e);
   const today = Date.now(), lastNasa = today - 3*DAY;          // NASA posts HLS a few days after each pass
-  const nasaAfter = Math.min(Math.max(e.t0 + DAY, Math.min(lastNasa, e.t0 + 10*DAY)), lastNasa);
-  IMG = {e, x:.5, maps:[], before:{t:'esri'}, after:flights.length ? {t:'noaa', d:flights[flights.length - 1].d, layers:flights[flights.length - 1].layers} : {t:'nasa', d:isoDay(nasaAfter)},
+  const nasaAfter = Math.min(today, Math.max(e.t0 + (NASA_DAYS - 1)*DAY, Math.min(lastNasa, e.t0 + 10*DAY)));   // 3.3.3: never ends before the event
+  IMG = {e, x:.5, maps:[], before:{t:'esri'}, after:flights.length ? {t:'noaa', d:flights[flights.length - 1].d, layers:flights[flights.length - 1].layers} : {t:'nasa', d:isoDay(nasaAfter), min:isoDay(e.t0)},
     flights};
   const sh = $('#kModal .k-sheet'); if (sh) sh.classList.add('k-wide');
   const fOpts = flights.map(f => `<option value="noaa:${f.d}">NOAA aerial photos — ${esc(f.d)}${f.ev ? ' · ' + esc(f.ev) : ''}</option>`).join('');
@@ -586,13 +594,17 @@ async function openImagery(e){
     <p class="k-note" id="kImgNote"></p>
     <p class="k-note">Drag the bar to compare. Yellow lines: counties of concern. Dots: storm reports (red: damage described).
       ${flights.length ? '' : '<b>NOAA has not flown this area for this event,</b> so the "after" side uses NASA satellite passes. They show flood water, burn scars and large tornado tracks, not hail or wind damage to individual buildings. '}
-      NASA passes come every 2–3 days and appear a few days later; use ◀ ▶ to step through days when a day is blank or cloudy.
+      NASA passes come every 2–3 days and appear a few days later; each side stacks five days of passes, newest on top; use ◀ ▶ to move the days when it is blank or cloudy.
       Imagery: Esri World Imagery; NOAA NGS Emergency Response Imagery; NASA GIBS / HLS. For situational awareness only.</p>`;
   $('#kImgA').value = IMG.after.t === 'noaa' ? 'noaa:' + IMG.after.d : 'nasa';
   // browsing a past disaster: start on the chosen flight day's area rather than the whole disaster
   const startBox = e.noaaBrowse && IMG.after.t === 'noaa' ? IMG.after.layers.map(x => x.b).reduce(bboxUnion) : e.bbox;
   const mk = (id, kind) => new maplibregl.Map({container:id, style:imgStyle(kind, e), attributionControl:false, dragRotate:false, pitchWithRotate:false,
     bounds:padBox(startBox), fitBoundsOptions:{padding:30, maxZoom:14}, maxZoom:19});
+  if (single){   // 3.3.3: nothing to compare yet: one sharp satellite map, no slider
+    $('#kImgA').closest('label').hidden = true; $('#kImgB').closest('label').hidden = true; $('#kCmpBar').hidden = true; $('#kCmpR').hidden = true; $('#kCmpB').hidden = true;
+    IMG.x = 1;
+  }
   IMG.maps = [mk('kCmpA', IMG.before), mk('kCmpB', IMG.after)];
   IMG.maps.forEach((m, i) => m.addControl(new maplibregl.AttributionControl({compact:true}), i ? 'bottom-right' : 'bottom-left'));
   IMG.noaa = noaaOverlay(IMG.maps[1]);
@@ -602,6 +614,13 @@ async function openImagery(e){
   IMG.maps.forEach((m, i) => m.on('move', () => { if (sync) return; sync = true; const o = IMG.maps[1 - i];
     o.jumpTo({center:m.getCenter(), zoom:m.getZoom(), bearing:m.getBearing(), pitch:m.getPitch()}); sync = false; }));
   imgLayout(); imgLabels();
+  if (single){
+    $('#kImgDay').hidden = true;
+    $('#kCmpL').textContent = 'Sharp satellite basemap (Esri; date varies, usually before the event)';
+    $('#kImgNote').textContent = 'No after-event imagery yet: NOAA has not flown this area, and NASA satellite pictures usually appear 2–4 days after a pass. ' +
+      'After that, this button becomes Before / after imagery.';
+    return;
+  }
   const box = $('#kCmp'), bar = $('#kCmpBar');
   let drag = false;
   const at = ev => { const r = box.getBoundingClientRect(); IMG.x = clamp((ev.clientX - r.left)/r.width, 0, 1); imgLayout(); };
@@ -614,14 +633,14 @@ async function openImagery(e){
   });
   $('#kImgA').addEventListener('change', ev => {
     const v = ev.target.value;
-    if (v === 'nasa') IMG.after = {t:'nasa', d:isoDay(nasaAfter)};
+    if (v === 'nasa') IMG.after = {t:'nasa', d:isoDay(nasaAfter), min:isoDay(e.t0)};
     else { const f = flights.find(x => 'noaa:' + x.d === v); IMG.after = {t:'noaa', d:f.d, layers:f.layers}; }
     IMG.maps[1].setStyle(imgStyle(IMG.after, e)); IMG.noaa.set(IMG.after.t === 'noaa' ? IMG.after.layers : null); imgLabels();
   });
   const step = n => {
     const k = IMG.after.t === 'nasa' ? IMG.after : IMG.before.t === 'nasa' ? IMG.before : null; if (!k) return;
     const t = Date.parse(k.d + 'T12:00:00Z') + n*DAY;
-    if (t > today || t < e.t0 - 60*DAY) return;
+    if (t > today || t < e.t0 - 60*DAY || (k.min && t < Date.parse(k.min + 'T12:00:00Z'))) return;
     k.d = isoDay(t);
     IMG.maps[k === IMG.after ? 1 : 0].setStyle(imgStyle(k, e)); imgLabels();
   };
@@ -703,10 +722,11 @@ function imgLabels(){
   if (!IMG) return;
   $('#kCmpL').textContent = 'Before: ' + imgLabel(IMG.before); $('#kCmpR').textContent = 'After: ' + imgLabel(IMG.after);
   const nk = IMG.after.t === 'nasa' ? IMG.after : IMG.before.t === 'nasa' ? IMG.before : null;
-  $('#kImgDay').hidden = !nk; if (nk) $('#kImgD').textContent = (nk === IMG.after ? 'After: ' : 'Before: ') + nk.d;
+  $('#kImgDay').hidden = !nk; if (nk) $('#kImgD').textContent = (nk === IMG.after ? 'After: ' : 'Before: ') + nasaSpan(nk);
   $('#kImgNote').textContent = IMG.after.t === 'noaa'
     ? `NOAA flew ${IMG.after.layers.length} strip${IMG.after.layers.length === 1 ? '' : 's'} here on ${IMG.after.d}. Zoom in to see the photos; outside the strips the map is shown faded in grey.`
-    : `Event started ${when(IMG.e.t0)}.`;
+    : `Event started ${when(IMG.e.t0)}.` + (IMG.after.t === 'nasa' && Date.now() - IMG.e.t0 < 5*DAY
+      ? ' NASA usually posts satellite pictures 2–4 days after a pass, so the after side may still be dark for a very recent event.' : '');
 }
 // USGS ShakeMap intensity contours for one earthquake → closed polygons by intensity
 const SHAKE_MIN = q => q.mag >= 4.5 || (q.alert && q.alert !== 'green') || q.mmi >= 5;
@@ -2779,7 +2799,7 @@ function renderDetail(){
       <span class="k-badge">${glyph} ${label}${e.score != null ? ' — ' + e.score + '/100' : ''}</span>
       <span class="k-tag">${st[1]} ${esc(st[0])}</span><span class="k-tag">${esc(e.status)}</span><span class="k-tag">Confidence: ${esc(e.confidence)}</span>
     </div>
-    <div class="k-exp" style="margin:.4em 0"><button data-x="ev-brief" class="on">${ICON.doc} Event briefing</button><button data-x="ev-img">Before / after imagery</button><button data-x="ev-pdf">Event report (PDF)</button></div>
+    <div class="k-exp" style="margin:.4em 0"><button data-x="ev-brief" class="on">${ICON.doc} Event briefing</button><button data-x="ev-img">${hasAfterImagery(e) ? 'Before / after imagery' : 'Imagery'}</button><button data-x="ev-pdf">Event report (PDF)</button></div>
     <h3>Event identification</h3>
     <dl class="k-kv">${row('Reference', `<b>${esc(e.id)}</b> <span class="k-note">(Weather Wall reference, not an industry catastrophe number)</span>`)}
       ${row('Type', esc(e.type))}${row('Perils', esc([...e.perils].map(p => DAMAGE[p] ? DAMAGE[p].label : ({evac:'Evacuation', shelter:'Shelter in place'})[p] || p).join(', ')))}
@@ -4380,6 +4400,7 @@ async function refreshAll(quiet){
   if (!quiet || stale(P2.mesh && P2.mesh.time, 10) || (W.SRC.mesh && W.SRC.mesh.ok === false && stale(W.SRC.mesh.lastAttempt, 10))) jobs.push(loadMesh().then(rebuild));
   if (!quiet || stale(P2.roads && P2.roads.time, 5) || (W.SRC.roads && W.SRC.roads.ok === false && stale(W.SRC.roads.lastAttempt, 5))) jobs.push(loadRoads().then(() => { renderRoads(); keyFromView(); }));
   if (!quiet || stale(P2.power && P2.power.time, 5) || (W.SRC.power && W.SRC.power.ok === false && stale(W.SRC.power.lastAttempt, 5))) jobs.push(loadPower().then(() => { setCountySource(); if (detailOpen) renderDetail(); }));
+  if (!C.demo && !quiet) jobs.push(loadNoaaImagery().then(() => { if (detailOpen) renderDetail(); }));   // 3.3.3: decides the imagery button's label
   if (!quiet || !W.spcTime[3] || Date.now() - W.spcTime[3] > 60*60000) jobs.push(W.loadSpc(3));   // day 3 is used by the daily briefing
   if (quiet || refreshing) return;
   // manual refresh: show progress until every source has answered, then rebuild and confirm
