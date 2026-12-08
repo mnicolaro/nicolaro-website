@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.3.3';
+const BUILD = '3.3.4';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -562,7 +562,12 @@ function imgStyle(kind, e){
   // where the event is: counties of concern outlined, storm reports as dots (damage reports red)
   const feats = [...e.counties.values()].map(x => ({type:'Feature', geometry:x.c.geom, properties:{k:'co'}}))
     .concat((e.reports || []).filter(m => m.lon != null).map(m => ({type:'Feature', geometry:{type:'Point', coordinates:[m.lon, m.lat]}, properties:{k:'rep', d:m.damage ? 1 : 0}})));
+  // 3.3.4: outline every NOAA photo area (the box around each flight strip) on both sides, so it's clear where photos exist
+  const strips = kind.t === 'noaa' ? kind.layers : IMG && IMG.after && IMG.after.t === 'noaa' ? IMG.after.layers : [];
+  for (const x of strips){ const [w, s2, e2, n] = x.b; feats.push({type:'Feature', geometry:{type:'Polygon', coordinates:[[[w, s2], [e2, s2], [e2, n], [w, n], [w, s2]]]}, properties:{k:'strip'}}); }
   src.ev = {type:'geojson', data:{type:'FeatureCollection', features:feats}};
+  layers.push({id:'ev-strip-fill', type:'fill', source:'ev', filter:['==', ['get','k'], 'strip'], paint:{'fill-color':'#22d3ee', 'fill-opacity':.08}});
+  layers.push({id:'ev-strip', type:'line', source:'ev', filter:['==', ['get','k'], 'strip'], paint:{'line-color':'#22d3ee', 'line-width':2.5, 'line-dasharray':[2, 1.2]}});
   layers.push({id:'ev-co', type:'line', source:'ev', filter:['==', ['get','k'], 'co'], paint:{'line-color':'#ffd166', 'line-width':1.4, 'line-opacity':.8}});
   layers.push({id:'ev-rep', type:'circle', source:'ev', filter:['==', ['get','k'], 'rep'],
     paint:{'circle-radius':4.5, 'circle-color':['case', ['==', ['get','d'], 1], '#ff4d5e', '#ffffff'], 'circle-stroke-color':'#0d1620', 'circle-stroke-width':1.2, 'circle-opacity':.9}});
@@ -588,7 +593,7 @@ async function openImagery(e){
   $('#kMBody').innerHTML = `<div class="k-imgbar">
       <label>Before <select id="kImgB"><option value="esri">Sharp satellite basemap (Esri)</option><option value="nasa">NASA satellite, day before the event</option></select></label>
       <label>After <select id="kImgA">${fOpts}<option value="nasa">NASA satellite, after the event</option></select></label>
-      <span class="k-imgday" id="kImgDay" hidden><button id="kImgPrev" aria-label="Earlier day">◀</button><b id="kImgD"></b><button id="kImgNext" aria-label="Later day">▶</button></span></div>
+      <button id="kImgGo" hidden>Go to photos ▸</button><span class="k-note" id="kImgGoN"></span><span class="k-imgday" id="kImgDay" hidden><button id="kImgPrev" aria-label="Earlier day">◀</button><b id="kImgD"></b><button id="kImgNext" aria-label="Later day">▶</button></span></div>
     <div class="k-cmp" id="kCmp"><div class="m" id="kCmpA"></div><div class="m b" id="kCmpB"></div>
       <div class="k-cmp-bar" id="kCmpBar"><span>⟷</span></div><div class="k-cmp-l" id="kCmpL"></div><div class="k-cmp-r" id="kCmpR"></div></div>
     <p class="k-note" id="kImgNote"></p>
@@ -635,7 +640,15 @@ async function openImagery(e){
     const v = ev.target.value;
     if (v === 'nasa') IMG.after = {t:'nasa', d:isoDay(nasaAfter), min:isoDay(e.t0)};
     else { const f = flights.find(x => 'noaa:' + x.d === v); IMG.after = {t:'noaa', d:f.d, layers:f.layers}; }
-    IMG.maps[1].setStyle(imgStyle(IMG.after, e)); IMG.noaa.set(IMG.after.t === 'noaa' ? IMG.after.layers : null); imgLabels();
+    IMG.go = -1; IMG.maps[1].setStyle(imgStyle(IMG.after, e)); IMG.maps[0].setStyle(imgStyle(IMG.before, e)); IMG.noaa.set(IMG.after.t === 'noaa' ? IMG.after.layers : null); imgLabels();
+  });
+  // 3.3.4: step through the NOAA photo areas of the chosen day, zooming the view onto each one
+  IMG.go = -1;
+  $('#kImgGo').addEventListener('click', () => {
+    if (IMG.after.t !== 'noaa') return;
+    const L = IMG.after.layers; IMG.go = (IMG.go + 1) % L.length;
+    const [w, s2, e2, n] = L[IMG.go].b; IMG.maps[1].fitBounds([[w, s2], [e2, n]], {padding:30, maxZoom:15, duration:600});
+    $('#kImgGoN').textContent = `Photo area ${IMG.go + 1} of ${L.length}`;
   });
   const step = n => {
     const k = IMG.after.t === 'nasa' ? IMG.after : IMG.before.t === 'nasa' ? IMG.before : null; if (!k) return;
@@ -722,9 +735,10 @@ function imgLabels(){
   if (!IMG) return;
   $('#kCmpL').textContent = 'Before: ' + imgLabel(IMG.before); $('#kCmpR').textContent = 'After: ' + imgLabel(IMG.after);
   const nk = IMG.after.t === 'nasa' ? IMG.after : IMG.before.t === 'nasa' ? IMG.before : null;
+  $('#kImgGo').hidden = IMG.after.t !== 'noaa'; if (IMG.after.t !== 'noaa') $('#kImgGoN').textContent = '';
   $('#kImgDay').hidden = !nk; if (nk) $('#kImgD').textContent = (nk === IMG.after ? 'After: ' : 'Before: ') + nasaSpan(nk);
   $('#kImgNote').textContent = IMG.after.t === 'noaa'
-    ? `NOAA flew ${IMG.after.layers.length} strip${IMG.after.layers.length === 1 ? '' : 's'} here on ${IMG.after.d}. Zoom in to see the photos; outside the strips the map is shown faded in grey.`
+    ? `NOAA flew ${IMG.after.layers.length} strip${IMG.after.layers.length === 1 ? '' : 's'} here on ${IMG.after.d}. Cyan dashed boxes mark where the photos are; zoom in on one (or tap Go to photos) to see them. Outside the boxes the map is faded grey.`
     : `Event started ${when(IMG.e.t0)}.` + (IMG.after.t === 'nasa' && Date.now() - IMG.e.t0 < 5*DAY
       ? ' NASA usually posts satellite pictures 2–4 days after a pass, so the after side may still be dark for a very recent event.' : '');
 }
