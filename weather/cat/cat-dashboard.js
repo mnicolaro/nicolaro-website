@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.3.5';
+const BUILD = '3.3.6';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -563,6 +563,13 @@ function TileView(el, state){
   const box = document.createElement('div'); box.className = 'k-tv'; el.appendChild(box);
   const svgNS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(svgNS, 'svg'); svg.setAttribute('class', 'k-tv-svg'); el.appendChild(svg);
   let layers = [], feats = [], divs = [];
+  // position a tile <img>; a fallback (parent) tile is drawn 2^lv times larger and clipped to its own cell
+  const place = im => {
+    const c = im.cell; if (!c) return;
+    const k = 2 ** (im.lv || 0), dx = c.ox % k, dy = c.oy % k;
+    im.style.left = (c.l - dx*c.sz) + 'px'; im.style.top = (c.t - dy*c.sz) + 'px'; im.style.width = im.style.height = (c.sz*k + .6) + 'px';
+    im.style.clipPath = k > 1 ? `inset(${dy/k*100}% ${(k - 1 - dx)/k*100}% ${(k - 1 - dy)/k*100}% ${dx/k*100}%)` : '';
+  };
   const draw = () => {
     const W = el.clientWidth, H = el.clientHeight; if (!W || !H) return;
     const ws = 256 * 2 ** state.z, cx = state.x, cy = state.y;
@@ -581,12 +588,18 @@ function TileView(el, state){
           if ((x1 - x0 + 1)*(y1 - y0 + 1) <= 600) for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++){
             const xx = ((x % n) + n) % n, url = tileUrl(L, z, xx, y); want.add(url);
             let im = d.imgs.get(url);
-            if (!im){ im = new Image(); im.alt = ''; im.decoding = 'async'; im.draggable = false;
-              // a tile that fails (busy server, slow board connection) is retried once after 1.5 s, then hidden
-              im.onerror = () => { if (!im.retried){ im.retried = true; setTimeout(() => { if (im.isConnected) im.src = url + (url.includes('?') ? '&' : '?') + 'r=1'; }, 1500); } else im.style.visibility = 'hidden'; };
+            if (!im){ im = new Image(); im.alt = ''; im.decoding = 'async'; im.draggable = false; im.lv = 0;
+              // a tile that fails (busy server, slow board connection) is retried once after 1.5 s; if it still fails, or the
+              // provider has no tile at this zoom, the same spot is cut from the tile 1, 2 or 3 levels up (blurrier, not a hole)
+              im.onerror = () => {
+                if (!im.isConnected) return;
+                if (!im.retried){ im.retried = true; setTimeout(() => { if (im.isConnected) im.src = url + (url.includes('?') ? '&' : '?') + 'r=1'; }, 1500); return; }
+                if (im.lv < 3 && z - im.lv > (L.min || 0)){ im.lv++; place(im); im.src = tileUrl(L, z - im.lv, xx >> im.lv, y >> im.lv); return; }
+                im.style.visibility = 'hidden';
+              };
               im.src = url; d.imgs.set(url, im); d.el.appendChild(im); }
             const l = sx(x/n), t = sy(y/n), sz = ws/n;
-            im.style.left = l + 'px'; im.style.top = t + 'px'; im.style.width = im.style.height = (sz + .6) + 'px';
+            im.cell = {l, t, sz, ox:xx, oy:y}; place(im);
           }
         }
       }
