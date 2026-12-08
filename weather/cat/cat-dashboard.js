@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.4.0';
+const BUILD = '3.4.1';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -80,6 +80,7 @@ const DEFAULTS = {
     hailswath:true, mesh:true, evac:true, fires:true, tropical:true, shake:true, rain:false, density:false, roads:false, outage:false},
   roadCauses:{weather:true, construction:true, incident:true}, roadFullOnly:false, roadsOnly:false,
   rainH:24,
+  chgMin:10,      // 3.4.1: What's Changed reports an event when its priority score rose by at least this many points
   opacity:0.55
 };
 let C = Object.assign({}, DEFAULTS, store.get('cat.settings', {}));
@@ -3309,6 +3310,8 @@ function openSettings(){
     <span>Resume after inactivity (seconds)</span><input type="number" id="sResume" min="15" max="600" value="${C.resumeSec}">
     <span>Alert sounds, thresholds and quiet hours</span><button id="sAlerts" type="button">CAT alert settings</button>
     <span>Night dimming (10 PM – 6 AM)</span><input type="checkbox" id="sNight" ${C.night ? 'checked' : ''}>
+    <label class="full" style="margin-top:.6em"><b>What's Changed</b></label>
+    <span>Report an event when its priority score rises by at least (points; new Critical status, emergencies and evacuation orders always report)</span><input type="number" id="sChgMin" min="1" max="50" value="${C.chgMin}">
     <label class="full" style="margin-top:.6em"><b>Testing</b></label>
     <span>Show demonstration data (clearly labeled, replaces live events)</span><input type="checkbox" id="sDemo" ${C.demo ? 'checked' : ''}>
     <label class="full" style="margin-top:.6em"><b>Priority index</b> <span class="k-note">(authorized local adjustment)</span></label>
@@ -3333,7 +3336,7 @@ function openSettings(){
   $('#sSave').addEventListener('click', () => {
     C.startView = $('#sStart').value; C.theme = $('#sTheme').value; C.clock = $('#sClock').checked;
     C.cycle = $('#sCycle').checked; C.cycleSec = clamp(+$('#sCycleSec').value || 20, 8, 120); C.resumeSec = clamp(+$('#sResume').value || 60, 15, 600);
-    C.night = $('#sNight').checked;
+    C.night = $('#sNight').checked; C.chgMin = clamp(Math.round(+$('#sChgMin').value || 10), 1, 50);
     const demoWas = C.demo; C.demo = $('#sDemo').checked;
     if ($('#sUnlock').checked){
       $$('#kMBody [data-w]').forEach(x => C.weights[x.dataset.w] = clamp(+x.value || 0, 0, 100));
@@ -3571,8 +3574,10 @@ function computeChanges(){
   const out = [], byRec = new Map(EVENTS.filter(e => e.recId).map(e => [e.recId, e]));
   const add = (kind, e, text, extra) => out.push(Object.assign({kind, rec:e ? e.recId : null, eid:e ? e.id : null, name:e ? e.name : '', cls:e ? e.pclass : null, text, t:e ? e.upd : Date.now()}, extra));
   const lbl = {hail:['Hail', '″'], mesh:['Radar-estimated hail', '″'], gust:['Wind gust', ' mph'], rain:['Rainfall', '″'], snow:['Snow', '″'], ice:['Ice', '″'], mag:['Magnitude', ''], kt:['Sustained wind', ' kt']};
+  const T = clamp(+C.chgMin || 10, 1, 50);
   for (const e of EVENTS){
     if (!e.recId) continue;
+    if (e.status === 'Ended' || e.status === 'Historical') continue;   // 3.4.1: finished events are not reported (they stay in Event history)
     const o = R.ev[e.recId];
     if (!o || o.gone){
       if (sigEvent(e) && (R.first || e.rec.first > R.t))
@@ -3580,6 +3585,12 @@ function computeChanges(){
       continue;
     }
     const n = reviewEntry(e);
+    // 3.4.1: an event already reviewed is reported only when it has escalated: its priority score rose by at least T points
+    // (Settings → What's Changed, default 10), it became Critical, or a tornado / flash flood emergency or new evacuation orders
+    // appeared. Smaller changes (a few counties, a report or two, a score drifting up or down) are left out.
+    const rise = n.s != null && o.s != null ? n.s - o.s : null;
+    const escalated = (rise != null && rise >= T) || (n.c === 'crit' && o.c !== 'crit') || (n.em && !o.em) || (n.eo || 0) > (o.eo || 0);
+    if (!escalated) continue;
     const newWarn = e.alerts.filter(m => m.kind === 'warning' && !o.al.includes(m.a.id));
     if (newWarn.length) add('warn', e, `${newWarn.length} new warning${newWarn.length > 1 ? 's' : ''}: ${[...new Set(newWarn.map(m => m.a.event))].join(', ')}`);
     const sv = [];
@@ -3592,22 +3603,11 @@ function computeChanges(){
     if (n.d > o.d) add('dmg', e, `${n.d - o.d} new damage report${n.d - o.d > 1 ? 's' : ''} (${n.d} total)`);
     const newCo = n.cf.filter(f => !o.cf.includes(f));
     if (newCo.length) add('county', e, `${newCo.length} new count${newCo.length > 1 ? 'ies' : 'y'} of concern: ${newCo.slice(0, 6).map(f => { const c = CO.byFips.get(f); return c ? c.name + ' ' + c.st : f; }).join(', ')}${newCo.length > 6 ? ` and ${newCo.length - 6} more` : ''}`);
-    if (n.c !== o.c || (n.s != null && o.s != null && Math.abs(n.s - o.s) >= 8))
+    if (n.c !== o.c || (rise != null && rise > 0))
       add('prio', e, `Priority ${o.c ? PNAME(o.c) + (o.s != null ? ' ' + o.s : '') : 'unscored'} → ${n.c ? PNAME(n.c) + (n.s != null ? ' ' + n.s : '') : 'unscored'}`, {up:RANK(n.c) > RANK(o.c) || (n.s || 0) > (o.s || 0)});
-    if ((o.st === 'Active' || o.st === 'Recent') && (e.status === 'Ended' || e.status === 'Historical')) add('sub', e, `Subsided: now ${e.status.toLowerCase()}`);
   }
-  // events in the review snapshot that are no longer listed, and significant events that began and ended since the review
-  const Hh = hist();
-  for (const [rid, o] of Object.entries(R.ev)){
-    if (o.gone || byRec.has(rid)) continue;
-    const r = Hh.ev[rid];
-    if (o.st === 'Active' || o.st === 'Recent' || o.st === 'Forecast')
-      out.push({kind:'sub', rec:rid, eid:null, name:(r && r.name) || o.nm, cls:o.c, text:'Subsided: no longer in the current monitoring period or feeds', t:(r && r.last) || R.t});
-  }
-  for (const r of Object.values(Hh.ev)){
-    if ((R.first ? r.last < R.t - 24*3600000 : r.first <= R.t) || byRec.has(r.id) || R.ev[r.id] || RANK(r.peak.c) < 1) continue;
-    out.push({kind:'new', rec:r.id, eid:null, name:r.name, cls:r.peak.c, text:`${R.first ? 'Recent event' : 'New event since your last review'}, now ended (peak ${PNAME(r.peak.c)}${r.peak.s != null ? ' ' + r.peak.s : ''})`, t:r.last});
-  }
+  // 3.4.1: events that ended or left the feeds since the review, and events that began and ended between reviews, are no
+  // longer reported here; they remain in Event history
   return {since:R.t, first:!!R.first, items:out, events:new Set(out.map(x => alertArea(x.name))).size};   // 3.2.5: counted by area and hazard
 }
 function markReviewed(rid){
@@ -3653,7 +3653,8 @@ function openChanges(){
     ${counts.length ? `<p class="k-note">${counts.map(([l, n]) => `${esc(l)}: <b>${n}</b>`).join(' · ')}</p>` : ''}
     ${html || '<p class="k-empty">No new developments since your last review.</p>'}
     <div class="k-exp" style="justify-content:flex-end"><button id="kRvAll" class="on">Mark all as reviewed</button></div>
-    <p class="k-note">Marking developments as reviewed only moves your review point; event history is kept. The review point is stored on this device.
+    <p class="k-note">Listed: new active events, and events whose priority score rose by ${esc(String(C.chgMin))} points or more (Settings → What's Changed), became Critical, or gained an emergency or evacuation orders. Ended events are not listed; see Event history.
+      Marking developments as reviewed only moves your review point; event history is kept. The review point is stored on this device.
     ${C.demo ? '<b>Demonstration mode: changes are tracked separately and are not saved.</b>' : ''}</p>`);
   $$('#kMBody [data-go]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); closeModal(); select(a.dataset.go, true); }));
   $$('#kMBody [data-hist]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); openHistRecord(a.dataset.hist); }));
