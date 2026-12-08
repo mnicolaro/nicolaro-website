@@ -336,3 +336,18 @@ body:not(.cat) .k-atoast{display:none}
 .k-roadsbar svg{width:1.2em;height:1.2em;flex:none;color:#a3e635}
 #cat .k-roadsbar button{background:#a3e635;color:#05090e;border-color:#a3e635;font-weight:700}
 .k-tag.road{border-color:var(--c);color:var(--c);font-weight:700}
+/* 3.3.0: before / after imagery */
+.k-sheet.k-wide{width:min(96vw,110em);max-height:94vh}
+.k-imgbar{display:flex;flex-wrap:wrap;gap:.5em 1.2em;align-items:center;margin:0 0 .5em}
+.k-imgbar label{display:flex;gap:.4em;align-items:center;font-weight:600}
+.k-imgbar select{font-size:1em;max-width:28em}
+.k-imgday{display:flex;gap:.4em;align-items:center}
+.k-imgday button{min-width:2.4em}
+.k-cmp{position:relative;height:min(66vh,48em);border-radius:.5em;overflow:hidden;border:1px solid var(--k-line);background:#1b2733;touch-action:none}
+.k-cmp .m{position:absolute;inset:0}
+.k-cmp-bar{position:absolute;top:0;bottom:0;left:50%;width:4px;margin-left:-2px;background:#fff;box-shadow:0 0 .4em rgba(0,0,0,.6);cursor:ew-resize;z-index:3;touch-action:none}
+.k-cmp-bar span{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:2.6em;height:2.6em;border-radius:50%;background:#fff;color:#0d1620;
+  display:flex;align-items:center;justify-content:center;font-weight:800;font-size:1.1em;box-shadow:0 .1em .5em rgba(0,0,0,.5)}
+.k-cmp-bar::before{content:'';position:absolute;inset:0 -1.2em}
+.k-cmp-l,.k-cmp-r{position:absolute;top:.5em;z-index:2;max-width:44%;padding:.3em .6em;border-radius:.4em;background:rgba(13,22,32,.82);color:#fff;font-size:.92em;font-weight:600;pointer-events:none}
+.k-cmp-l{left:.5em}.k-cmp-r{right:.5em;text-align:right}

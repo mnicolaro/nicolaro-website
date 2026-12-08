@@ -1,0 +1,52 @@
+# NOAA emergency-response aerial imagery catalog for CAT Assessment Wall (www.nicolaro.com/weather/cat/)
+# Every 6 hours: lists the NOAA NGS aerial photo flights (date, coverage box, tile address) so the wall's before/after
+# slider can find photos for an event. Published as one JSON file on the `data-imagery` branch (replaced each run).
+# Free public data; no keys.
+#   https://raw.githubusercontent.com/<owner>/<repo>/data-imagery/noaa-imagery.json
+name: NOAA aerial imagery catalog
+
+on:
+  schedule:
+    - cron: '41 */6 * * *'
+  workflow_dispatch: {}
+  push:
+    paths:
+      - .github/scripts/noaa_imagery.py
+      - .github/workflows/noaa-imagery.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: noaa-imagery
+  cancel-in-progress: false
+
+jobs:
+  imagery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: .github
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build the catalog
+        run: mkdir -p pub && python .github/scripts/noaa_imagery.py --out pub/noaa-imagery.json
+
+      - name: Publish to the data-imagery branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd pub
+          git init -q -b data-imagery
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          printf 'NOAA aerial imagery catalog for the CAT Assessment Wall. Written every 6 hours by .github/workflows/noaa-imagery.yml on main.\n' > README.md
+          git add -A
+          git commit -qm "NOAA imagery catalog $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data-imagery

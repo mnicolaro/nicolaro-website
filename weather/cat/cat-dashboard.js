@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.2.5';
+const BUILD = '3.3.0';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -77,7 +77,7 @@ const DEFAULTS = {
   thresholds:{crit:80, high:65, elev:40},
   layers:{statenames:true, labels:true, warnings:true, forecast:true, surveys:true, dmgrep:true, hail:true, tornado:true, wind:true, flood:true, winter:true,
     quakes:true, radar:false, counties:false, states:true, pins:false,
-    hailswath:true, mesh:true, evac:true, fires:true, tropical:true, shake:true, rain:false, density:false, roads:false},
+    hailswath:true, mesh:true, evac:true, fires:true, tropical:true, shake:true, rain:false, density:false, roads:false, outage:false},
   roadCauses:{weather:true, construction:true, incident:true}, roadFullOnly:false, roadsOnly:false,
   rainH:24,
   opacity:0.55
@@ -487,6 +487,14 @@ function powerText(e, always){
     `utilities that share outage data (ODIN).${gap}`;
   return `Power outages: no outage data for this area. None of the ${p.n === 1 ? 'county' : p.n + ' counties'} of concern is served by a utility that shares outage data (ODIN).`;
 }
+// 3.3.0: outage map layer colours (percent of customers out) and its status note
+const OUT_RAMP = [['<1', '#fde68a'], ['1', '#fbbf24'], ['5', '#f97316'], ['15', '#dc2626'], ['35+', '#7f1d1d']];
+function outageNote(){
+  if (C.demo) return 'Not shown in demonstration mode.';
+  const P = P2.power; if (!P) return 'Outage data not loaded yet.';
+  const n = Object.values(P.counties).filter(o => o.out > 0).length;
+  return `${n} count${n === 1 ? 'y' : 'ies'} with outages${P.generated ? ', as of ' + when(P.generated) : ''}. Counties not shaded have no reported outages or no utility sharing data.`;
+}
 function powerRow(e){
   const p = powerFor(e);
   if (!p.n) return '<span class="k-note">No counties of concern</span>';
@@ -495,6 +503,143 @@ function powerRow(e){
   if (p.total > 0) return `${fmtN(p.total)} customers out · ${p.outs.length} of ${p.n} counties${tag}` + (p.covered < p.n ? `<div class="k-note">${p.n - p.covered} count${p.n - p.covered === 1 ? 'y' : 'ies'} without outage data</div>` : '');
   if (p.covered > 0) return `None reported${tag}<div class="k-note">${p.covered} of ${p.n} counties covered by reporting utilities</div>`;
   return '<span class="k-note">No outage data for this area (no reporting utility serves these counties)</span>';
+}
+// ---------------------------------------------------------------- 3.3.0: before / after imagery (Phase 4)
+// A swipe comparison for one event. Before: Esri World Imagery (sharp, usually months to a few years old) or a NASA satellite
+// pass from before the event. After: NOAA aerial photos where NOAA flew the disaster (catalog built every 6 hours by the
+// noaa-imagery GitHub Action), otherwise NASA Harmonized Landsat Sentinel-2 (HLS, 30 m, a pass every 2–3 days, clouds permitting).
+// All free and public; tiles load straight from each provider.
+const IMG_CAT_URL = 'https://raw.githubusercontent.com/mnicolaro/nicolaro-website/data-imagery/noaa-imagery.json';
+const ESRI_IMG = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const GIBS_HLS = (layer, d) => `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/${layer}/default/${d}/GoogleMapsCompatible_Level12/{z}/{y}/{x}.png`;
+const DAY = 86400000, isoDay = t => new Date(t).toISOString().slice(0, 10);
+function loadNoaaImagery(){
+  if (P2.noaaImg && Date.now() - P2.noaaImg.time < 3*3600000) return Promise.resolve();
+  return once('noaaimg', async () => {
+    try {
+      const r = await W.xfetch(IMG_CAT_URL + '?t=' + Math.floor(Date.now()/3600000), {cache:'no-store'});
+      if (!r.ok) throw new Error(r.status === 404 ? 'Not published yet' : 'HTTP ' + r.status);
+      const j = await r.json();
+      if (!j || j.product !== 'noaa-imagery' || !Array.isArray(j.layers)) throw new Error('Unexpected response');
+      P2.noaaImg = {layers:j.layers, generated:Date.parse(j.generated) || null, time:Date.now()};
+      W.srcMark('noaaimg', true, null, P2.noaaImg.generated || Date.now());
+    } catch (e) { W.srcMark('noaaimg', false, e); }
+  });
+}
+// NOAA flights that overlap the event and were flown from a day before it started to 60 days after; one entry per flight day
+function noaaFor(e){
+  const L = (P2.noaaImg && P2.noaaImg.layers) || [], b = e.bbox, t0 = e.t0 - DAY, t1 = e.t0 + 60*DAY;
+  const hit = L.filter(x => x.b[0] <= b[2] && x.b[2] >= b[0] && x.b[1] <= b[3] && x.b[3] >= b[1])
+    .filter(x => { const t = Date.parse(x.d + 'T12:00:00Z'); return t >= t0 && t <= t1; });
+  const byDay = new Map();
+  for (const x of hit) (byDay.get(x.d) || byDay.set(x.d, []).get(x.d)).push(x);
+  return [...byDay.entries()].sort((a, b2) => a[0].localeCompare(b2[0])).map(([d, ls]) => ({d, layers:ls, ev:ls.find(x => x.ev)?.ev || null}));
+}
+let IMG = null;      // the open comparison: {e, maps:[before, after], x, before, after, nasaDay, beforeDay}
+function closeImagery(){
+  if (!IMG) return;
+  for (const m of IMG.maps) try { m.remove(); } catch (err) {}
+  IMG = null;
+  const sh = $('#kModal .k-sheet'); if (sh) sh.classList.remove('k-wide');
+}
+function imgStyle(kind, e){
+  const src = {}, layers = [{id:'bg', type:'background', paint:{'background-color':'#1b2733'}}];
+  const add = (id, tiles, maxzoom, attribution, extra) => { src[id] = Object.assign({type:'raster', tiles:[tiles], tileSize:256, maxzoom, attribution}, extra); layers.push({id, type:'raster', source:id}); };
+  if (kind.t === 'esri') add('esri', ESRI_IMG, 19, 'Imagery © Esri, Maxar, Earthstar Geographics');
+  else if (kind.t === 'nasa'){
+    add('hlsl', GIBS_HLS('HLS_L30_Nadir_BRDF_Adjusted_Reflectance', kind.d), 12, 'NASA GIBS · HLS (Landsat, Sentinel-2)');
+    add('hlss', GIBS_HLS('HLS_S30_Nadir_BRDF_Adjusted_Reflectance', kind.d), 12, 'NASA GIBS · HLS (Landsat, Sentinel-2)');
+  } else if (kind.t === 'noaa'){
+    add('esriu', ESRI_IMG, 19, 'Imagery © Esri, Maxar, Earthstar Geographics');      // underneath, outside the flight strips
+    layers[layers.length - 1].paint = {'raster-opacity':.35, 'raster-saturation':-1};
+    kind.layers.forEach((x, i) => add('noaa' + i, x.u, 20, 'NOAA NGS emergency response imagery', {bounds:x.b, minzoom:8}));   // only inside each flight's area
+  }
+  // where the event is: counties of concern outlined, storm reports as dots (damage reports red)
+  const feats = [...e.counties.values()].map(x => ({type:'Feature', geometry:x.c.geom, properties:{k:'co'}}))
+    .concat((e.reports || []).filter(m => m.lon != null).map(m => ({type:'Feature', geometry:{type:'Point', coordinates:[m.lon, m.lat]}, properties:{k:'rep', d:m.damage ? 1 : 0}})));
+  src.ev = {type:'geojson', data:{type:'FeatureCollection', features:feats}};
+  layers.push({id:'ev-co', type:'line', source:'ev', filter:['==', ['get','k'], 'co'], paint:{'line-color':'#ffd166', 'line-width':1.4, 'line-opacity':.8}});
+  layers.push({id:'ev-rep', type:'circle', source:'ev', filter:['==', ['get','k'], 'rep'],
+    paint:{'circle-radius':4.5, 'circle-color':['case', ['==', ['get','d'], 1], '#ff4d5e', '#ffffff'], 'circle-stroke-color':'#0d1620', 'circle-stroke-width':1.2, 'circle-opacity':.9}});
+  return {version:8, sources:src, layers};
+}
+const imgLabel = k => k.t === 'esri' ? 'Esri World Imagery (sharp; date varies, usually before the event)'
+  : k.t === 'nasa' ? `NASA satellite, ${k.d} (30 m; clouds may cover the ground)` : `NOAA aerial photos, ${k.d} (shows individual roofs)`;
+async function openImagery(e){
+  if (!e) return;
+  closeImagery();
+  openModal('Before / after imagery: ' + e.name, '<p class="k-note">Looking for imagery…</p>');
+  if (!C.demo) await loadNoaaImagery();
+  const flights = C.demo ? [] : noaaFor(e);
+  const today = Date.now(), lastNasa = today - 3*DAY;          // NASA posts HLS a few days after each pass
+  const nasaAfter = Math.min(Math.max(e.t0 + DAY, Math.min(lastNasa, e.t0 + 10*DAY)), lastNasa);
+  IMG = {e, x:.5, maps:[], before:{t:'esri'}, after:flights.length ? {t:'noaa', d:flights[flights.length - 1].d, layers:flights[flights.length - 1].layers} : {t:'nasa', d:isoDay(nasaAfter)},
+    flights};
+  const sh = $('#kModal .k-sheet'); if (sh) sh.classList.add('k-wide');
+  const fOpts = flights.map(f => `<option value="noaa:${f.d}">NOAA aerial photos — ${esc(f.d)}${f.ev ? ' · ' + esc(f.ev) : ''}</option>`).join('');
+  $('#kMBody').innerHTML = `<div class="k-imgbar">
+      <label>Before <select id="kImgB"><option value="esri">Sharp satellite basemap (Esri)</option><option value="nasa">NASA satellite, day before the event</option></select></label>
+      <label>After <select id="kImgA">${fOpts}<option value="nasa">NASA satellite, after the event</option></select></label>
+      <span class="k-imgday" id="kImgDay" hidden><button id="kImgPrev" aria-label="Earlier day">◀</button><b id="kImgD"></b><button id="kImgNext" aria-label="Later day">▶</button></span></div>
+    <div class="k-cmp" id="kCmp"><div class="m" id="kCmpA"></div><div class="m b" id="kCmpB"></div>
+      <div class="k-cmp-bar" id="kCmpBar"><span>⟷</span></div><div class="k-cmp-l" id="kCmpL"></div><div class="k-cmp-r" id="kCmpR"></div></div>
+    <p class="k-note" id="kImgNote"></p>
+    <p class="k-note">Drag the bar to compare. Yellow lines: counties of concern. Dots: storm reports (red: damage described).
+      ${flights.length ? '' : '<b>NOAA has not flown this area for this event,</b> so the "after" side uses NASA satellite passes. They show flood water, burn scars and large tornado tracks, not hail or wind damage to individual buildings. '}
+      NASA passes come every 2–3 days and appear a few days later; use ◀ ▶ to step through days when a day is blank or cloudy.
+      Imagery: Esri World Imagery; NOAA NGS Emergency Response Imagery; NASA GIBS / HLS. For situational awareness only.</p>`;
+  $('#kImgA').value = IMG.after.t === 'noaa' ? 'noaa:' + IMG.after.d : 'nasa';
+  const mk = (id, kind) => new maplibregl.Map({container:id, style:imgStyle(kind, e), attributionControl:false, dragRotate:false, pitchWithRotate:false,
+    bounds:padBox(e.bbox), fitBoundsOptions:{padding:30, maxZoom:14}, maxZoom:19});
+  IMG.maps = [mk('kCmpA', IMG.before), mk('kCmpB', IMG.after)];
+  IMG.maps.forEach((m, i) => m.addControl(new maplibregl.AttributionControl({compact:true}), i ? 'bottom-right' : 'bottom-left'));
+  // keep both maps on the same view
+  let sync = false;
+  IMG.maps.forEach((m, i) => m.on('move', () => { if (sync) return; sync = true; const o = IMG.maps[1 - i];
+    o.jumpTo({center:m.getCenter(), zoom:m.getZoom(), bearing:m.getBearing(), pitch:m.getPitch()}); sync = false; }));
+  imgLayout(); imgLabels();
+  const box = $('#kCmp'), bar = $('#kCmpBar');
+  let drag = false;
+  const at = ev => { const r = box.getBoundingClientRect(); IMG.x = clamp((ev.clientX - r.left)/r.width, 0, 1); imgLayout(); };
+  bar.addEventListener('pointerdown', ev => { drag = true; bar.setPointerCapture(ev.pointerId); ev.preventDefault(); });
+  bar.addEventListener('pointermove', ev => { if (drag) at(ev); });
+  bar.addEventListener('pointerup', () => { drag = false; });
+  $('#kImgB').addEventListener('change', ev => {
+    IMG.before = ev.target.value === 'nasa' ? {t:'nasa', d:isoDay(e.t0 - DAY)} : {t:'esri'};
+    IMG.maps[0].setStyle(imgStyle(IMG.before, e)); imgLabels();
+  });
+  $('#kImgA').addEventListener('change', ev => {
+    const v = ev.target.value;
+    if (v === 'nasa') IMG.after = {t:'nasa', d:isoDay(nasaAfter)};
+    else { const f = flights.find(x => 'noaa:' + x.d === v); IMG.after = {t:'noaa', d:f.d, layers:f.layers}; }
+    IMG.maps[1].setStyle(imgStyle(IMG.after, e)); imgLabels();
+  });
+  const step = n => {
+    const k = IMG.after.t === 'nasa' ? IMG.after : IMG.before.t === 'nasa' ? IMG.before : null; if (!k) return;
+    const t = Date.parse(k.d + 'T12:00:00Z') + n*DAY;
+    if (t > today || t < e.t0 - 60*DAY) return;
+    k.d = isoDay(t);
+    IMG.maps[k === IMG.after ? 1 : 0].setStyle(imgStyle(k, e)); imgLabels();
+  };
+  $('#kImgPrev').addEventListener('click', () => step(-1)); $('#kImgNext').addEventListener('click', () => step(1));
+}
+function padBox(b){
+  const w = Math.max(b[2] - b[0], .08), h = Math.max(b[3] - b[1], .06), cx = (b[0] + b[2])/2, cy = (b[1] + b[3])/2;
+  return [[cx - w/2, cy - h/2], [cx + w/2, cy + h/2]];
+}
+function imgLayout(){
+  if (!IMG) return;
+  const pct = (IMG.x*100).toFixed(2) + '%';
+  $('#kCmpB').style.clipPath = `inset(0 0 0 ${pct})`; $('#kCmpBar').style.left = pct;
+}
+function imgLabels(){
+  if (!IMG) return;
+  $('#kCmpL').textContent = 'Before: ' + imgLabel(IMG.before); $('#kCmpR').textContent = 'After: ' + imgLabel(IMG.after);
+  const nk = IMG.after.t === 'nasa' ? IMG.after : IMG.before.t === 'nasa' ? IMG.before : null;
+  $('#kImgDay').hidden = !nk; if (nk) $('#kImgD').textContent = (nk === IMG.after ? 'After: ' : 'Before: ') + nk.d;
+  $('#kImgNote').textContent = IMG.after.t === 'noaa'
+    ? `NOAA flew ${IMG.after.layers.length} strip${IMG.after.layers.length === 1 ? '' : 's'} here on ${IMG.after.d}. Zoom in to see the photos; outside the strips the map is shown faded in grey.`
+    : `Event started ${when(IMG.e.t0)}.`;
 }
 // USGS ShakeMap intensity contours for one earthquake → closed polygons by intensity
 const SHAKE_MIN = q => q.mag >= 4.5 || (q.alert && q.alert !== 'green') || q.mmi >= 5;
@@ -1855,6 +2000,7 @@ const SOURCES = [
   ['mesh', 'MRMS radar hail swaths (MESH 24-h max, converted by the nicolaro.com GitHub Action)', 'nicolaro.com/weather/mesh', 45, 120],
   ['power', 'Power outages (ODIN, Oak Ridge National Laboratory; collected by the nicolaro.com GitHub Action)', 'raw.githubusercontent.com (data-power)', 30, 45],
   ['roads', 'Road closures (state DOT feeds, collected by the nicolaro.com GitHub Action)', 'raw.githubusercontent.com (data-roads)', 30, 45],
+  ['noaaimg', 'NOAA aerial imagery catalog (NGS emergency response flights; collected by the nicolaro.com GitHub Action; loaded when imagery is opened)', 'raw.githubusercontent.com (data-imagery)', 0],
   ['rain', 'MRMS rainfall tiles (when the layer is on)', 'mesonet.agron.iastate.edu', 0],
   ['counties', 'Census county boundaries (bundled)', 'us-atlas · Census cartographic boundaries', 0], ['census', 'Census county population & housing (bundled)', 'ACS 2019–2023 5-year · public domain', 0]
 ];
@@ -1919,6 +2065,9 @@ function addLayers(){
   // Phase 2 context layers (drawn first so event layers sit on top)
   m.addLayer({id:'cat-density', type:'fill', source:'cat-counties', layout:{visibility:'none'}, filter:['has', 'd'],
     paint:{'fill-color':['interpolate', ['linear'], ['get','d'], 1, '#14232f', 10, '#1f4560', 50, '#2a6a93', 200, '#3b8bc2', 1000, '#6db3e6', 5000, '#cde9ff'], 'fill-opacity':.6}}, below);
+  // 3.3.0: power outages by county (ODIN): percent of customers without power
+  m.addLayer({id:'cat-outage', type:'fill', source:'cat-counties', layout:{visibility:'none'}, filter:['has', 'o'],
+    paint:{'fill-color':['step', ['get','o'], OUT_RAMP[0][1], 1, OUT_RAMP[1][1], 5, OUT_RAMP[2][1], 15, OUT_RAMP[3][1], 35, OUT_RAMP[4][1]], 'fill-opacity':.62}}, below);
   m.addLayer({id:'cat-trop-cone', type:'fill', source:'cat-trop', filter:['==', ['get','k'], 'cone'], layout:{visibility:'none'}, paint:{'fill-color':'#ffffff', 'fill-opacity':.09}}, below);
   m.addLayer({id:'cat-fp-wind', type:'fill', source:'cat-fp', filter:['in', ['get','kind'], ['literal', ['hwind50', 'hwind64']]], layout:{visibility:'none'},
     paint:{'fill-color':['get','color'], 'fill-opacity':.28}}, below);
@@ -2041,8 +2190,12 @@ function roadIcon(m, id, color, letter, hollow){
 }
 function setCountySource(){
   const m = W.map; if (!m || !layersAdded || !CO.ready || !m.getSource('cat-counties')) return;
+  const PW = C.demo ? null : P2.power;
   m.getSource('cat-counties').setData({type:'FeatureCollection', features:CO.list.map(c => {
     const p = popOf(c.fips); const props = {f:c.fips}; if (p != null && c.area > 0) props.d = Math.round(p/c.area*10)/10;
+    // 3.3.0: share of customers without power (ODIN), for the outage layer
+    const o = PW && PW.counties[c.fips];
+    if (o && o.out > 0) props.o = o.served > 0 ? Math.min(100, Math.round(o.out/o.served*1000)/10) : 0.1;
     return {type:'Feature', geometry:c.geom, properties:props};
   })});
 }
@@ -2141,7 +2294,7 @@ const CAT_LAYERS = {
   labels:['cat-label', 'cat-label-elev', 'cat-label-mon'], warnings:['cat-warn-fill', 'cat-warn-line', 'cat-evcounty-fill', 'cat-evcounty-line', 'cat-evcounty-wline'], forecast:['cat-fcst-fill', 'cat-fcst-line'],
   surveys:['cat-obsfp-fill', 'cat-obsfp-line', 'cat-fp-tor'], quakes:['cat-eq-dot'], counties:['cat-county-line'], states:['state-line'],
   hailswath:['cat-fp-hail'], mesh:['cat-mesh-fill', 'cat-mesh-line'], evac:['cat-evac-fill', 'cat-evac-line', 'cat-evac-cline'], fires:['cat-fire-fill', 'cat-fire-line'], tropical:['cat-trop-cone', 'cat-trop-coneline', 'cat-trop-track', 'cat-trop-pt', 'cat-trop-lbl', 'cat-fp-wind'],
-  shake:['cat-shake-fill', 'cat-shake-line'], density:['cat-density'], roads:['cat-road-case', 'cat-road-line', 'cat-road-pline', 'cat-road-pt']
+  shake:['cat-shake-fill', 'cat-shake-line'], density:['cat-density'], outage:['cat-outage'], roads:['cat-road-case', 'cat-road-line', 'cat-road-pline', 'cat-road-pt']
 };
 const ROADS_ONLY_KEEP = new Set(['statenames', 'states', 'counties']);   // context layers that stay in the closures-only view
 function applyLayers(){
@@ -2335,6 +2488,7 @@ function renderLegend(){
       on('shake') && O.shake && item(sw(shakeColor(5)) + sw(shakeColor(6)) + sw(shakeColor(7)), 'Shaking V · VI · VII+')),
     row(on('rain') && item(sw('linear-gradient(90deg,#7fcdff,#1e6eff,#ffd43b,#ff6b6b)'), `Rainfall, last ${C.rainH} h (radar)`),
       on('density') && item(sw('linear-gradient(90deg,#14232f,#3b8bc2,#cde9ff)'), 'People per mi²')),
+    on('outage') ? `<div class="row">${ramp(OUT_RAMP.map(x => x[1]), OUT_RAMP.map(x => x[0]))}<span class="it"><span>Customers without power, % (ODIN)</span></span></div>` : '',
     roadRow
   ].join('');
   L.classList.toggle('min', !!C.legendMin);
@@ -2371,13 +2525,13 @@ function renderLayers(){
     ${cb('fires', 'Wildfire perimeters')}${cb('shake', 'Earthquake shaking (ShakeMap)')}
     <h4>Public reports</h4>${cb('dmgrep', 'Reported storm damage')}${cb('hail', 'Hail reports')}${cb('tornado', 'Tornado reports')}${cb('wind', 'Wind reports')}${cb('flood', 'Flash flooding & river gauges')}${cb('winter', 'Winter storms / freeze reports')}
     <h4>Transportation (separate from events)</h4>${cb('roads', 'Road closures (state DOT)')}<label class="sub">Storm-related, construction and other closures, labeled by cause. More options under Roads.</label>
-    <h4>Other hazards & context</h4>${cb('quakes', 'Earthquakes')}${cb('rain', 'Rainfall (radar estimate)')}${C.layers.rain ? rainSel : ''}${cb('density', 'Population density (Census)')}
+    <h4>Other hazards & context</h4>${cb('quakes', 'Earthquakes')}${cb('rain', 'Rainfall (radar estimate)')}${C.layers.rain ? rainSel : ''}${cb('density', 'Population density (Census)')}${cb('outage', 'Power outages (ODIN, % of customers out)')}${C.layers.outage ? `<label class="sub">${esc(outageNote())}</label>` : ''}
     ${cb('statenames', 'State names')}${cb('radar', 'Weather radar (latest)')}${cb('counties', 'County boundaries')}${cb('states', 'State boundaries')}${cb('pins', 'My pins (private to this device)')}
     <h4>Overlay opacity</h4><input type="range" min="0.15" max="1" step="0.05" value="${C.opacity}" id="kOpacity" aria-label="Overlay opacity">
     <h4>Not available yet</h4>${pend('Storm surge inundation', 'Later phase')}
-    ${pend('Public building footprints', 'Phase 4')}${pend('Power outage map layer', 'Event details and briefings use ODIN')}`;
+    ${pend('Public building footprints', 'Phase 4')}`;
   $$('[data-l]', P).forEach(x => x.addEventListener('change', () => { C.layers[x.dataset.l] = x.checked; saveC(); applyLayers(); if (x.dataset.l === 'roads') renderRoads(); renderLegend(); keyFromView();
-    if (x.dataset.l === 'rain') renderLayers(); }));
+    if (x.dataset.l === 'rain' || x.dataset.l === 'outage') renderLayers(); }));
   const rh = $('#kRainH'); if (rh) rh.addEventListener('change', () => { C.rainH = +rh.value; saveC(); applyLayers(); renderLegend(); });
   $('#kOpacity').addEventListener('input', e => { C.opacity = +e.target.value; saveC(); applyLayers(); });
 }
@@ -2558,7 +2712,7 @@ function renderDetail(){
       <span class="k-badge">${glyph} ${label}${e.score != null ? ' — ' + e.score + '/100' : ''}</span>
       <span class="k-tag">${st[1]} ${esc(st[0])}</span><span class="k-tag">${esc(e.status)}</span><span class="k-tag">Confidence: ${esc(e.confidence)}</span>
     </div>
-    <div class="k-exp" style="margin:.4em 0"><button data-x="ev-brief" class="on">${ICON.doc} Event briefing</button><button data-x="ev-pdf">Event report (PDF)</button></div>
+    <div class="k-exp" style="margin:.4em 0"><button data-x="ev-brief" class="on">${ICON.doc} Event briefing</button><button data-x="ev-img">Before / after imagery</button><button data-x="ev-pdf">Event report (PDF)</button></div>
     <h3>Event identification</h3>
     <dl class="k-kv">${row('Reference', `<b>${esc(e.id)}</b> <span class="k-note">(Weather Wall reference, not an industry catastrophe number)</span>`)}
       ${row('Type', esc(e.type))}${row('Perils', esc([...e.perils].map(p => DAMAGE[p] ? DAMAGE[p].label : ({evac:'Evacuation', shelter:'Shelter in place'})[p] || p).join(', ')))}
@@ -2758,6 +2912,7 @@ function eventFeatures(e){
   return F2;
 }
 function doExport(kind, e){
+  if (kind === 'ev-img'){ openImagery(e); return; }
   const list = filtered();
   if (kind === 'ev-co' && e){
     const rows = [...e.counties.values()].sort((a, b) => a.c.st.localeCompare(b.c.st) || a.c.name.localeCompare(b.c.name)).map(x => {
@@ -2849,8 +3004,8 @@ function onMapClick(ev){
 }
 
 // ---------------------------------------------------------------- modals
-function openModal(title, html){ $('#kMTitle').textContent = title; $('#kMBody').innerHTML = html; $('#kModal').hidden = false; $('#kMClose').focus(); }
-function closeModal(){ $('#kModal').hidden = true; }
+function openModal(title, html){ if (IMG && !/^Before \/ after/.test(title)) closeImagery(); $('#kMTitle').textContent = title; $('#kMBody').innerHTML = html; $('#kModal').hidden = false; $('#kMClose').focus(); }
+function closeModal(){ closeImagery(); $('#kModal').hidden = true; }
 function openCounties(){
   const M = CAT._metrics; if (!M || !M.countyMap) return;
   const selEv = selId && EVENTS.find(e => e.id === selId);
@@ -4155,7 +4310,7 @@ async function refreshAll(quiet){
   if (!quiet || stale(P2.evac && P2.evac.time, 5) || (W.SRC.evac && W.SRC.evac.ok === false && stale(W.SRC.evac.lastAttempt, 5))) jobs.push(loadEvac().then(rebuild));
   if (!quiet || stale(P2.mesh && P2.mesh.time, 10) || (W.SRC.mesh && W.SRC.mesh.ok === false && stale(W.SRC.mesh.lastAttempt, 10))) jobs.push(loadMesh().then(rebuild));
   if (!quiet || stale(P2.roads && P2.roads.time, 5) || (W.SRC.roads && W.SRC.roads.ok === false && stale(W.SRC.roads.lastAttempt, 5))) jobs.push(loadRoads().then(() => { renderRoads(); keyFromView(); }));
-  if (!quiet || stale(P2.power && P2.power.time, 5) || (W.SRC.power && W.SRC.power.ok === false && stale(W.SRC.power.lastAttempt, 5))) jobs.push(loadPower().then(() => { if (detailOpen) renderDetail(); }));
+  if (!quiet || stale(P2.power && P2.power.time, 5) || (W.SRC.power && W.SRC.power.ok === false && stale(W.SRC.power.lastAttempt, 5))) jobs.push(loadPower().then(() => { setCountySource(); if (detailOpen) renderDetail(); }));
   if (!quiet || !W.spcTime[3] || Date.now() - W.spcTime[3] > 60*60000) jobs.push(W.loadSpc(3));   // day 3 is used by the daily briefing
   if (quiet || refreshing) return;
   // manual refresh: show progress until every source has answered, then rebuild and confirm
