@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.3.0';
+const BUILD = '3.3.1';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -552,7 +552,7 @@ function imgStyle(kind, e){
   } else if (kind.t === 'noaa'){
     add('esriu', ESRI_IMG, 19, 'Imagery © Esri, Maxar, Earthstar Geographics');      // underneath, outside the flight strips
     layers[layers.length - 1].paint = {'raster-opacity':.35, 'raster-saturation':-1};
-    kind.layers.forEach((x, i) => add('noaa' + i, x.u, 20, 'NOAA NGS emergency response imagery', {bounds:x.b, minzoom:8}));   // only inside each flight's area
+    // the NOAA photos themselves are drawn by noaaOverlay(): their server sends no CORS header, which the map engine needs
   }
   // where the event is: counties of concern outlined, storm reports as dots (damage reports red)
   const feats = [...e.counties.values()].map(x => ({type:'Feature', geometry:x.c.geom, properties:{k:'co'}}))
@@ -593,6 +593,8 @@ async function openImagery(e){
     bounds:padBox(e.bbox), fitBoundsOptions:{padding:30, maxZoom:14}, maxZoom:19});
   IMG.maps = [mk('kCmpA', IMG.before), mk('kCmpB', IMG.after)];
   IMG.maps.forEach((m, i) => m.addControl(new maplibregl.AttributionControl({compact:true}), i ? 'bottom-right' : 'bottom-left'));
+  IMG.noaa = noaaOverlay(IMG.maps[1]);
+  IMG.noaa.set(IMG.after.t === 'noaa' ? IMG.after.layers : null);
   // keep both maps on the same view
   let sync = false;
   IMG.maps.forEach((m, i) => m.on('move', () => { if (sync) return; sync = true; const o = IMG.maps[1 - i];
@@ -612,7 +614,7 @@ async function openImagery(e){
     const v = ev.target.value;
     if (v === 'nasa') IMG.after = {t:'nasa', d:isoDay(nasaAfter)};
     else { const f = flights.find(x => 'noaa:' + x.d === v); IMG.after = {t:'noaa', d:f.d, layers:f.layers}; }
-    IMG.maps[1].setStyle(imgStyle(IMG.after, e)); imgLabels();
+    IMG.maps[1].setStyle(imgStyle(IMG.after, e)); IMG.noaa.set(IMG.after.t === 'noaa' ? IMG.after.layers : null); imgLabels();
   });
   const step = n => {
     const k = IMG.after.t === 'nasa' ? IMG.after : IMG.before.t === 'nasa' ? IMG.before : null; if (!k) return;
@@ -622,6 +624,36 @@ async function openImagery(e){
     IMG.maps[k === IMG.after ? 1 : 0].setStyle(imgStyle(k, e)); imgLabels();
   };
   $('#kImgPrev').addEventListener('click', () => step(-1)); $('#kImgNext').addEventListener('click', () => step(1));
+}
+// 3.3.1: NOAA aerial tiles as plain <img> elements laid over the map (an <img> needs no CORS header; the map engine does).
+// Map rotation and tilt are off in this view, so each tile is an axis-aligned square placed from its corner coordinates.
+function noaaOverlay(m){
+  const box = document.createElement('div'); box.className = 'k-noaa'; m.getContainer().appendChild(box);
+  const imgs = new Map(); let layers = null;
+  const tx = (lon, n) => (lon + 180)/360*n, ty = (lat, n) => { const r = lat*Math.PI/180; return (1 - Math.log(Math.tan(r) + 1/Math.cos(r))/Math.PI)/2*n; };
+  const lonOf = (x, n) => x/n*360 - 180, latOf = (y, n) => Math.atan(Math.sinh(Math.PI*(1 - 2*y/n)))*180/Math.PI;
+  const draw = () => {
+    const want = new Set();
+    if (layers && m.getZoom() >= 7.5){
+      const z = clamp(Math.round(m.getZoom()) + 1, 8, 20), n = 2 ** z, b = m.getBounds();   // map zoom counts 512-px tiles; NOAA tiles are 256 px
+      for (const L of layers){
+        const w = Math.max(b.getWest(), L.b[0]), e = Math.min(b.getEast(), L.b[2]), s = Math.max(b.getSouth(), L.b[1]), no = Math.min(b.getNorth(), L.b[3]);
+        if (w >= e || s >= no) continue;
+        const x0 = Math.floor(tx(w, n)), x1 = Math.floor(tx(e, n)), y0 = Math.floor(ty(no, n)), y1 = Math.floor(ty(s, n));
+        if ((x1 - x0 + 1)*(y1 - y0 + 1) > 400) continue;
+        for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++){
+          const url = L.u.replace('{z}', z).replace('{x}', x).replace('{y}', y); want.add(url);
+          let im = imgs.get(url);
+          if (!im){ im = new Image(); im.alt = ''; im.decoding = 'async'; im.onerror = () => { im.style.visibility = 'hidden'; }; im.src = url; imgs.set(url, im); box.appendChild(im); }
+          const p0 = m.project([lonOf(x, n), latOf(y, n)]), p1 = m.project([lonOf(x + 1, n), latOf(y + 1, n)]);
+          im.style.left = p0.x + 'px'; im.style.top = p0.y + 'px'; im.style.width = (p1.x - p0.x + .5) + 'px'; im.style.height = (p1.y - p0.y + .5) + 'px';
+        }
+      }
+    }
+    for (const [url, im] of imgs) if (!want.has(url)){ im.remove(); imgs.delete(url); }
+  };
+  m.on('move', draw); m.on('resize', draw);
+  return {set(ls){ layers = ls; draw(); }};
 }
 function padBox(b){
   const w = Math.max(b[2] - b[0], .08), h = Math.max(b[3] - b[1], .06), cx = (b[0] + b[2])/2, cy = (b[1] + b[3])/2;

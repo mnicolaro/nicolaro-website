@@ -351,3 +351,6 @@ body:not(.cat) .k-atoast{display:none}
 .k-cmp-bar::before{content:'';position:absolute;inset:0 -1.2em}
 .k-cmp-l,.k-cmp-r{position:absolute;top:.5em;z-index:2;max-width:44%;padding:.3em .6em;border-radius:.4em;background:rgba(13,22,32,.82);color:#fff;font-size:.92em;font-weight:600;pointer-events:none}
 .k-cmp-l{left:.5em}.k-cmp-r{right:.5em;text-align:right}
+/* 3.3.1: NOAA aerial photo tiles laid over the "after" map */
+.k-noaa{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:1}
+.k-noaa img{position:absolute;max-width:none;user-select:none}
