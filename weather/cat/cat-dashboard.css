@@ -354,3 +354,17 @@ body:not(.cat) .k-atoast{display:none}
 /* 3.3.1: NOAA aerial photo tiles laid over the "after" map */
 .k-noaa{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:1}
 .k-noaa img{position:absolute;max-width:none;user-select:none}
+/* 3.3.5: before / after view drawn with plain images and SVG (no extra WebGL maps) */
+.k-cmp{cursor:grab;user-select:none}
+.k-cmp:active{cursor:grabbing}
+.k-cmp .m{overflow:hidden;background:#1b2733}
+.k-tv,.k-tv-l{position:absolute;inset:0}
+.k-tv img{position:absolute;max-width:none;user-select:none;-webkit-user-drag:none;pointer-events:none}
+.k-tv-svg{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
+.k-tv-svg path{fill:none}
+.k-tv-svg path.co{stroke:#ffd166;stroke-width:1.4;stroke-opacity:.8}
+.k-tv-svg path.strip{stroke:#22d3ee;stroke-width:2.5;stroke-dasharray:8 5;fill:#22d3ee;fill-opacity:.08}
+.k-tv-svg circle.rep{fill:#fff;stroke:#0d1620;stroke-width:1.2}
+.k-tv-svg circle.rep.d{fill:#ff4d5e}
+.k-cmp-zoom{position:absolute;right:.5em;bottom:.5em;z-index:4;display:flex;flex-direction:column;gap:.3em}
+.k-cmp-zoom button{width:2.4em;height:2.4em;font-size:1.2em;font-weight:800;border-radius:.4em}
