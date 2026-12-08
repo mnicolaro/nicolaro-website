@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.3.1';
+const BUILD = '3.3.2';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -569,8 +569,8 @@ async function openImagery(e){
   if (!e) return;
   closeImagery();
   openModal('Before / after imagery: ' + e.name, '<p class="k-note">Looking for imagery…</p>');
-  if (!C.demo) await loadNoaaImagery();
-  const flights = C.demo ? [] : noaaFor(e);
+  if (!C.demo || e.noaaBrowse) await loadNoaaImagery();
+  const flights = C.demo && !e.noaaBrowse ? [] : noaaFor(e);
   const today = Date.now(), lastNasa = today - 3*DAY;          // NASA posts HLS a few days after each pass
   const nasaAfter = Math.min(Math.max(e.t0 + DAY, Math.min(lastNasa, e.t0 + 10*DAY)), lastNasa);
   IMG = {e, x:.5, maps:[], before:{t:'esri'}, after:flights.length ? {t:'noaa', d:flights[flights.length - 1].d, layers:flights[flights.length - 1].layers} : {t:'nasa', d:isoDay(nasaAfter)},
@@ -589,8 +589,10 @@ async function openImagery(e){
       NASA passes come every 2–3 days and appear a few days later; use ◀ ▶ to step through days when a day is blank or cloudy.
       Imagery: Esri World Imagery; NOAA NGS Emergency Response Imagery; NASA GIBS / HLS. For situational awareness only.</p>`;
   $('#kImgA').value = IMG.after.t === 'noaa' ? 'noaa:' + IMG.after.d : 'nasa';
+  // browsing a past disaster: start on the chosen flight day's area rather than the whole disaster
+  const startBox = e.noaaBrowse && IMG.after.t === 'noaa' ? IMG.after.layers.map(x => x.b).reduce(bboxUnion) : e.bbox;
   const mk = (id, kind) => new maplibregl.Map({container:id, style:imgStyle(kind, e), attributionControl:false, dragRotate:false, pitchWithRotate:false,
-    bounds:padBox(e.bbox), fitBoundsOptions:{padding:30, maxZoom:14}, maxZoom:19});
+    bounds:padBox(startBox), fitBoundsOptions:{padding:30, maxZoom:14}, maxZoom:19});
   IMG.maps = [mk('kCmpA', IMG.before), mk('kCmpB', IMG.after)];
   IMG.maps.forEach((m, i) => m.addControl(new maplibregl.AttributionControl({compact:true}), i ? 'bottom-right' : 'bottom-left'));
   IMG.noaa = noaaOverlay(IMG.maps[1]);
@@ -654,6 +656,39 @@ function noaaOverlay(m){
   };
   m.on('move', draw); m.on('resize', draw);
   return {set(ls){ layers = ls; draw(); }};
+}
+// 3.3.2: every NOAA flight in the catalog, grouped into disasters, each opening the same before / after view. Lets past
+// flights (e.g. last season's hurricanes) be viewed and tested when no current event has NOAA coverage.
+function noaaGroups(){
+  const L = ((P2.noaaImg && P2.noaaImg.layers) || []).slice().sort((a, b) => a.d.localeCompare(b.d)), groups = [];
+  const near = (a, b) => bboxGap(a, b) < 3;
+  for (const x of L){
+    const t = Date.parse(x.d + 'T12:00:00Z');
+    let g = x.ev ? groups.find(g2 => g2.ev === x.ev) : groups.find(g2 => !g2.ev && t - g2.t1 < 12*DAY && near(g2.bbox, x.b));
+    if (!g){ g = {ev:x.ev, t0:t, t1:t, bbox:x.b.slice(), days:new Set()}; groups.push(g); }
+    g.t1 = Math.max(g.t1, t); g.bbox = bboxUnion(g.bbox, x.b); g.days.add(x.d);
+  }
+  for (const g of groups) if (!g.ev){
+    const cx = (g.bbox[0] + g.bbox[2])/2, cy = (g.bbox[1] + g.bbox[3])/2;
+    const c = CO.ready ? CO.list.find(k => k.bbox[0] <= cx && cx <= k.bbox[2] && k.bbox[1] <= cy && cy <= k.bbox[3]) : null;
+    g.name = `NOAA flights near ${c ? c.name + ', ' + c.st : cy.toFixed(1) + '°, ' + cx.toFixed(1) + '°'}`;
+  } else g.name = g.ev;
+  return groups.sort((a, b) => b.t1 - a.t1);
+}
+async function openNoaaFlights(){
+  openModal('NOAA aerial flights', '<p class="k-note">Loading the NOAA flight list…</p>');
+  await loadNoaaImagery();
+  const G = noaaGroups(), fmt = t => new Date(t).toLocaleDateString([], {month:'short', day:'numeric', year:'numeric', timeZone:'UTC'});
+  if (!G.length){ $('#kMBody').innerHTML = '<p class="k-empty">The NOAA flight list is not available right now. Try again later, or check Data source status.</p>'; return; }
+  $('#kMBody').innerHTML = `<p class="k-note">Every disaster NOAA has photographed from the air since 2016, newest first. Open one to compare its aerial photos with
+    the sharp satellite basemap. Photos appear when you zoom in. ${P2.noaaImg.generated ? 'List updated ' + esc(when(P2.noaaImg.generated)) + '.' : ''}</p>
+    <div style="overflow:auto"><table class="k-tbl"><thead><tr><th>Disaster</th><th>Flown</th><th class="n">Flight days</th><th></th></tr></thead><tbody>
+    ${G.map((g, i) => `<tr><td>${esc(g.name)}</td><td>${esc(fmt(g.t0))}${g.t1 > g.t0 ? ' – ' + esc(fmt(g.t1)) : ''}</td><td class="n">${g.days.size}</td>
+      <td><button data-ng="${i}">Before / after</button></td></tr>`).join('')}</tbody></table></div>`;
+  $$('#kMBody [data-ng]').forEach(b => b.addEventListener('click', () => {
+    const g = G[+b.dataset.ng];
+    openImagery({noaaBrowse:true, name:g.name, bbox:g.bbox, t0:g.t0, counties:new Map(), reports:[]});
+  }));
 }
 function padBox(b){
   const w = Math.max(b[2] - b[0], .08), h = Math.max(b[3] - b[1], .06), cx = (b[0] + b[2])/2, cy = (b[1] + b[3])/2;
@@ -3115,18 +3150,20 @@ function openSources(){
     <p class="k-note">Diagnostics: build ${BUILD} · ${W.IN_APP ? 'board app' : 'web browser'} · counties loaded: ${CO.ready ? CO.list.length : CO.failed ? 'failed' : 'loading'}
     · population: ${CO.pop ? Object.keys(CO.pop).length + ' counties' : 'not loaded'} · events: ${EVENTS.length} (${filtered().length} after filters)
     · counties of concern: ${CAT._metrics ? CAT._metrics.counties : '—'} · filters: ${esc(Object.entries(F).filter(([k, v]) => v !== 'all' && k !== 'sort' && k !== 'limit').map(([k, v]) => k + '=' + v).join(', ') || 'none')}
-    · period: ${C.period} h · warnings archived: ${ARCH.size}</p>`);
+    · period: ${C.period} h · warnings archived: ${ARCH.size}</p>
+    <div class="k-exp"><button id="kNoaaList">NOAA aerial flights (before / after)</button></div>`);
+  $('#kNoaaList').addEventListener('click', openNoaaFlights);
 }
 function openMore(){
   openModal('Controls', `<div style="display:grid;gap:.6em">
     <p class="k-note">${esc($('#kRefreshed').textContent)} · ${esc($('#kStatusTxt').textContent)}</p>
     <button data-a="changes">What's Changed</button><button data-a="alerts">CAT alerts</button><button data-a="brief">Daily briefing</button><button data-a="hist">Event history</button>
     <button data-a="status">Data source status</button><button data-a="refresh">Refresh now</button><button data-a="export">Export events</button>
-    <button data-a="present">Presentation mode</button><button data-a="settings">Settings</button></div>`);
+    <button data-a="noaa">NOAA aerial flights (before / after)</button><button data-a="present">Presentation mode</button><button data-a="settings">Settings</button></div>`);
   $$('#kMBody [data-a]').forEach(b => b.addEventListener('click', () => {
     const a = b.dataset.a; closeModal();
     if (a === 'changes') openChanges(); else if (a === 'alerts') openAlerts(); else if (a === 'brief') openBriefing(); else if (a === 'hist') openHistory();
-    else if (a === 'export') openExport(); else if (a === 'status') openSources(); else if (a === 'refresh') refreshAll(false); else if (a === 'present') togglePresent(); else openSettings();
+    else if (a === 'export') openExport(); else if (a === 'noaa') openNoaaFlights(); else if (a === 'status') openSources(); else if (a === 'refresh') refreshAll(false); else if (a === 'present') togglePresent(); else openSettings();
   }));
 }
 function openSettings(){
