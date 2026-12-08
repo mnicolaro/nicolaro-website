@@ -2,12 +2,27 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Google Analytics 4 (Phase 5: how many people are on the site and roughly where). Not loaded in the SMART Board app or on a
+     local copy. One page view per wall shown: the Weather Wall and the CAT Wall are counted separately (see setUrl in cat-dashboard.js). -->
+<script>
+(function(){
+  if (location.protocol === 'file:' || /WeatherWallApp/.test(navigator.userAgent) || /^(localhost|127\.|10\.|192\.168\.)/.test(location.hostname)) return;
+  window.dataLayer = window.dataLayer || [];
+  window.gtag = function(){ dataLayer.push(arguments); };
+  gtag('js', new Date());
+  gtag('config', 'G-SV8RKJRMG7', {send_page_view:false});
+  var s = document.createElement('script'); s.async = true; s.src = 'https://www.googletagmanager.com/gtag/js?id=G-SV8RKJRMG7'; document.head.appendChild(s);
+})();
+window.wwTrack = function(view){
+  if (window.gtag) gtag('event', 'page_view', {page_title: view === 'cat' ? 'CAT Assessment Wall' : 'Weather Wall', page_location: location.origin + location.pathname});
+};
+</script>
 <base href="../">
 <script>window.WW_START_VIEW = 'cat';</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>CAT Assessment Wall</title>
 <link rel="stylesheet" href="maplibre-gl.css">
-<link rel="stylesheet" href="cat/cat-dashboard.css?v=3.3.7">
+<link rel="stylesheet" href="cat/cat-dashboard.css?v=3.4.0">
 <style>
 /* Weather Wall — locked lower-48 weather map for SMART Board 6065 V2.
    Sizes scale with screen width so text stays readable across the room on a 4K panel. */
@@ -200,7 +215,7 @@ a{color:#7cc4ff}
 <script src="config.js"></script>
 <script src="maplibre-gl.js"></script>
 <script src="states.js"></script>
-<script src="lib/topojson-client.min.js?v=3.3.7"></script>
+<script src="lib/topojson-client.min.js?v=3.4.0"></script>
 <script>
 {
 // ---------- running as a website vs inside the board app ----------
@@ -1876,7 +1891,7 @@ if (!window.maplibregl) fatal('Map library failed to load.');
 else init();
 }
 </script>
-<script src="cat/cat-export.js?v=3.3.7"></script>
-<script src="cat/cat-dashboard.js?v=3.3.7"></script>
+<script src="cat/cat-export.js?v=3.4.0"></script>
+<script src="cat/cat-dashboard.js?v=3.4.0"></script>
 </body>
 </html>

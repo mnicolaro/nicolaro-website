@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.3.7';
+const BUILD = '3.4.0';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -4448,6 +4448,8 @@ function setUrl(view){
     const target = view === 'cat' ? root + 'cat/' : root;
     if (location.pathname !== target) history.replaceState(null, '', target + location.hash);
   } catch (e) {}
+  // Phase 5 (3.4.0): count each wall shown once per switch in Google Analytics (wwTrack is defined in the page; absent in the board app)
+  if (window.wwTrack && setUrl.tracked !== view){ setUrl.tracked = view; try { window.wwTrack(view); } catch (e) {} }
 }
 function show(){
   build();
