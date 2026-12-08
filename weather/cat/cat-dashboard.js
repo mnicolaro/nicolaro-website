@@ -670,7 +670,7 @@ async function openImagery(e){
     <p class="k-note" id="kImgNote"></p>
     <p class="k-note">Drag the map to move it and the bar to compare; zoom with + / −, the mouse wheel or two fingers. Yellow lines: counties of concern. Dots: storm reports (red: damage described).
       ${flights.length ? '' : '<b>NOAA has not flown this area for this event,</b> so the "after" side uses NASA satellite passes. They show flood water, burn scars and large tornado tracks, not hail or wind damage to individual buildings. '}
-      NASA passes come every 2–3 days and appear a few days later; each side stacks five days of passes, newest on top; use ◀ ▶ to move the days when it is blank or cloudy.
+      <span id="kImgNasaTip" hidden>NASA passes come every 2–3 days and appear a few days later; a NASA side stacks five days of passes, newest on top; use the ◀ ▶ arrows above the map to move the days when it is blank or cloudy.</span>
       Imagery: Esri World Imagery (Esri, Maxar, Earthstar Geographics); NOAA NGS Emergency Response Imagery; NASA GIBS / HLS. For situational awareness only.</p>`;
   $('#kImgA').value = IMG.after.t === 'noaa' ? 'noaa:' + IMG.after.d : 'nasa';
   if (single){   // 3.3.3: nothing to compare yet: one sharp satellite map, no slider
@@ -712,7 +712,7 @@ async function openImagery(e){
   $('#kImgZi').addEventListener('click', () => mid(2)); $('#kImgZo').addEventListener('click', () => mid(.5));
   IMG.onResize = () => imgDraw(); window.addEventListener('resize', IMG.onResize);
   if (single){
-    $('#kImgDay').hidden = true;
+    $('#kImgDay').hidden = true; $('#kImgNasaTip').hidden = true;
     $('#kCmpL').textContent = 'Sharp satellite basemap (Esri; date varies, usually before the event)';
     $('#kImgNote').textContent = 'No after-event imagery yet: NOAA has not flown this area, and NASA satellite pictures usually appear 2–4 days after a pass. ' +
       'After that, this button becomes Before / after imagery.';
@@ -798,6 +798,7 @@ function imgLabels(){
   $('#kCmpL').textContent = 'Before: ' + imgLabel(IMG.before); $('#kCmpR').textContent = 'After: ' + imgLabel(IMG.after);
   const nk = IMG.after.t === 'nasa' ? IMG.after : IMG.before.t === 'nasa' ? IMG.before : null;
   $('#kImgGo').hidden = IMG.after.t !== 'noaa'; if (IMG.after.t !== 'noaa') $('#kImgGoN').textContent = '';
+  $('#kImgNasaTip').hidden = !nk;   // 3.3.5: mention the ◀ ▶ arrows only when they are shown
   $('#kImgDay').hidden = !nk; if (nk) $('#kImgD').textContent = (nk === IMG.after ? 'After: ' : 'Before: ') + nasaSpan(nk);
   $('#kImgNote').textContent = IMG.after.t === 'noaa'
     ? `NOAA flew ${IMG.after.layers.length} strip${IMG.after.layers.length === 1 ? '' : 's'} here on ${IMG.after.d}. Cyan dashed boxes mark where the photos are; zoom in on one (or tap Go to photos) to see them. Outside the boxes the map is faded grey.`
