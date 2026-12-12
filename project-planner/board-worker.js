@@ -1,6 +1,6 @@
 // Cache application code only; never cache Firebase data, authentication or documents.
-const CACHE='projects-board-shell-v3';
-const FILES=['./index.html','./app.js?v=20261212-layout2','./config.js','./board-sync.js?v=20261212-hybrid1','./cloud.js?v=20261212-hybrid1','./diary.js?v=20261212-layout2','./documents.js?v=20261212-layout2'];
+const CACHE='projects-board-shell-v4';
+const FILES=['./index.html','./app.js?v=20261212-taskink1','./config.js','./board-sync.js?v=20261212-hybrid1','./cloud.js?v=20261212-hybrid1','./diary.js?v=20261212-layout2','./documents.js?v=20261212-layout2'];
 const SDK=['firebase-app.js','firebase-auth.js','firebase-firestore.js','firebase-storage.js'].map(f=>'https://www.gstatic.com/firebasejs/13.4.0/'+f);
 self.addEventListener('install',e=>{e.waitUntil((async()=>{const c=await caches.open(CACHE);await c.addAll(FILES);await Promise.allSettled(SDK.map(x=>c.add(x)));await self.skipWaiting()})())});
 self.addEventListener('activate',e=>{e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('projects-board-shell-')&&k!==CACHE)await caches.delete(k);await self.clients.claim()})())});
