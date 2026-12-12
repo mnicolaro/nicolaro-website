@@ -1,1 +1,128 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Projects | Nicolaro</title><link rel="stylesheet" href="styles.css?v=20261212-layout2"></head><body><header><button id="menu" aria-label="Toggle navigation" aria-controls="project-navigation" aria-expanded="false">☰</button><strong>Projects</strong><span class="brand">NICOLARO · PROJECT COMMAND CENTER</span><span id="connection" role="status">Starting…</span><button id="boardSync" hidden>Cloud Sync</button><button id="toolsToggle" aria-controls="project-tools" aria-expanded="false" hidden>Project tools</button><button id="logout" hidden>Sign out</button></header><section id="gate" class="gate"><h1>Your project workspace</h1><p id="gateMessage">Connecting…</p><form id="login" hidden><label>Email<input type="email" name="email" required autocomplete="username"></label><label>Password<input type="password" name="password" required autocomplete="current-password"></label><button type="submit">Sign in</button></form><button id="demo" hidden>Open local test workspace</button></section><main id="workspace" hidden><aside id="project-navigation"><button id="home">⌂ Home</button><details id="projectPicker" open><summary class="eyebrow">MY PROJECTS</summary><button id="newProject" class="primary">＋ New Project</button><input id="search" placeholder="Find a project" aria-label="Find a project"><select id="filter" aria-label="Project status"><option>Active</option><option>On Hold</option><option>Completed</option><option>Archived</option><option>All Projects</option></select><div id="projectList"></div></details><div class="eyebrow">WORKSPACE</div><nav id="nav"></nav><button id="export">Export project records</button></aside><article><div id="notice" role="status"></div><div id="content"></div></article><aside id="project-tools" hidden><div id="projectToolsTitle" class="eyebrow">Project tools</div><nav id="projectTools"></nav></aside></main><dialog id="editor"><form id="editForm"><h2 id="editTitle"></h2><div id="fields"></div><div class="actions"><button type="button" id="cancel">Cancel</button><button type="submit" class="primary">Save</button></div></form></dialog><script type="module" src="app.js?v=20261212-layout2"></script></body></html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Projects | Nicolaro</title><!-- Embedded from styles.css; keep synchronized when editing layout. Prevent missing stylesheet on legacy Smart Board WebView. --><style id="projects-layout">
+:root{font-family:system-ui,sans-serif;color:#263b50;background:#f5edcf;font-size:16px;line-height:1.45}*{box-sizing:border-box}body{margin:0}header{display:flex;align-items:center;gap:14px;background:#263b50;color:#fff;padding:12px 20px;min-height:65px;position:sticky;top:0;z-index:2}header strong{font-size:25px}header .brand{font-size:11px;letter-spacing:1.3px;opacity:.8}#connection{margin-left:auto;font-size:12px}button,input,select,textarea{font:inherit;color:inherit}button{border:1px solid #b9ad90;border-radius:8px;padding:10px 13px;background:#fff8e2;cursor:pointer;min-height:44px;box-shadow:0 1px 2px #263b5012}button:hover{background:#e0f0ef}button:disabled{opacity:.5;cursor:not-allowed}.primary,button.active{background:#d8e8fa;border-color:#829cb6;font-weight:650}input,select,textarea{padding:10px;border:1px solid #b9ad90;border-radius:7px;background:#fffcf3;width:100%;min-height:44px}textarea{min-height:150px;resize:vertical}label{display:grid;gap:4px;margin:14px 0;font-size:14px}main:not([hidden]){display:grid;grid-template-columns:245px minmax(0,1fr);min-height:calc(100vh - 65px)}aside{background:#ebe0ba;border-right:1px solid #c9bea0;padding:16px;display:flex;flex-direction:column;gap:7px}aside button{text-align:left;width:100%}#projectList{display:grid;gap:6px;max-height:290px;overflow:auto}nav{display:grid;gap:5px}.eyebrow{font-size:11px;letter-spacing:1.2px;font-weight:750;margin:12px 0 2px;color:#566474}article{padding:24px;max-width:1500px;min-width:0}h1{font-size:clamp(25px,4vw,37px);line-height:1.15;margin:0 0 8px}h2{font-size:20px;margin:0 0 12px}p{margin:6px 0 16px}.muted{color:#65727a;font-size:14px}.top,.actions,.record,.sectionhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.top,.sectionhead{justify-content:space-between}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:20px 0}.metrics button{text-align:left;min-height:92px}.metricvalue{font-size:26px;font-weight:700;display:block}.panel{border:1px solid #d2c6a2;background:#fff9e8;border-radius:11px;padding:18px;margin:15px 0}.record{border-top:1px solid #e1d8bb;padding:12px 0}.record .info{flex:1;min-width:150px;overflow-wrap:anywhere}.record .info strong{display:block}.record small{display:block;color:#54636a}.record.completed .info{text-decoration:line-through;opacity:.7}.record input[type=checkbox]{width:24px;min-height:24px;accent-color:#477c68}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.grid .panel{margin:0}.track{height:15px;background:#ece6d1;border-radius:4px;margin:5px 0 14px;position:relative}.bar{position:absolute;height:100%;background:#86bfa6;border-radius:4px}.gate{max-width:490px;margin:8vh auto;padding:30px;background:#fff9e8;border:1px solid #d2c6a2;border-radius:12px}.gate h1{font-size:30px}dialog{border:1px solid #b9ad90;border-radius:13px;background:#fff9e8;color:inherit;width:min(550px,94vw);max-height:90dvh;overflow:auto;padding:22px}dialog::backdrop{background:#263b5077}.actions{justify-content:flex-end;margin-top:15px}#notice:not(:empty){padding:10px;background:#fff9e8;border:1px solid #b9ad90;margin-bottom:15px;border-radius:7px}#menu{display:none}canvas{display:block;width:100%;height:310px;border:1px solid #c9bea0;background:#fff4cf;touch-action:none;border-radius:6px}body.collapsed main{grid-template-columns:1fr}body.collapsed aside{display:none}[hidden]{display:none!important}@media(max-width:900px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}main:not([hidden]){grid-template-columns:200px minmax(0,1fr)}.brand{display:none}#menu{display:inline-block}article{padding:16px}}
+/* Responsive sizing; prevent intrinsic content from widening the viewport. */
+header button { color: #263b50; }
+header > *, aside, nav, #projectList, #content, .panel, .grid > *, .metrics > *, .top > *, #fields { min-width: 0; }
+#connection, #content, #projectList, .record, #notice { overflow-wrap: anywhere; }
+button, input, select, textarea, canvas { max-width: 100%; }
+body.collapsed main:not([hidden]) { grid-template-columns: minmax(0,1fr); }
+@media (max-width: 600px) {
+  html, body { width: 100%; min-width: 0; }
+  header { display: flex; flex-wrap: wrap; gap: 6px 8px; padding: 8px max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left)); min-height: 0; width: 100%; }
+  #menu { flex: 0 0 44px; width: 44px; padding: 8px; }
+  header strong { flex: 1 1 90px; font-size: 20px; line-height: 1.2; }
+  #logout { flex: 0 0 auto; font-size: 14px; padding: 8px 10px; }
+  #connection { order: 5; flex: 1 0 100%; max-width: none; margin: 0; font-size: 11px; line-height: 1.25; }
+  main:not([hidden]), body.collapsed main:not([hidden]) { width: 100%; grid-template-columns: minmax(0,1fr); }
+  aside { width: 100%; padding: 10px; border-right: 0; border-bottom: 1px solid #c9bea0; }
+  #projectList, nav { grid-template-columns: minmax(0,1fr); }
+  article { width: 100%; padding: 12px; }
+  .grid { grid-template-columns: minmax(0,1fr); gap: 10px; }
+  .metrics { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin: 14px 0; }
+  .metrics button { padding: 10px; min-height: 78px; font-size: 14px; overflow-wrap: anywhere; }
+  .metricvalue { font-size: 24px; }
+  .panel { padding: 12px; margin: 12px 0; }
+  h1 { font-size: 27px; } h2 { font-size: 18px; }
+  .top, .sectionhead, .actions, .record { gap: 8px; }
+  .record .info { flex: 1 1 130px; min-width: 0; }
+  .record input[type=checkbox] { flex: 0 0 24px; }
+  .record button { padding: 8px 10px; }
+  .gate { width: auto; margin: 20px 12px; padding: 18px; }
+  dialog { width: calc(100% - 24px); max-width: 550px; padding: 16px; max-height: 85dvh; }
+  label { min-width: 0; }
+  input, textarea, select { font-size: 16px; min-width: 0; }
+  input[type=date] { display: block; width: 100%; min-width: 0; }
+  canvas { height: 220px; }
+}
+@media (max-width: 340px) { .metrics { grid-template-columns: minmax(0,1fr); } }
+
+button.danger { background:#b42318; color:white; border-color:#8f1c13; margin:12px 4px 4px 0; }
+button.danger:hover { background:#921b13; }
+
+/* Private cloud documents, including narrow phone layouts. */
+.document-upload { margin: 12px 0 20px; padding: 12px; border: 1px solid #d2c6a2; border-radius: 8px; }
+.document-upload input[type=file] { width: 100%; min-width: 0; padding: 8px; overflow: hidden; }
+.document-folder { background: #fffaf0; border: 1px solid #d2c6a2; border-radius: 8px; margin: 8px 0; padding: 10px 12px; }
+.document-folder summary { cursor: pointer; font-weight: 650; overflow-wrap: anywhere; min-height: 32px; }
+.document-preview { width: min(900px,calc(100% - 24px)); }
+.document-preview img { display: block; max-width: 100%; max-height: 65vh; margin: auto; object-fit: contain; }
+.document-preview iframe { width: 100%; height: 60vh; border: 0; }
+.document-preview h2 { overflow-wrap: anywhere; }
+.document-folder .record button { margin: 0; }
+
+/* Daily milestones */
+.diary-layout{display:grid;grid-template-columns:minmax(190px,265px) minmax(0,1fr);gap:14px}
+.diary-layout>*{min-width:0}.diary-sidebar{background:#f3e9c9;border-radius:9px;padding:10px}
+.diary-calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin:8px 0}.diary-calendar>*{text-align:center;min-width:0}.diary-calendar button{padding:3px 1px;font-size:12px;min-height:32px}
+.diary-sidebar summary,.diary-editor summary{cursor:pointer;font-weight:650;padding:8px 0}
+.diary-sidebar .sectionhead{gap:4px}.diary-sidebar .sectionhead button{padding:5px 8px}
+.diary-palette{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}.diary-tag{font-size:14px;padding:8px;cursor:grab}.diary-badge{background:#e0f0ef;border-radius:6px;padding:5px 8px;overflow-wrap:anywhere}
+.diary-card{border:1px solid #d2c6a2;border-radius:9px;background:#fffdf5;padding:14px;margin:8px 0 12px;overflow-wrap:anywhere}
+.diary-card h3,.diary-tools h3,.diary-editor h3{margin:8px 0;font-size:17px}.diary-card button,.diary-editor button{margin:3px}
+.diary-text{white-space:pre-wrap}.diary-card canvas{height:auto;aspect-ratio:2/1;max-height:300px}
+.diary-editor{width:min(780px,calc(100% - 24px))}.diary-editor canvas{height:auto;aspect-ratio:2/1;max-height:300px}
+.diary-editor textarea{min-height:125px}.diary-editor input[type=datetime-local]{min-width:0;width:100%}
+@media(max-width:850px){.diary-layout{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.diary-panel{padding:10px}.diary-editor{padding:12px}.diary-editor .actions{justify-content:stretch}.diary-editor .actions button{flex:1 1 130px}.diary-tag{font-size:13px}.diary-calendar button{min-height:40px}.diary-card{padding:10px}}
+
+/* Smart Board: larger targets without changing desktop or phone. */
+.board-mode button{min-height:44px}.board-mode .diary-tag{min-height:44px}.board-mode canvas{touch-action:none}.board-mode .brand{display:none}.board-mode .record button{min-width:72px}.board-mode #connection{font-size:12px}
+
+/* Unified workspace: compact common navigation, independent scrolling, project tools at right. */
+#projectPicker{min-width:0}#projectPicker summary{cursor:pointer;margin:4px 0 8px}
+#projectPicker>button,#projectPicker>input,#projectPicker>select{margin-bottom:5px}
+#project-navigation,#project-tools{min-height:0}
+#project-tools{border-right:0;border-left:1px solid #c9bea0}
+#projectToolsTitle{margin:4px 0 8px}
+#toolsToggle{display:none}
+.diary-layout{grid-template-columns:minmax(0,1fr) minmax(190px,245px)}
+.diary-documents{width:min(840px,calc(100% - 24px))}
+.diary-documents .documents-panel{margin:8px 0}
+@media(min-width:901px){
+ html,body{height:100%;overflow:hidden}
+ body{display:flex;flex-direction:column}
+ header{flex:0 0 auto;min-height:54px;padding:7px 12px}
+ #workspace:not([hidden]){flex:1 1 auto;min-height:0;grid-template-columns:clamp(155px,16vw,215px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden}
+ #workspace.has-tools:not([hidden]){grid-template-columns:clamp(155px,16vw,215px) minmax(0,1fr) clamp(145px,14vw,190px)}
+ #project-navigation,#project-tools,#workspace>article{overflow:auto;min-height:0;overscroll-behavior:contain}
+ #project-navigation,#project-tools{padding:9px;gap:4px}
+ #project-navigation>* ,#project-tools>*{flex-shrink:0}
+ #project-navigation button,#project-tools button{min-height:36px;font-size:14px;padding:6px 9px;line-height:1.25}
+ #project-navigation input,#project-navigation select{min-height:34px;font-size:13px;padding:5px 7px}
+ #project-navigation .eyebrow{margin:6px 0 3px}
+ #projectList{max-height:min(23vh,180px);gap:3px}
+ #nav,#projectTools{gap:4px}
+ #workspace>article{width:100%;max-width:none;padding:14px}
+ body.collapsed #workspace:not([hidden]){grid-template-columns:minmax(0,1fr)}
+ body.collapsed #workspace.has-tools:not([hidden]){grid-template-columns:minmax(0,1fr) clamp(145px,14vw,190px)}
+ body.collapsed #project-navigation{display:none}
+ body.collapsed #project-tools{display:flex}
+ #menu{display:inline-block}
+ .board-mode #project-navigation button,.board-mode #project-tools button{min-height:40px}
+ .board-mode .diary-calendar button{min-height:32px}
+ .board-mode .diary-sidebar .diary-tag{min-height:34px;padding:5px 7px;font-size:13px}
+ .diary-sidebar{align-self:start}
+ .gate{overflow:auto}
+}
+@media(min-width:901px) and (max-width:1150px){
+ .diary-layout{grid-template-columns:minmax(0,1fr) minmax(155px,190px);gap:8px}
+ .diary-sidebar{padding:7px}
+ .diary-panel{padding:10px}
+ .diary-calendar button{font-size:11px}
+}
+@media(max-width:900px){
+ #toolsToggle:not([hidden]){display:inline-block}
+ #workspace:not([hidden]),body.collapsed #workspace:not([hidden]){grid-template-columns:minmax(0,1fr)}
+ #workspace>article{grid-column:1}
+ #project-tools:not([hidden]){display:none}
+ body.tools-open #project-tools:not([hidden]){display:flex;grid-column:1;grid-row:1;border-left:0;border-bottom:1px solid #c9bea0}
+ #projectTools{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #projectList{max-height:180px}
+}
+@media(max-width:700px){
+ .diary-layout{grid-template-columns:minmax(0,1fr)}
+ .diary-sidebar{order:-1}
+ #toolsToggle{font-size:13px;padding:7px 9px;min-height:38px}
+}
+
+</style></head><body><header><button id="menu" aria-label="Toggle navigation" aria-controls="project-navigation" aria-expanded="false">☰</button><strong>Projects</strong><span class="brand">NICOLARO · PROJECT COMMAND CENTER</span><span id="connection" role="status">Starting…</span><button id="boardSync" hidden>Cloud Sync</button><button id="toolsToggle" aria-controls="project-tools" aria-expanded="false" hidden>Project tools</button><button id="logout" hidden>Sign out</button></header><section id="gate" class="gate"><h1>Your project workspace</h1><p id="gateMessage">Connecting…</p><form id="login" hidden><label>Email<input type="email" name="email" required autocomplete="username"></label><label>Password<input type="password" name="password" required autocomplete="current-password"></label><button type="submit">Sign in</button></form><button id="demo" hidden>Open local test workspace</button></section><main id="workspace" hidden><aside id="project-navigation"><button id="home">⌂ Home</button><details id="projectPicker" open><summary class="eyebrow">MY PROJECTS</summary><button id="newProject" class="primary">＋ New Project</button><input id="search" placeholder="Find a project" aria-label="Find a project"><select id="filter" aria-label="Project status"><option>Active</option><option>On Hold</option><option>Completed</option><option>Archived</option><option>All Projects</option></select><div id="projectList"></div></details><div class="eyebrow">WORKSPACE</div><nav id="nav"></nav><button id="export">Export project records</button></aside><article><div id="notice" role="status"></div><div id="content"></div></article><aside id="project-tools" hidden><div id="projectToolsTitle" class="eyebrow">Project tools</div><nav id="projectTools"></nav></aside></main><dialog id="editor"><form id="editForm"><h2 id="editTitle"></h2><div id="fields"></div><div class="actions"><button type="button" id="cancel">Cancel</button><button type="submit" class="primary">Save</button></div></form></dialog><script type="module" src="app.js?v=20261212-layout2"></script></body></html>
