@@ -13,3 +13,10 @@ export async function write(uid,p,expected){const r=ref(uid,p.id);return runTran
 export async function remove(uid,id,expected){const r=ref(uid,id);return runTransaction(db,async t=>{const d=await t.get(r);if(!d.exists())return;if(d.data().rev!==expected)throw Error('Project changed on another device. Review the latest version and confirm deletion again.');t.delete(r)})}
 
 export async function fetchProjects(uid){const s=await getDocsFromServer(collection(db,'owners',uid,'projects'));return s.docs.map(d=>{const p=JSON.parse(d.data().payload);if(p.id!==d.id||p.rev!==d.data().rev)throw Error('Invalid project record');return p});}
+
+export async function recognizeInk(image){
+ if(!auth?.currentUser)throw Error('Sign in before converting handwriting.');
+ const {getFunctions,httpsCallable}=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js');
+ const fn=httpsCallable(getFunctions(auth.app,'us-east1'),'recognizeTaskInk',{timeout:60000});
+ const result=await fn({image});return result.data?.text||'';
+}
