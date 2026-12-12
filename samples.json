@@ -1,0 +1,2204 @@
+{
+ "CA": [
+  {
+   "index": "C1AC-0001-2026-12-14-08:01:00",
+   "recordTimestamp": {
+    "recordDate": "2026-12-12",
+    "recordTime": "00:43:01",
+    "recordEpoch": "1797064981"
+   },
+   "location": {
+    "travelFlowDirection": "North / South",
+    "begin": {
+     "beginDistrict": "1",
+     "beginLocationName": "",
+     "beginFreeFormDescription": "0.5 mi North of Elk Post Office",
+     "beginNearbyPlace": "Elk",
+     "beginLongitude": "-123.720272",
+     "beginLatitude": "39.136547",
+     "beginElevation": "167",
+     "beginDirection": "",
+     "beginCounty": "Mendocino",
+     "beginRoute": "SR-1",
+     "beginRouteSuffix": "",
+     "beginPostmilePrefix": "",
+     "beginPostmile": "34.610",
+     "beginAlignment": "",
+     "beginMilepost": "571.789"
+    },
+    "end": {
+     "endDistrict": "1",
+     "endLocationName": "",
+     "endFreeFormDescription": "1.1 mi North of Cuffey's Cove Catholic Cemetery",
+     "endNearbyPlace": "Elk",
+     "endLongitude": "-123.733603",
+     "endLatitude": "39.157049",
+     "endElevation": "318",
+     "endDirection": "",
+     "endCounty": "Mendocino",
+     "endRoute": "SR-1",
+     "endRouteSuffix": "",
+     "endPostmilePrefix": "",
+     "endPostmile": "36.570",
+     "endAlignment": "",
+     "endMilepost": "1.433"
+    }
+   },
+   "closure": {
+    "closureID": "C1AC",
+    "logNumber": "1",
+    "closureTimestamp": {
+     "closureRequestDate": "2026-12-07",
+     "closureRequestTime": "12:10:02",
+     "closureRequestEpoch": "1796674202",
+     "closureStartDate": "2026-12-14",
+     "closureStartTime": "08:01:00",
+     "closureStartEpoch": "1797264060",
+     "closureEndDate": "2026-12-14",
+     "closureEndTime": "19:30:00",
+     "closureEndEpoch": "1797305400",
+     "isClosureEndIndefinite": "false"
+    },
+    "facility": "Conventional Hwy",
+    "typeOfClosure": "One-Way Traffic",
+    "typeOfWork": "Utility Work",
+    "durationOfClosure": "Standard",
+    "estimatedDelay": "5",
+    "lanesClosed": "1, RShoulder",
+    "totalExistingLanes": "2",
+    "isCHINReportable": "true",
+    "code1097": {
+     "isCode1097": "false",
+     "code1097Timestamp": {
+      "code1097Date": "",
+      "code1097Time": "",
+      "code1097Epoch": ""
+     }
+    },
+    "code1098": {
+     "isCode1098": "false",
+     "code1098Timestamp": {
+      "code1098Date": "",
+      "code1098Time": "",
+      "code1098Epoch": ""
+     }
+    },
+    "code1022": {
+     "isCode1022": "false",
+     "code1022Timestamp": {
+      "code1022Date": "",
+      "code1022Time": "",
+      "code1022Epoch": ""
+     }
+    }
+   }
+  },
+  {
+   "index": "C1AC-0002-2026-12-15-08:01:00",
+   "recordTimestamp": {
+    "recordDate": "2026-12-12",
+    "recordTime": "00:43:01",
+    "recordEpoch": "1797064981"
+   },
+   "location": {
+    "travelFlowDirection": "North / South",
+    "begin": {
+     "beginDistrict": "1",
+     "beginLocationName": "",
+     "beginFreeFormDescription": "0.5 mi North of Elk Post Office",
+     "beginNearbyPlace": "Elk",
+     "beginLongitude": "-123.720272",
+     "beginLatitude": "39.136547",
+     "beginElevation": "167",
+     "beginDirection": "",
+     "beginCounty": "Mendocino",
+     "beginRoute": "SR-1",
+     "beginRouteSuffix": "",
+     "beginPostmilePrefix": "",
+     "beginPostmile": "34.610",
+     "beginAlignment": "",
+     "beginMilepost": "571.789"
+    },
+    "end": {
+     "endDistrict": "1",
+     "endLocationName": "",
+     "endFreeFormDescription": "1.1 mi North of Cuffey's Cove Catholic Cemetery",
+     "endNearbyPlace": "Elk",
+     "endLongitude": "-123.733603",
+     "endLatitude": "39.157049",
+     "endElevation": "318",
+     "endDirection": "",
+     "endCounty": "Mendocino",
+     "endRoute": "SR-1",
+     "endRouteSuffix": "",
+     "endPostmilePrefix": "",
+     "endPostmile": "36.570",
+     "endAlignment": "",
+     "endMilepost": "1.433"
+    }
+   },
+   "closure": {
+    "closureID": "C1AC",
+    "logNumber": "2",
+    "closureTimestamp": {
+     "closureRequestDate": "2026-12-07",
+     "closureRequestTime": "12:10:02",
+     "closureRequestEpoch": "1796674202",
+     "closureStartDate": "2026-12-15",
+     "closureStartTime": "08:01:00",
+     "closureStartEpoch": "1797350460",
+     "closureEndDate": "2026-12-15",
+     "closureEndTime": "19:30:00",
+     "closureEndEpoch": "1797391800",
+     "isClosureEndIndefinite": "false"
+    },
+    "facility": "Conventional Hwy",
+    "typeOfClosure": "One-Way Traffic",
+    "typeOfWork": "Utility Work",
+    "durationOfClosure": "Standard",
+    "estimatedDelay": "5",
+    "lanesClosed": "1, RShoulder",
+    "totalExistingLanes": "2",
+    "isCHINReportable": "true",
+    "code1097": {
+     "isCode1097": "false",
+     "code1097Timestamp": {
+      "code1097Date": "",
+      "code1097Time": "",
+      "code1097Epoch": ""
+     }
+    },
+    "code1098": {
+     "isCode1098": "false",
+     "code1098Timestamp": {
+      "code1098Date": "",
+      "code1098Time": "",
+      "code1098Epoch": ""
+     }
+    },
+    "code1022": {
+     "isCode1022": "false",
+     "code1022Timestamp": {
+      "code1022Date": "",
+      "code1022Time": "",
+      "code1022Epoch": ""
+     }
+    }
+   }
+  },
+  {
+   "index": "C1AC-0003-2026-12-16-08:01:00",
+   "recordTimestamp": {
+    "recordDate": "2026-12-12",
+    "recordTime": "00:43:01",
+    "recordEpoch": "1797064981"
+   },
+   "location": {
+    "travelFlowDirection": "North / South",
+    "begin": {
+     "beginDistrict": "1",
+     "beginLocationName": "",
+     "beginFreeFormDescription": "0.5 mi North of Elk Post Office",
+     "beginNearbyPlace": "Elk",
+     "beginLongitude": "-123.720272",
+     "beginLatitude": "39.136547",
+     "beginElevation": "167",
+     "beginDirection": "",
+     "beginCounty": "Mendocino",
+     "beginRoute": "SR-1",
+     "beginRouteSuffix": "",
+     "beginPostmilePrefix": "",
+     "beginPostmile": "34.610",
+     "beginAlignment": "",
+     "beginMilepost": "571.789"
+    },
+    "end": {
+     "endDistrict": "1",
+     "endLocationName": "",
+     "endFreeFormDescription": "1.1 mi North of Cuffey's Cove Catholic Cemetery",
+     "endNearbyPlace": "Elk",
+     "endLongitude": "-123.733603",
+     "endLatitude": "39.157049",
+     "endElevation": "318",
+     "endDirection": "",
+     "endCounty": "Mendocino",
+     "endRoute": "SR-1",
+     "endRouteSuffix": "",
+     "endPostmilePrefix": "",
+     "endPostmile": "36.570",
+     "endAlignment": "",
+     "endMilepost": "1.433"
+    }
+   },
+   "closure": {
+    "closureID": "C1AC",
+    "logNumber": "3",
+    "closureTimestamp": {
+     "closureRequestDate": "2026-12-07",
+     "closureRequestTime": "12:10:02",
+     "closureRequestEpoch": "1796674202",
+     "closureStartDate": "2026-12-16",
+     "closureStartTime": "08:01:00",
+     "closureStartEpoch": "1797436860",
+     "closureEndDate": "2026-12-16",
+     "closureEndTime": "19:30:00",
+     "closureEndEpoch": "1797478200",
+     "isClosureEndIndefinite": "false"
+    },
+    "facility": "Conventional Hwy",
+    "typeOfClosure": "One-Way Traffic",
+    "typeOfWork": "Utility Work",
+    "durationOfClosure": "Standard",
+    "estimatedDelay": "5",
+    "lanesClosed": "1, RShoulder",
+    "totalExistingLanes": "2",
+    "isCHINReportable": "true",
+    "code1097": {
+     "isCode1097": "false",
+     "code1097Timestamp": {
+      "code1097Date": "",
+      "code1097Time": "",
+      "code1097Epoch": ""
+     }
+    },
+    "code1098": {
+     "isCode1098": "false",
+     "code1098Timestamp": {
+      "code1098Date": "",
+      "code1098Time": "",
+      "code1098Epoch": ""
+     }
+    },
+    "code1022": {
+     "isCode1022": "false",
+     "code1022Timestamp": {
+      "code1022Date": "",
+      "code1022Time": "",
+      "code1022Epoch": ""
+     }
+    }
+   }
+  }
+ ],
+ "TX-counts": {
+  "DriveTexas_Lines/0": 0,
+  "DriveTexas_Points/0": 0,
+  "HCRS_CC/1": 481,
+  "HCRS_CC/0": 20
+ },
+ "TX": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      -98.15687,
+      29.7141
+     ],
+     [
+      -98.15599,
+      29.71564
+     ],
+     [
+      -98.15559,
+      29.71623
+     ],
+     [
+      -98.15547,
+      29.71638
+     ],
+     [
+      -98.15504,
+      29.71685
+     ],
+     [
+      -98.15464,
+      29.71721
+     ],
+     [
+      -98.15424,
+      29.71752
+     ],
+     [
+      -98.1506,
+      29.71985
+     ],
+     [
+      -98.1496,
+      29.72047
+     ],
+     [
+      -98.14785,
+      29.72161
+     ],
+     [
+      -98.14328,
+      29.72452
+     ],
+     [
+      -98.14271,
+      29.72486
+     ],
+     [
+      -98.14204,
+      29.72521
+     ],
+     [
+      -98.14155,
+      29.72544
+     ],
+     [
+      -98.14067,
+      29.72583
+     ],
+     [
+      -98.14014,
+      29.72604
+     ],
+     [
+      -98.138,
+      29.72679
+     ],
+     [
+      -98.13689,
+      29.72716
+     ],
+     [
+      -98.13635,
+      29.72731
+     ],
+     [
+      -98.13552,
+      29.72751
+     ],
+     [
+      -98.13498,
+      29.72762
+     ],
+     [
+      -98.13433,
+      29.72773
+     ],
+     [
+      -98.1233,
+      29.72945
+     ],
+     [
+      -98.12175,
+      29.72969
+     ],
+     [
+      -98.12114,
+      29.72977
+     ],
+     [
+      -98.12073,
+      29.7298
+     ],
+     [
+      -98.12034,
+      29.72981
+     ],
+     [
+      -98.12003,
+      29.72981
+     ],
+     [
+      -98.11956,
+      29.72976
+     ],
+     [
+      -98.11918,
+      29.72971
+     ],
+     [
+      -98.11883,
+      29.72963
+     ],
+     [
+      -98.11823,
+      29.72944
+     ],
+     [
+      -98.11733,
+      29.72905
+     ],
+     [
+      -98.11124,
+      29.72602
+     ],
+     [
+      -98.10881,
+      29.72477
+     ],
+     [
+      -98.1084,
+      29.72458
+     ]
+    ]
+   },
+   "properties": {
+    "CNSTRNT_TYPE_CD": "C",
+    "TRVL_DRCT_CD": "NS",
+    "RTE_NM": "SH0046",
+    "CNSTRNT_DELAY_FLAG": "Y",
+    "CNSTRNT_DETOUR_FLAG": "N",
+    "RDWAY_NM": "",
+    "CNSTRNT_METRO_FLAG": "N",
+    "COND_LMT_FROM_DSCR": "0 Feet West of BS0046C on SH0046",
+    "COND_LMT_TO_DSCR": "1.74 Miles North of BI0035H on SH0046",
+    "COND_START_TS": 1510306740000,
+    "COND_END_TS": 1638291600000,
+    "COND_DSCR": "- Alternating lanes closed.<br/>- Motorists should expect delays.<br/>- Use alternate route<br/><br/><br/>Crew will be expanding the roadway from 2 to 4 lanes divided, to include sidewalks and bike lanes.  Please be aware of workers and equipment in the roadway.  Drive safely and slow down in work zones.  Work is weather permitting.  Talk. Text. Crash.",
+    "FROM_RMKR_NBR": "0520",
+    "FROM_DISP_MS": 0.837,
+    "TO_RMKR_NBR": "0524",
+    "TO_DISP_MS": 0.242,
+    "TXDOT_COUNTY_NBR": 46,
+    "OBJECTID_1": 1,
+    "Shape__Length": 0.05419585176707688
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      -98.48485,
+      29.60955
+     ],
+     [
+      -98.48082,
+      29.60995
+     ],
+     [
+      -98.47892,
+      29.61014
+     ],
+     [
+      -98.4772,
+      29.61029
+     ],
+     [
+      -98.47642,
+      29.61033
+     ],
+     [
+      -98.47462,
+      29.6103
+     ],
+     [
+      -98.47313,
+      29.61012
+     ],
+     [
+      -98.47229,
+      29.61
+     ],
+     [
+      -98.47119,
+      29.60977
+     ],
+     [
+      -98.46956,
+      29.60939
+     ],
+     [
+      -98.46841,
+      29.60914
+     ],
+     [
+      -98.46681,
+      29.60878
+     ],
+     [
+      -98.46473,
+      29.60833
+     ],
+     [
+      -98.46288,
+      29.60788
+     ],
+     [
+      -98.46169,
+      29.60749
+     ],
+     [
+      -98.45762,
+      29.60614
+     ],
+     [
+      -98.45606,
+      29.60566
+     ],
+     [
+      -98.45516,
+      29.60542
+     ],
+     [
+      -98.45165,
+      29.60465
+     ],
+     [
+      -98.45046,
+      29.60436
+     ],
+     [
+      -98.45003,
+      29.60425
+     ]
+    ]
+   },
+   "properties": {
+    "CNSTRNT_TYPE_CD": "C",
+    "TRVL_DRCT_CD": "EW",
+    "RTE_NM": "SL1604",
+    "CNSTRNT_DELAY_FLAG": "Y",
+    "CNSTRNT_DETOUR_FLAG": "N",
+    "RDWAY_NM": "US 281 (LP 1604 - Stone Oak Pkwy)",
+    "CNSTRNT_METRO_FLAG": "Y",
+    "COND_LMT_FROM_DSCR": "1.064 Miles West of US0281 on SL1604",
+    "COND_LMT_TO_DSCR": "1.221 Miles East of US0281 on SL1604",
+    "COND_START_TS": 1516697520000,
+    "COND_END_TS": 1617188400000,
+    "COND_DSCR": "- Alternating lanes closed.<br/>- Multiple lane closures.<br/><br/><br/>US 281 Construction (LP 1604 to Stone Oak Pkwy) Multiple and Alternating Lane Closures",
+    "FROM_RMKR_NBR": "0528",
+    "FROM_DISP_MS": -0.136,
+    "TO_RMKR_NBR": "0530",
+    "TO_DISP_MS": 0.135,
+    "TXDOT_COUNTY_NBR": 15,
+    "OBJECTID_1": 2,
+    "Shape__Length": 0.035626630044842574
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      -99.33474,
+      31.14612
+     ],
+     [
+      -99.33475,
+      31.1447
+     ],
+     [
+      -99.33482,
+      31.14176
+     ],
+     [
+      -99.33486,
+      31.13721
+     ],
+     [
+      -99.3349,
+      31.13558
+     ],
+     [
+      -99.33409,
+      31.13557
+     ],
+     [
+      -99.3341,
+      31.1348
+     ],
+     [
+      -99.3348,
+      31.1348
+     ]
+    ]
+   },
+   "properties": {
+    "CNSTRNT_TYPE_CD": "C",
+    "TRVL_DRCT_CD": "NS",
+    "RTE_NM": "US0190",
+    "CNSTRNT_DELAY_FLAG": "N",
+    "CNSTRNT_DETOUR_FLAG": "N",
+    "RDWAY_NM": "",
+    "CNSTRNT_METRO_FLAG": "N",
+    "COND_LMT_FROM_DSCR": "31.68 Feet South of US0377 on US0190",
+    "COND_LMT_TO_DSCR": "36.96 Feet East of US0087 on US0190",
+    "COND_START_TS": 1530285960000,
+    "COND_END_TS": 1598893200000,
+    "COND_DSCR": "- Motorists should expect delays.<br/><br/><br/>Lane shifts possible.\n\nFor the construction of rehabilitation of existing road consisting of reconstruct urban road.",
+    "FROM_RMKR_NBR": "0456",
+    "FROM_DISP_MS": 0.855,
+    "TO_RMKR_NBR": "0456",
+    "TO_DISP_MS": -0.012,
+    "TXDOT_COUNTY_NBR": 160,
+    "OBJECTID_1": 3,
+    "Shape__Length": 0.012826265635403757
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      -94.55254,
+      31.23934
+     ],
+     [
+      -94.55226,
+      31.23915
+     ],
+     [
+      -94.55161,
+      31.23878
+     ],
+     [
+      -94.55095,
+      31.23846
+     ],
+     [
+      -94.5097,
+      31.21922
+     ],
+     [
+      -94.50881,
+      31.21879
+     ],
+     [
+      -94.50813,
+      31.21844
+     ],
+     [
+      -94.50073,
+      31.21456
+     ],
+     [
+      -94.47392,
+      31.20051
+     ],
+     [
+      -94.47099,
+      31.19898
+     ],
+     [
+      -94.45948,
+      31.19292
+     ],
+     [
+      -94.44653,
+      31.18614
+     ],
+     [
+      -94.44326,
+      31.1844
+     ],
+     [
+      -94.44249,
+      31.18396
+     ],
+     [
+      -94.4418,
+      31.18351
+     ],
+     [
+      -94.44085,
+      31.18282
+     ],
+     [
+      -94.44019,
+      31.18228
+     ],
+     [
+      -94.43955,
+      31.1817
+     ],
+     [
+      -94.43896,
+      31.18112
+     ],
+     [
+      -94.43833,
+      31.1804
+     ],
+     [
+      -94.43772,
+      31.17963
+     ],
+     [
+      -94.43721,
+      31.17894
+     ],
+     [
+      -94.43266,
+      31.17222
+     ],
+     [
+      -94.43217,
+      31.17143
+     ],
+     [
+      -94.43182,
+      31.17071
+     ],
+     [
+      -94.43161,
+      31.1701
+     ],
+     [
+      -94.43143,
+      31.16948
+     ],
+     [
+      -94.42954,
+      31.16162
+     ],
+     [
+      -94.42937,
+      31.16083
+     ],
+     [
+      -94.42907,
+      31.15959
+     ],
+     [
+      -94.42881,
+      31.15878
+     ],
+     [
+      -94.42867,
+      31.15845
+     ],
+     [
+      -94.42858,
+      31.15823
+     ],
+     [
+      -94.42779,
+      31.1569
+     ],
+     [
+      -94.42755,
+      31.15646
+     ],
+     [
+      -94.42738,
+      31.15606
+     ],
+     [
+      -94.42727,
+      31.15571
+     ],
+     [
+      -94.42718,
+      31.15527
+     ],
+     [
+      -94.42713,
+      31.15494
+     ],
+     [
+      -94.42711,
+      31.1545
+     ],
+     [
+      -94.4271,
+      31.15294
+     ],
+     [
+      -94.42699,
+      31.14705
+     ],
+     [
+      -94.42702,
+      31.14587
+     ],
+     [
+      -94.42709,
+      31.14489
+     ],
+     [
+      -94.42792,
+      31.13613
+     ],
+     [
+      -94.42793,
+      31.13601
+     ]
+    ]
+   },
+   "properties": {
+    "CNSTRNT_TYPE_CD": "C",
+    "TRVL_DRCT_CD": "NS",
+    "RTE_NM": "US0069",
+    "CNSTRNT_DELAY_FLAG": "N",
+    "CNSTRNT_DETOUR_FLAG": "N",
+    "RDWAY_NM": "",
+    "CNSTRNT_METRO_FLAG": "N",
+    "COND_LMT_FROM_DSCR": "533.28 Feet East of FM0844 on US0069",
+    "COND_LMT_TO_DSCR": "47.52 Feet South of FM1270 on US0069",
+    "COND_START_TS": 1531907820000,
+    "COND_END_TS": 1659366000000,
+    "COND_DSCR": "- Alternating lanes closed.<br/>- Motorists should expect delays.<br/><br/><br/>For the construction of the widening of non-freeway facility consisting of grading, structures, base and surfacing",
+    "FROM_RMKR_NBR": "0430",
+    "FROM_DISP_MS": 0.896,
+    "TO_RMKR_NBR": "0442",
+    "TO_DISP_MS": -0.033,
+    "TXDOT_COUNTY_NBR": 3,
+    "OBJECTID_1": 4,
+    "Shape__Length": 0.17593314250049916
+   }
+  }
+ ],
+ "IL": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -88.08216,
+     41.51256
+    ]
+   },
+   "properties": {
+    "OBJECTID": 1,
+    "ConstructionType": "ROAD CLOSED",
+    "DetourRoute": "Detour to turn left at temporary signal onto SB Chicago St. to WB I-80 ramp.",
+    "EndDate": 1822348800000,
+    "ID": "{D21D64FA-A262-4D2C-87BB-FB2908BC4D72}",
+    "Location": "JOLIET-WB RAMP TO INT 80 WB",
+    "StartDate": 1793836800000,
+    "NearTown": "JOLIET",
+    "County": null,
+    "ClosureType": null,
+    "GlobalID": "6728384c-83a6-4363-a305-93fb762e0826",
+    "SubmissionID": null,
+    "St_Name": "to I-80 W \u00bb Moline / Rock Island",
+    "Direction": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -88.08282,
+     41.51043
+    ]
+   },
+   "properties": {
+    "OBJECTID": 2,
+    "ConstructionType": "ROAD CLOSED",
+    "DetourRoute": "Detour onto WB I-80 to SB Larkin to EB I-80",
+    "EndDate": 1822392000000,
+    "ID": "{412DD5DC-27B9-435C-9326-964266F30F41}",
+    "Location": "JOLIET-US 52 RAMP TO INT 80 EB",
+    "StartDate": 1773835200000,
+    "NearTown": "JOLIET",
+    "County": null,
+    "ClosureType": null,
+    "GlobalID": "e5d334e5-8d26-4218-902b-35e6619ff68a",
+    "SubmissionID": null,
+    "St_Name": "to I-80 E \u00bb Indiana",
+    "Direction": null
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -88.08087,
+     41.51171
+    ]
+   },
+   "properties": {
+    "OBJECTID": 3,
+    "ConstructionType": "ROAD CLOSED",
+    "DetourRoute": "Detour onto EB I-80 exit to SB Chicago St.  Turn left onto NB Chicago St. at temporary signal.",
+    "EndDate": 1830340800000,
+    "ID": "{2D16D4AB-E432-44BB-ADF5-DB274CDC7EAE}",
+    "Location": "JOLIET-INT 80 EB EXIT RAMP TO NB CHICAGO ST (US-52/IL-53)",
+    "StartDate": 1773835200000,
+    "NearTown": "JOLIET",
+    "County": null,
+    "ClosureType": null,
+    "GlobalID": "e98e5f58-12fb-47bc-b171-da8b976cf092",
+    "SubmissionID": null,
+    "St_Name": "Exit 132B: US-52 W / SR-53 N / Chicago St",
+    "Direction": null
+   }
+  }
+ ],
+ "NJ": [
+  {
+   "title": "NJ 495 westbound : Roadwork",
+   "description": "Port Authority NY/NJ: Roadwork, roadwork on NJ 495 westbound West of Pleasant Avenue (Union City) 1 Right lane of 3 lanes closed",
+   "pubdate": "Sat, 12 Dec 2026 02:26:44 -0500",
+   "point": "40.7702427171688 -74.0270067929219"
+  },
+  {
+   "title": "Outerbridge Crossing both directions : Construction",
+   "description": "Port Authority NY/NJ: Construction , bridge construction on Outerbridge Crossing both directions New York Side (Staten Island) to New Jersey Side (Perth Amboy) 1 Right lane of 2 lanes closed until 8:00 AM",
+   "pubdate": "Sat, 12 Dec 2026 02:18:09 -0500",
+   "point": "40.525136 -74.241488"
+  },
+  {
+   "title": "US 130 both directions : Traffic Signal Down",
+   "description": "NJ DOT - STMC: Traffic Signal Down on US 130 Both Directions At CR 616/Cove Rd (Pennsauken Twp), All lanes closed northbound; All lanes closed southbound",
+   "pubdate": "Sat, 12 Dec 2026 02:01:07 -0500",
+   "point": "39.9621696472168 -75.0514068603516"
+  },
+  {
+   "title": "US 46 westbound : Construction",
+   "description": "NJDOT - STMC: Roadwork on US 46 Westbound near West of NJ 20 (Clifton), Saturday December 12, 2026 01:00 AM thru 07:00 AM, right lane closed",
+   "pubdate": "Sat, 12 Dec 2026 01:00:16 -0500",
+   "point": "40.8939323425293 -74.1305618286133"
+  }
+ ],
+ "NC": [
+  {
+   "ID": 2019539,
+   "SourceId": "ATMS_-511000300",
+   "Organization": "ATMSERS",
+   "RoadwayName": "I-26",
+   "DirectionOfTravel": "Westbound",
+   "Description": "The rest area is closed on I-26 West in Polk County, due to road work until Sunday, February 28 at 6:00 pm. Updated 8:56 am. ATMS ID -26051100030.",
+   "Reported": 1778503920,
+   "LastUpdated": 1778512602,
+   "StartDate": 1778503920,
+   "PlannedEndDate": 1803859200,
+   "LanesAffected": "All lanes closed.",
+   "Latitude": 35.231871,
+   "Longitude": -82.202156,
+   "LatitudeSecondary": null,
+   "LongitudeSecondary": null,
+   "EventType": "closures",
+   "EventSubType": "Road Work",
+   "IsFullClosure": true,
+   "Severity": "4",
+   "Comment": null,
+   "Restrictions": {
+    "Width": null,
+    "Height": null,
+    "Length": null,
+    "Weight": null,
+    "Speed": null
+   },
+   "DetourInstructions": "",
+   "Recurrence": "5/11/26 8:52 AM - 2/28/27 7:00 PM No Repeat",
+   "RecurrenceSchedules": "",
+   "MajorEvent": null,
+   "County": "Polk",
+   "OriginalEventType": "roadwork"
+  },
+  {
+   "ID": 2026696,
+   "SourceId": "757",
+   "Organization": "ATMSERS",
+   "RoadwayName": "US 17",
+   "DirectionOfTravel": "Both Directions",
+   "Description": "Construction on US 17 Both Directions in Beaufort County from US 17 N to  US 17 N. 1 Right lane closed. Id: 757",
+   "Reported": 1776682800,
+   "LastUpdated": 1790186136,
+   "StartDate": 1776682800,
+   "PlannedEndDate": 1843509600,
+   "LanesAffected": "1 Right lane closed",
+   "Latitude": 35.5598984996204,
+   "Longitude": -77.0760815003796,
+   "LatitudeSecondary": 35.507661515857,
+   "LongitudeSecondary": -77.0892012847708,
+   "EventType": "roadwork",
+   "EventSubType": "construction",
+   "IsFullClosure": false,
+   "Severity": "None",
+   "Comment": "Bridge preservation work is being performed to maximize the lifespan of the structure. Long term lane closures are in effect, with the inside lanes closed for phase 1 of the project. When work is completed in the interior lanes, traffic will be shifted and the exterior lanes will then be closed to continue with similar work.",
+   "Restrictions": {
+    "Width": null,
+    "Height": null,
+    "Length": null,
+    "Weight": null,
+    "Speed": null
+   },
+   "DetourInstructions": "",
+   "Recurrence": "<b>Mon, Tue, Wed, Thu, Fri, Sat, Sun:</b><br/>Active all day<br/><br/>",
+   "RecurrenceSchedules": [
+    {
+     "StartDate": "4/20/2026 7:00:00 AM-05:00:00",
+     "EndDate": "6/1/2028 6:00:00 PM-05:00:00",
+     "Times": [
+      {
+       "StartTime": "00:00:00-05:00:00",
+       "EndTime": "23:59:59-05:00:00"
+      }
+     ],
+     "DaysOfWeek": [
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday"
+     ]
+    }
+   ],
+   "MajorEvent": null,
+   "County": "Beaufort",
+   "OriginalEventType": "roadwork"
+  },
+  {
+   "ID": 2030604,
+   "SourceId": "787",
+   "Organization": "ATMSERS",
+   "RoadwayName": "Lattimore Rd",
+   "DirectionOfTravel": "Both Directions",
+   "Description": "Construction on Lattimore Rd Both Directions in Cleveland County from US 74 W to  Crawley Gin Rd. All lanes closed. Id: 787",
+   "Reported": 1779883200,
+   "LastUpdated": 1788286492,
+   "StartDate": 1779883200,
+   "PlannedEndDate": 1811419200,
+   "LanesAffected": "All lanes closed",
+   "Latitude": 35.3027509822289,
+   "Longitude": -81.6958808705109,
+   "LatitudeSecondary": 35.3152517821387,
+   "LongitudeSecondary": -81.6821556264037,
+   "EventType": "closures",
+   "EventSubType": "construction",
+   "IsFullClosure": true,
+   "Severity": "None",
+   "Comment": "Detour signs are in place.\nUS74 West Bound Detour:\nExit 74W \nLeft on Peachtree Rd\nLeft on Lattimore Rd\n\nUS74 East Bound Detour:\nExit 74E onto NC120\nRight on Ellenboro Rd\nLeft on Mooresboro Rd\nRight on W. Zion Church Rd\nRight on Padgett Rd\nRight on Peachtree Rd\nRight on Lattimore Rd",
+   "Restrictions": {
+    "Width": null,
+    "Height": null,
+    "Length": null,
+    "Weight": null,
+    "Speed": null
+   },
+   "DetourInstructions": "",
+   "Recurrence": "<b>Wed, Thu, Fri, Sat, Sun, Mon, Tue:</b><br/>Active all day<br/><br/>",
+   "RecurrenceSchedules": [
+    {
+     "StartDate": "5/27/2026 8:00:00 AM-05:00:00",
+     "EndDate": "5/27/2027 8:00:00 AM-05:00:00",
+     "Times": [
+      {
+       "StartTime": "00:00:00-05:00:00",
+       "EndTime": "23:59:59-05:00:00"
+      }
+     ],
+     "DaysOfWeek": [
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday"
+     ]
+    }
+   ],
+   "MajorEvent": null,
+   "County": "Cleveland",
+   "OriginalEventType": "roadwork"
+  }
+ ],
+ "OH-incidents": [
+  {
+   "links": [
+    {
+     "href": "https://publicapi.ohgo.com/api/v1/incidents/00001212000010",
+     "rel": "self"
+    }
+   ],
+   "id": "00001212000010",
+   "latitude": 41.510843,
+   "longitude": -81.67247,
+   "location": "I-90 Westbound.",
+   "description": "The right lane is blocked on I-90 West at Superior Ave/St Clair Ave, due to repairs/maintenance.",
+   "category": "Repairs/Maintenance",
+   "direction": "W",
+   "routeName": "I-90 West",
+   "roadStatus": "Restricted",
+   "roadClosureDetails": null
+  },
+  {
+   "links": [
+    {
+     "href": "https://publicapi.ohgo.com/api/v1/incidents/00001212000070",
+     "rel": "self"
+    }
+   ],
+   "id": "00001212000070",
+   "latitude": 39.738908,
+   "longitude": -81.571848,
+   "location": "SR-78 Westbound.",
+   "description": "SR-78 CLOSED in BOTH DIRECTIONS at Groves Hill Rd (MM: 4.5), due to crash. Use alternate route.\n\nSR-78 CLOSED in BOTH DIRECTIONS at Groves Hill Rd (MM: 4.5), due to crash. Use alternate route.",
+   "category": "Crash",
+   "direction": "Both Directions",
+   "routeName": "SR-78 West",
+   "roadStatus": "Closed",
+   "roadClosureDetails": null
+  }
+ ],
+ "OH-construction": [
+  {
+   "links": [
+    {
+     "href": "https://publicapi.ohgo.com/api/v1/construction/WZ000002576_03821",
+     "rel": "self"
+    }
+   ],
+   "id": "WZ000002576_03821",
+   "latitude": 39.94517110738757,
+   "longitude": -82.00641936597513,
+   "location": "6th Street on-ramp westbound.",
+   "description": "The 6th Street on-ramp to I-70 WB is closed to traffic.",
+   "category": "Road Work - Planned",
+   "direction": "westbound",
+   "district": "",
+   "routeName": "6th Street on-ramp",
+   "status": "Closed",
+   "startDate": "2021-10-01T00:00:00",
+   "endDate": "2027-10-31T23:59:00",
+   "workZoneProjectId": "WZPID000003175",
+   "workZones": [
+    {
+     "startLocation": [
+      -82.00484281277004,
+      39.94500910045584
+     ],
+     "endLocation": [
+      -82.00868688892373,
+      39.9457814534446
+     ],
+     "polyline": [
+      [
+       -82.00484281277004,
+       39.94500910045584
+      ],
+      [
+       -82.00497481481113,
+       39.945007766437506
+      ],
+      [
+       -82.00506406423125,
+       39.94501228570857
+      ],
+      [
+       -82.00516920664536,
+       39.94501984422668
+      ],
+      [
+       -82.00535208926416,
+       39.94503772846913
+      ],
+      [
+       -82.00550396203937,
+       39.94505584135623
+      ],
+      [
+       -82.00607287319363,
+       39.94512344577116
+      ],
+      [
+       -82.00616592608066,
+       39.945136265960706
+      ],
+      [
+       -82.00641936597513,
+       39.94517110738757
+      ],
+      [
+       -82.00670570397193,
+       39.945220136731415
+      ],
+      [
+       -82.00698916735985,
+       39.94527842975248
+      ],
+      [
+       -82.00726953156003,
+       39.94534499538795
+      ],
+      [
+       -82.00754597012241,
+       39.94542046032996
+      ],
+      [
+       -82.00781813360236,
+       39.94550500292183
+      ],
+      [
+       -82.00829307379136,
+       39.9456738866928
+      ],
+      [
+       -82.00840828362489,
+       39.945713997749564
+      ],
+      [
+       -82.0085255272442,
+       39.945747993852436
+      ],
+      [
+       -82.00868688892373,
+       39.9457814534446
+      ]
+     ]
+    }
+   ],
+   "detours": null
+  },
+  {
+   "links": [
+    {
+     "href": "https://publicapi.ohgo.com/api/v1/construction/WZ000002579_03824",
+     "rel": "self"
+    }
+   ],
+   "id": "WZ000002579_03824",
+   "latitude": 39.94799525697655,
+   "longitude": -82.01391721288454,
+   "location": "Maple Avenue flyover ramp eastbound.",
+   "description": "The Maple Avenue flyover ramp to I-70 EB is closed to traffic.",
+   "category": "Road Work - Planned",
+   "direction": "eastbound",
+   "district": "",
+   "routeName": "Maple Avenue flyover ramp",
+   "status": "Closed",
+   "startDate": "2021-10-01T00:00:00",
+   "endDate": "2027-10-31T23:59:00",
+   "workZoneProjectId": "WZPID000003175",
+   "workZones": [
+    {
+     "startLocation": [
+      -82.01085513905029,
+      39.9506431550667
+     ],
+     "endLocation": [
+      -82.01010241462258,
+      39.94629768458624
+     ],
+     "polyline": [
+      [
+       -82.01085513905029,
+       39.9506431550667
+      ],
+      [
+       -82.01091512135842,
+       39.950550637400234
+      ],
+      [
+       -82.01093885754318,
+       39.95048688031672
+      ],
+      [
+       -82.01099133442713,
+       39.95036334911965
+      ],
+      [
+       -82.01103417418473,
+       39.95026220366268
+      ],
+      [
+       -82.0110795822257,
+       39.95016196983065
+      ],
+      [
+       -82.01112423029195,
+       39.950086591380014
+      ],
+      [
+       -82.01117152120177,
+       39.95001806838614
+      ],
+      [
+       -82.0112314370346,
+       39.94993491694284
+      ],
+      [
+       -82.01127050117304,
+       39.94988797553425
+      ],
+      [
+       -82.01131083013941,
+       39.94984428178886
+      ],
+      [
+       -82.01136786417678,
+       39.94978804829409
+      ],
+      [
+       -82.01142864778217,
+       39.94973119978353
+      ],
+      [
+       -82.01152491394296,
+       39.949654054454136
+      ],
+      [
+       -82.01163404308032,
+       39.94957831321008
+      ],
+      [
+       -82.01170081755032,
+       39.9495346392379
+      ],
+      [
+       -82.01179057451856,
+       39.949484575866876
+      ],
+      [
+       -82.01189194760175,
+       39.94942996799988
+      ],
+      [
+       -82.01213988172185,
+       39.949318237149086
+      ],
+      [
+       -82.01219587820508,
+       39.94929298123005
+      ],
+      [
+       -82.01227063600304,
+       39.94926230967579
+      ],
+      [
+       -82.0127076816601,
+       39.949083004284965
+      ],
+      [
+       -82.01286823934748,
+       39.94901549124306
+      ],
+      [
+       -82.01299620076645,
+       39.948957209670226
+      ],
+      [
+       -82.0130338904825,
+       39.94893917288034
+      ],
+      [
+       -82.01311948375941,
+       39.94889845837873
+      ],
+      [
+       -82.01322554425172,
+       39.94884278743421
+      ],
+      [
+       -82.01331154087221,
+       39.9487945987922
+      ],
+      [
+       -82.01336689416169,
+       39.948760693729824
+      ],
+      [
+       -82.01342767776708,
+       39.94872014646783
+      ],
+      [
+       -82.01349473700304,
+       39.94866917690427
+      ],
+      [
+       -82.01360656198456,
+       39.9485754321173
+      ],
+      [
+       -82.0136607905833,
+       39.94851837530991
+      ],
+      [
+       -82.01371260091732,
+       39.94845572439996
+      ],
+      [
+       -82.01375239358946,
+       39.94840464238637
+      ],
+      [
+       -82.01379980667015,
+       39.94833494765761
+      ],
+      [
+       -82.01383195018765,
+       39.94827329584047
+      ],
+      [
+       -82.01385808487422,
+       39.94821747356824
+      ],
+      [
+       -82.01388120211973,
+       39.94815812594051
+      ],
+      [
+       -82.01389366444766,
+       39.94811629739141
+      ],
+      [
+       -82.01390063986585,
+       39.9480893964792
+      ],
+      [
+       -82.01391238893146,
+       39.94803243361456
+      ],
+      [
+       -82.01391721288454,
+       39.94799525697655
+      ],
+      [
+       -82.01392264409873,
+       39.94795492963646
+      ],
+      [
+       -82.01392393857107,
+       39.94788693616381
+      ],
+      [
+       -82.01392370860235,
+       39.94781938544168
+      ],
+      [
+       -82.01391591481895,
+       39.94774585970218
+      ],
+      [
+       -82.01390229815587,
+       39.94768500897348
+      ],
+      [
+       -82.01388045112816,
+       39.947612956169884
+      ],
+      [
+       -82.0138588664085,
+       39.94755369410244
+      ],
+      [
+       -82.01383555243193,
+       39.947490641498206
+      ],
+      [
+       -82.01381090086392,
+       39.94745163130304
+      ],
+      [
+       -82.01379562591083,
+       39.94742715978887
+      ],
+      [
+       -82.01375511728139,
+       39.9473631353411
+      ],
+      [
+       -82.01371292071755,
+       39.94730621939068
+      ],
+      [
+       -82.01366659280173,
+       39.947254419602075
+      ],
+      [
+       -82.0136108253889,
+       39.9471971771263
+      ],
+      [
+       -82.01354780318181,
+       39.947139723865945
+      ],
+      [
+       -82.01349181298679,
+       39.94709752142833
+      ],
+      [
+       -82.01342728879655,
+       39.94705420260998
+      ],
+      [
+       -82.01335726871342,
+       39.9470102302039
+      ],
+      [
+       -82.01325290064709,
+       39.94695845980457
+      ],
+      [
+       -82.01316787061386,
+       39.94691910909598
+      ],
+      [
+       -82.01305184960165,
+       39.94687710692947
+      ],
+      [
+       -82.01297303141862,
+       39.94685309249646
+      ],
+      [
+       -82.01288682998228,
+       39.946830578699654
+      ],
+      [
+       -82.0127690590519,
+       39.94680451127963
+      ],
+      [
+       -82.01265417351023,
+       39.94678421916611
+      ],
+      [
+       -82.01251352069292,
+       39.94676733328568
+      ],
+      [
+       -82.01231123805725,
+       39.94674496683934
+      ],
+      [
+       -82.01178738190605,
+       39.9466907300534
+      ],
+      [
+       -82.01165595568503,
+       39.94667631309116
+      ],
+      [
+       -82.01153954031243,
+       39.94665727503807
+      ],
+      [
+       -82.0114246475842,
+       39.94663815295995
+      ],
+      [
+       -82.01128256375067,
+       39.94660837964085
+      ],
+      [
+       -82.01115894838107,
+       39.94658156559896
+      ],
+      [
+       -82.01104073098799,
+       39.94655261248239
+      ],
+      [
+       -82.01096095969243,
+       39.94653120461957
+      ],
+      [
+       -82.0108600528349,
+       39.94650331343903
+      ],
+      [
+       -82.01075389173124,
+       39.946473960161235
+      ],
+      [
+       -82.01070087855307,
+       39.94645797707515
+      ],
+      [
+       -82.01062837732312,
+       39.946434437690435
+      ],
+      [
+       -82.01039315705923,
+       39.94635374877778
+      ],
+      [
+       -82.0103031728172,
+       39.94632022886084
+      ],
+      [
+       -82.01024170200064,
+       39.9463089839277
+      ],
+      [
+       -82.01010241462258,
+       39.94629768458624
+      ]
+     ]
+    }
+   ],
+   "detours": null
+  },
+  {
+   "links": [
+    {
+     "href": "https://publicapi.ohgo.com/api/v1/construction/WZ000002580_21064",
+     "rel": "self"
+    }
+   ],
+   "id": "WZ000002580_21064",
+   "latitude": 39.94472276319026,
+   "longitude": -82.00415610912582,
+   "location": "I-70 WB in Zanesville westbound.",
+   "description": "I-70 WB passing lane operates like an express lane. This means that once motorists enter the express lane after SR 93 (exit 157), they will be unable to exit until U.S. 40 (exit 152).",
+   "category": "Road Work - Planned",
+   "direction": "westbound",
+   "district": "",
+   "routeName": "I-70 WB in Zanesville",
+   "status": "Open",
+   "startDate": "2025-09-18T00:00:00",
+   "endDate": "2027-10-17T23:59:00",
+   "workZoneProjectId": "WZPID000003175",
+   "workZones": [
+    {
+     "startLocation": [
+      -82.03698808018457,
+      39.94873504093345
+     ],
+     "endLocation": [
+      -81.97088312275474,
+      39.94924211263783
+     ],
+     "polyline": [
+      [
+       -82.03698808018457,
+       39.94873504093345
+      ],
+      [
+       -82.0365188020768,
+       39.94877950600391
+      ],
+      [
+       -82.0353579029469,
+       39.94889298969648
+      ],
+      [
+       -82.033383923382,
+       39.94907843569911
+      ],
+      [
+       -82.03123647464419,
+       39.94928630260327
+      ],
+      [
+       -82.03013310811667,
+       39.94938600400751
+      ],
+      [
+       -82.02960940108582,
+       39.949425966203414
+      ],
+      [
+       -82.02914312155445,
+       39.94945291686214
+      ],
+      [
+       -82.0286177930645,
+       39.949472783281884
+      ],
+      [
+       -82.02845840678027,
+       39.949476044079205
+      ],
+      [
+       -82.0282889917042,
+       39.949479509407915
+      ],
+      [
+       -82.02815046070761,
+       39.949482343236795
+      ],
+      [
+       -82.02796893274827,
+       39.94948073866296
+      ],
+      [
+       -82.02793629964893,
+       39.949480450115125
+      ],
+      [
+       -82.02768287053424,
+       39.94947820990964
+      ],
+      [
+       -82.02709867185047,
+       39.94946486853069
+      ],
+      [
+       -82.02663152724146,
+       39.94944695307863
+      ],
+      [
+       -82.0265013963911,
+       39.94943916434898
+      ],
+      [
+       -82.02610713299943,
+       39.94941556469941
+      ],
+      [
+       -82.02558362090298,
+       39.949374990967875
+      ],
+      [
+       -82.02506206174397,
+       39.94932280434159
+      ],
+      [
+       -82.02454209080636,
+       39.949260984693026
+      ],
+      [
+       -82.0240820473797,
+       39.949197334527234
+      ],
+      [
+       -82.02278679801256,
+       39.94898438226316
+      ],
+      [
+       -82.0227863003459,
+       39.948984285850315
+      ],
+      [
+       -82.02238418028874,
+       39.948906032995396
+      ],
+      [
+       -82.02218480639796,
+       39.94886425724212
+      ],
+      [
+       -82.02163973383637,
+       39.948750044204985
+      ],
+      [
+       -82.0194578823181,
+       39.9482261336057
+      ],
+      [
+       -82.01895246947801,
+       39.948108508510245
+      ],
+      [
+       -82.01841978827747,
+       39.94799833810063
+      ],
+      [
+       -82.01804331332505,
+       39.947927527994835
+      ],
+      [
+       -82.01769896572044,
+       39.94787117309503
+      ],
+      [
+       -82.01735174799852,
+       39.947823811555914
+      ],
+      [
+       -82.01694554509838,
+       39.94777773711839
+      ],
+      [
+       -82.01525931029205,
+       39.947608844767466
+      ],
+      [
+       -82.01398218892734,
+       39.94747224552015
+      ],
+      [
+       -82.01381028551793,
+       39.94745126217124
+      ],
+      [
+       -82.01355906086896,
+       39.947420595300635
+      ],
+      [
+       -82.01328995974582,
+       39.947381291688096
+      ],
+      [
+       -82.01300502222253,
+       39.947330933363446
+      ],
+      [
+       -82.01255174939814,
+       39.947239615719965
+      ],
+      [
+       -82.01221527732365,
+       39.94716265214739
+      ],
+      [
+       -82.01193845068906,
+       39.94709061945409
+      ],
+      [
+       -82.01161101836126,
+       39.946993156368706
+      ],
+      [
+       -82.01128833273143,
+       39.946886346320206
+      ],
+      [
+       -82.01097121126647,
+       39.94677046129565
+      ],
+      [
+       -82.01085412305571,
+       39.94672482208695
+      ],
+      [
+       -82.01073532714757,
+       39.94667851688797
+      ],
+      [
+       -82.00967288516946,
+       39.94624257143087
+      ],
+      [
+       -82.00868688802542,
+       39.945781543663706
+      ],
+      [
+       -82.00830721776553,
+       39.94562609732898
+      ],
+      [
+       -82.0083046117529,
+       39.94562505050936
+      ],
+      [
+       -82.00809228864729,
+       39.945539747743254
+      ],
+      [
+       -82.00786938069268,
+       39.945456222402456
+      ],
+      [
+       -82.00761713735416,
+       39.945367800304965
+      ],
+      [
+       -82.00729115400891,
+       39.945266008347325
+      ],
+      [
+       -82.00690649091268,
+       39.94515550278311
+      ],
+      [
+       -82.00657279014082,
+       39.94506961816647
+      ],
+      [
+       -82.00623504515356,
+       39.94499317281246
+      ],
+      [
+       -82.00617035926658,
+       39.94497344627609
+      ],
+      [
+       -82.00602704294447,
+       39.94494890569379
+      ],
+      [
+       -82.00555023695459,
+       39.9448672584182
+      ],
+      [
+       -82.00520434873928,
+       39.9448172549923
+      ],
+      [
+       -82.00485604136091,
+       39.9447783183416
+      ],
+      [
+       -82.004506997364,
+       39.94474433071005
+      ],
+      [
+       -82.00415610912582,
+       39.94472276319026
+      ],
+      [
+       -82.00363728623516,
+       39.94470402004861
+      ],
+      [
+       -82.00251730356985,
+       39.94467754754753
+      ],
+      [
+       -82.00119620607872,
+       39.9446531239393
+      ],
+      [
+       -82.0010625277813,
+       39.94464966525319
+      ],
+      [
+       -82.00068895618388,
+       39.94463933120491
+      ],
+      [
+       -82.00040834404868,
+       39.944631568098785
+      ],
+      [
+       -81.9997644945351,
+       39.9446045969455
+      ],
+      [
+       -81.999238857923,
+       39.94457371323335
+      ],
+      [
+       -81.99871492990658,
+       39.94453301748356
+      ],
+      [
+       -81.99825129950699,
+       39.94448762402863
+      ],
+      [
+       -81.99784736934453,
+       39.944438971572424
+      ],
+      [
+       -81.99744538403466,
+       39.944380328660316
+      ],
+      [
+       -81.99704521511832,
+       39.94431340602301
+      ],
+      [
+       -81.99648127074926,
+       39.94420831219179
+      ],
+      [
+       -81.99619526692571,
+       39.94414710018628
+      ],
+      [
+       -81.99529585749359,
+       39.943944188804274
+      ],
+      [
+       -81.99495573825904,
+       39.94387481598215
+      ],
+      [
+       -81.99467024827185,
+       39.94382368991378
+      ],
+      [
+       -81.99432521345605,
+       39.943770685679276
+      ],
+      [
+       -81.99397812778648,
+       39.94372622768395
+      ],
+      [
+       -81.99362946018367,
+       39.94369013756673
+      ],
+      [
+       -81.99327920346113,
+       39.94366349731521
+      ],
+      [
+       -81.99298654491797,
+       39.943648992936666
+      ],
+      [
+       -81.99263474578808,
+       39.943641257266805
+      ],
+      [
+       -81.9923681276084,
+       39.94364269737421
+      ],
+      [
+       -81.99228287658961,
+       39.94364315743724
+      ],
+      [
+       -81.99193140714145,
+       39.94365442553613
+      ],
+      [
+       -81.99158034552842,
+       39.94367379982988
+      ],
+      [
+       -81.99123027655378,
+       39.94370155304329
+      ],
+      [
+       -81.99088165746001,
+       39.94373894896015
+      ],
+      [
+       -81.99059246821047,
+       39.943777953007796
+      ],
+      [
+       -81.99024827691274,
+       39.9438336501129
+      ],
+      [
+       -81.98990624246998,
+       39.94389845197889
+      ],
+      [
+       -81.98956753718369,
+       39.943971823449225
+      ],
+      [
+       -81.98923192389859,
+       39.944054303758655
+      ],
+      [
+       -81.98895579705162,
+       39.94413064754361
+      ],
+      [
+       -81.9886835949441,
+       39.94421430398046
+      ],
+      [
+       -81.98836031912113,
+       39.94432133307828
+      ],
+      [
+       -81.98804143246662,
+       39.94443594676222
+      ],
+      [
+       -81.98777974244457,
+       39.944537749596776
+      ],
+      [
+       -81.98752338033047,
+       39.94464687048041
+      ],
+      [
+       -81.98716998130108,
+       39.94480780526699
+      ],
+      [
+       -81.9867237324039,
+       39.94502381253437
+      ],
+      [
+       -81.98510467451283,
+       39.945835505692465
+      ],
+      [
+       -81.98425152023299,
+       39.94626595868096
+      ],
+      [
+       -81.98383438842912,
+       39.94647641533593
+      ],
+      [
+       -81.98325420431634,
+       39.94676162132694
+      ],
+      [
+       -81.98290485668888,
+       39.946925712887385
+      ],
+      [
+       -81.98265196476672,
+       39.94703790079927
+      ],
+      [
+       -81.98229184184741,
+       39.94718726218112
+      ],
+      [
+       -81.98209083481945,
+       39.94726576217242
+      ],
+      [
+       -81.98204046628146,
+       39.94728543295345
+      ],
+      [
+       -81.98192697043352,
+       39.94732975709809
+      ],
+      [
+       -81.98161050833197,
+       39.94744553443
+      ],
+      [
+       -81.9812891908363,
+       39.94755318379225
+      ],
+      [
+       -81.98091022036404,
+       39.94767138488742
+      ],
+      [
+       -81.98047209942354,
+       39.94779688849105
+      ],
+      [
+       -81.98008529025209,
+       39.94789884058746
+      ],
+      [
+       -81.97969433984719,
+       39.94799113595571
+      ],
+      [
+       -81.97929960124672,
+       39.94807350605261
+      ],
+      [
+       -81.97890932906985,
+       39.948144953028674
+      ],
+      [
+       -81.97890189012098,
+       39.948146315221386
+      ],
+      [
+       -81.9784442559759,
+       39.94822029711932
+      ],
+      [
+       -81.97786964950274,
+       39.948303303271544
+      ],
+      [
+       -81.9744119306679,
+       39.94876890468863
+      ],
+      [
+       -81.97245148871436,
+       39.94902985261933
+      ],
+      [
+       -81.97088312275474,
+       39.94924211263783
+      ]
+     ]
+    }
+   ],
+   "detours": null
+  }
+ ]
+}
