@@ -63,3 +63,6 @@ button.danger:hover { background:#921b13; }
 .diary-editor textarea{min-height:125px}.diary-editor input[type=datetime-local]{min-width:0;width:100%}
 @media(max-width:850px){.diary-layout{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.diary-panel{padding:10px}.diary-editor{padding:12px}.diary-editor .actions{justify-content:stretch}.diary-editor .actions button{flex:1 1 130px}.diary-tag{font-size:13px}.diary-calendar button{min-height:40px}.diary-card{padding:10px}}
+
+/* Smart Board: larger targets without changing desktop or phone. */
+.board-mode button{min-height:44px}.board-mode .diary-tag{min-height:44px}.board-mode canvas{touch-action:none}.board-mode .brand{display:none}.board-mode .record button{min-width:72px}.board-mode #connection{font-size:12px}
