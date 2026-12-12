@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>310 Doyle Gang | Film Backdrops</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;background:#000;color:#fff;font:18px system-ui,sans-serif;overflow:hidden}
+#stage{position:fixed;inset:0;background:#000}#scene{width:100%;height:100%;object-fit:cover;display:block}#stage.fit #scene{object-fit:contain}
+#controls{position:fixed;left:0;right:0;bottom:0;background:rgba(0,0,0,.8);padding:12px;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px;z-index:2}
+button,select,label.file{font:inherit;padding:12px 16px;background:#f4e7cb;color:#2c2116;border:1px solid #c5a978;border-radius:8px;cursor:pointer}button:focus-visible{outline:3px solid #fff}
+#controls.hidden{display:none}#message{position:absolute;top:40%;left:5%;right:5%;text-align:center;padding:20px;background:rgba(0,0,0,.8);line-height:1.6}#message[hidden]{display:none}
+#stage:fullscreen{width:100vw;height:100vh}#stage:-webkit-full-screen{width:100vw;height:100vh}
+</style></head><body><div id="stage"><img id="scene" alt="Old West Christmas saloon"><div id="message" hidden>Backdrop image is not available yet. Use Choose local image or upload the image to the backdrops folder in GitHub.</div></div>
+<div id="controls"><strong>310 Doyle Gang · Backdrops</strong><select id="picker" aria-label="Choose scene"><option value="saloon.png">Christmas saloon</option></select><button id="full">Full Screen</button><button id="fit">Fit / Fill</button><button id="hide">Hide Controls</button><label class="file">Choose local image<input id="local" type="file" accept="image/*" hidden></label></div>
+<script>
+var stage=document.getElementById('stage'),scene=document.getElementById('scene'),controls=document.getElementById('controls'),message=document.getElementById('message'),picker=document.getElementById('picker'),objectURL=null;
+function show(src){message.hidden=true;scene.src=src}
+scene.onerror=function(){message.hidden=false};scene.onload=function(){message.hidden=true};
+function hide(){controls.classList.add('hidden')}
+function toggle(){controls.classList.toggle('hidden')}
+document.getElementById('full').onclick=function(){hide();var fn=document.documentElement.requestFullscreen||document.documentElement.webkitRequestFullscreen||document.documentElement.webkitRequestFullScreen;if(fn){try{var p=fn.call(document.documentElement);if(p&&p.catch)p.catch(function(){});}catch(e){}}};
+document.getElementById('fit').onclick=function(){stage.classList.toggle('fit')};
+document.getElementById('hide').onclick=hide;stage.onclick=toggle;
+picker.onchange=function(){if(objectURL){URL.revokeObjectURL(objectURL);objectURL=null}show(picker.value)};
+document.getElementById('local').onchange=function(e){var f=e.target.files[0];if(!f)return;if(objectURL)URL.revokeObjectURL(objectURL);objectURL=URL.createObjectURL(f);show(objectURL)};
+document.addEventListener('keydown',function(e){if(e.key==='Escape'||e.key===' ')controls.classList.remove('hidden')});
+show(picker.value);
+</script></body></html>
