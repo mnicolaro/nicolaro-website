@@ -24,8 +24,9 @@ export async function sync(uid,api,onProgress=()=>{}){
    if(remote&&equal(remote,row.project)){data[id]={project:remote,base:remote.rev,dirty:false};persist(uid,data);continue;}
    issues.push(row.project.name+': both copies changed or cloud project deleted. Local changes retained.');continue;
   }
+  if(row.base===null&&[...cloud.values()].some(p=>p.id!==id&&p.name.toLowerCase()===row.project.name.toLowerCase())){issues.push(row.project.name+': a cloud project with that name already exists; review both copies before publishing.');continue;}
   const next=copy(row.project);next.rev=row.base===null?0:row.base+1;
-  try{onProgress('Sending '+next.name+'…');await api.write(uid,next,row.base);data[id]={project:next,base:next.rev,dirty:false};persist(uid,data);pushed++}
+  try{onProgress('Sending '+next.name+'…');await api.write(uid,next,row.base);data[id]={project:next,base:next.rev,dirty:false};persist(uid,data);cloud.set(id,next);pushed++}
   catch(e){issues.push(next.name+': '+(e.message||e));}
  }
  for(const [id,p] of cloud)if(!data[id]){data[id]={project:p,base:p.rev,dirty:false};persist(uid,data);pulled++}
