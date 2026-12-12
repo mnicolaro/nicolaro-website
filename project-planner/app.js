@@ -37,6 +37,7 @@ let docsModule;
 function loadDocumentsModule(){return docsModule??=import('./documents.js?v=20261212-docs1').catch(e=>{docsModule=null;throw e});}
 function documentsView(root,p){
   if((mode!=='cloud'&&mode!=='board')||!uid){root.append(panel('Documents',el('p','Sign in to access private cloud documents.')));return;}
+  if(mode==='board'&&!board.hasCloudLink(uid,p.id)){root.append(panel('Documents',el('p','Sync this project before opening its cloud document folder. Use Native Workspace for local-only documents.','muted')));return;}
   const account=uid, projectId=p.id, holder=el('div');root.append(holder);
   const current=()=>holder.isConnected&&(mode==='cloud'||mode==='board')&&uid===account&&screen==='Documents'&&selected===projectId;
   if(mode==='board')root.append(el('p','Files are accessed directly when you upload or download. For offline document copies and manual document transfer use the Native Workspace.','muted'));holder.append(el('p','Connecting to private storage…','muted'));
