@@ -26,7 +26,7 @@ function diaryView(root,p){
  holder.append(el('p','Loading Diary…','muted'));
  (diaryModule??=import('./diary.js?v=20261212-diary1').catch(e=>{diaryModule=null;throw e})).then(m=>{
  if(!holder.isConnected||selected!==p.id||screen!=='Diary')return;holder.replaceChildren();
- m.mount(holder,p,account,async entry=>{if(busy)throw Error('Another save is pending. Retry.');if(!pnow()||pnow().id!==p.id||(uid||'local')!==account)throw Error('Project or session changed. Reopen the diary.');await mutate(p.id,p.rev,n=>{if(n.status==='Archived')throw Error('Restore archived project first.');const a=n.diary??=[];const ix=a.findIndex(x=>x.id===entry.id);if(ix>=0)a[ix]=entry;else a.push(entry)},true)},async id=>{await mutate(p.id,p.rev,n=>{if(n.status==='Archived')throw Error('Restore archived project first.');n.diary=(n.diary||[]).filter(e=>e.id!==id)},true)},s=>notice(s));
+ m.mount(holder,p,account,async (entry,expected)=>{if(busy)throw Error('Another save is pending. Retry.');if(!pnow()||pnow().id!==p.id||(uid||'local')!==account)throw Error('Project or session changed. Reopen the diary.');await mutate(p.id,p.rev,n=>{if(n.status==='Archived')throw Error('Restore archived project first.');const a=n.diary??=[];const ix=a.findIndex(x=>x.id===entry.id);if((ix>=0?a[ix].updatedAt:null)!==expected)throw Error('This milestone changed or was deleted. Draft preserved; review the latest entry.');if(ix>=0)a[ix]=entry;else a.push(entry)},true)},async id=>{await mutate(p.id,p.rev,n=>{if(n.status==='Archived')throw Error('Restore archived project first.');n.diary=(n.diary||[]).filter(e=>e.id!==id)},true)},s=>notice(s));
  }).catch(e=>{if(holder.isConnected)holder.replaceChildren(el('p','Diary could not load: '+e.message,'muted'))});
 }
 let docsModule;
