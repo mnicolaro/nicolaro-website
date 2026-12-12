@@ -8,3 +8,6 @@ export function logout(){return signOut(auth)}
 const ref=(uid,id)=>doc(db,'owners',uid,'projects',id);
 export function listen(uid,changed,failed){return onSnapshot(collection(db,'owners',uid,'projects'),{includeMetadataChanges:true},s=>{if(s.metadata.fromCache)return;try{changed(s.docs.map(d=>{const x=JSON.parse(d.data().payload);if(x.id!==d.id||x.rev!==d.data().rev)throw Error('Invalid project record');return x}))}catch(e){failed(e)}},failed)}
 export async function write(uid,p,expected){const r=ref(uid,p.id);return runTransaction(db,async t=>{const d=await t.get(r);if((d.exists()?d.data().rev:null)!==expected)throw Error('Project changed on another device. Reopen the record before saving.');t.set(r,{rev:p.rev,payload:JSON.stringify(p)})})}
+
+// Delete only the exact revision shown to the owner at confirmation.
+export async function remove(uid,id,expected){const r=ref(uid,id);return runTransaction(db,async t=>{const d=await t.get(r);if(!d.exists())return;if(d.data().rev!==expected)throw Error('Project changed on another device. Review the latest version and confirm deletion again.');t.delete(r)})}
