@@ -123,3 +123,16 @@ button.danger:hover { background:#921b13; }
  .diary-sidebar{order:-1}
  #toolsToggle{font-size:13px;padding:7px 9px;min-height:38px}
 }
+
+/* Handwritten tasks and linked timeline milestones */
+.wide-task-editor{width:min(790px,calc(100% - 24px));max-height:85vh}
+.task-ink-box{border:1px solid #d2c6a2;border-radius:9px;padding:10px;margin:12px 0;background:#fffdf5}
+.task-ink-box>p{margin:4px 0 8px}
+.task-ink-canvas{height:220px;max-width:100%;background:#fff8e2;touch-action:none;cursor:crosshair}
+.task-ink-tools{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.task-ink-tools button{min-width:65px}
+.task-ink-preview,.timeline-ink-preview{width:100%;max-width:420px;height:auto;aspect-ratio:1000/340;max-height:145px;background:#fff8e2;pointer-events:none;touch-action:auto;margin:6px 0}
+.timeline-ink-preview{max-width:280px;max-height:95px}
+.record .info:has(.task-ink-preview){flex-basis:230px}
+@media(min-width:901px){.board-mode .wide-task-editor{width:min(920px,calc(100% - 32px))}.board-mode .task-ink-canvas{height:250px}}
+@media(max-width:600px){.task-ink-canvas{height:180px}.task-ink-tools button{min-width:55px;padding:6px 8px}}
