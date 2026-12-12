@@ -37,3 +37,14 @@ body.collapsed main:not([hidden]) { grid-template-columns: minmax(0,1fr); }
 
 button.danger { background:#b42318; color:white; border-color:#8f1c13; margin:12px 4px 4px 0; }
 button.danger:hover { background:#921b13; }
+
+/* Private cloud documents, including narrow phone layouts. */
+.document-upload { margin: 12px 0 20px; padding: 12px; border: 1px solid #d2c6a2; border-radius: 8px; }
+.document-upload input[type=file] { width: 100%; min-width: 0; padding: 8px; overflow: hidden; }
+.document-folder { background: #fffaf0; border: 1px solid #d2c6a2; border-radius: 8px; margin: 8px 0; padding: 10px 12px; }
+.document-folder summary { cursor: pointer; font-weight: 650; overflow-wrap: anywhere; min-height: 32px; }
+.document-preview { width: min(900px,calc(100% - 24px)); }
+.document-preview img { display: block; max-width: 100%; max-height: 65vh; margin: auto; object-fit: contain; }
+.document-preview iframe { width: 100%; height: 60vh; border: 0; }
+.document-preview h2 { overflow-wrap: anywhere; }
+.document-folder .record button { margin: 0; }
