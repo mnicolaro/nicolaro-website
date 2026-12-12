@@ -1,6 +1,6 @@
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
-import {getFirestore,collection,doc,onSnapshot,runTransaction} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
+import {getFirestore,collection,doc,onSnapshot,runTransaction,getDocsFromServer} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 let auth,db;
 export function start(config,changed){const a=initializeApp(config);auth=getAuth(a);db=getFirestore(a);onAuthStateChanged(auth,changed)}
 export function login(email,password){return signInWithEmailAndPassword(auth,email,password)}
@@ -11,3 +11,5 @@ export async function write(uid,p,expected){const r=ref(uid,p.id);return runTran
 
 // Delete only the exact revision shown to the owner at confirmation.
 export async function remove(uid,id,expected){const r=ref(uid,id);return runTransaction(db,async t=>{const d=await t.get(r);if(!d.exists())return;if(d.data().rev!==expected)throw Error('Project changed on another device. Review the latest version and confirm deletion again.');t.delete(r)})}
+
+export async function fetchProjects(uid){const s=await getDocsFromServer(collection(db,'owners',uid,'projects'));return s.docs.map(d=>{const p=JSON.parse(d.data().payload);if(p.id!==d.id||p.rev!==d.data().rev)throw Error('Invalid project record');return p});}
