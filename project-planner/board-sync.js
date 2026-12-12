@@ -32,3 +32,5 @@ export async function sync(uid,api,onProgress=()=>{}){
  for(const [id,p] of cloud)if(!data[id]){data[id]={project:p,base:p.rev,dirty:false};persist(uid,data);pulled++}
  return {pushed,pulled,issues};
 }
+
+export function hasCloudLink(uid,id){const row=load(uid)[id];return !!row&&row.base!==null&&!row.missing;}
