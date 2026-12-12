@@ -34,3 +34,6 @@ body.collapsed main:not([hidden]) { grid-template-columns: minmax(0,1fr); }
   canvas { height: 220px; }
 }
 @media (max-width: 340px) { .metrics { grid-template-columns: minmax(0,1fr); } }
+
+button.danger { background:#b42318; color:white; border-color:#8f1c13; margin:12px 4px 4px 0; }
+button.danger:hover { background:#921b13; }
