@@ -66,3 +66,60 @@ button.danger:hover { background:#921b13; }
 
 /* Smart Board: larger targets without changing desktop or phone. */
 .board-mode button{min-height:44px}.board-mode .diary-tag{min-height:44px}.board-mode canvas{touch-action:none}.board-mode .brand{display:none}.board-mode .record button{min-width:72px}.board-mode #connection{font-size:12px}
+
+/* Unified workspace: compact common navigation, independent scrolling, project tools at right. */
+#projectPicker{min-width:0}#projectPicker summary{cursor:pointer;margin:4px 0 8px}
+#projectPicker>button,#projectPicker>input,#projectPicker>select{margin-bottom:5px}
+#project-navigation,#project-tools{min-height:0}
+#project-tools{border-right:0;border-left:1px solid #c9bea0}
+#projectToolsTitle{margin:4px 0 8px}
+#toolsToggle{display:none}
+.diary-layout{grid-template-columns:minmax(0,1fr) minmax(190px,245px)}
+.diary-documents{width:min(840px,calc(100% - 24px))}
+.diary-documents .documents-panel{margin:8px 0}
+@media(min-width:901px){
+ html,body{height:100%;overflow:hidden}
+ body{display:flex;flex-direction:column}
+ header{flex:0 0 auto;min-height:54px;padding:7px 12px}
+ #workspace:not([hidden]){flex:1 1 auto;min-height:0;grid-template-columns:clamp(155px,16vw,215px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden}
+ #workspace.has-tools:not([hidden]){grid-template-columns:clamp(155px,16vw,215px) minmax(0,1fr) clamp(145px,14vw,190px)}
+ #project-navigation,#project-tools,#workspace>article{overflow:auto;min-height:0;overscroll-behavior:contain}
+ #project-navigation,#project-tools{padding:9px;gap:4px}
+ #project-navigation>* ,#project-tools>*{flex-shrink:0}
+ #project-navigation button,#project-tools button{min-height:36px;font-size:14px;padding:6px 9px;line-height:1.25}
+ #project-navigation input,#project-navigation select{min-height:34px;font-size:13px;padding:5px 7px}
+ #project-navigation .eyebrow{margin:6px 0 3px}
+ #projectList{max-height:min(23vh,180px);gap:3px}
+ #nav,#projectTools{gap:4px}
+ #workspace>article{width:100%;max-width:none;padding:14px}
+ body.collapsed #workspace:not([hidden]){grid-template-columns:minmax(0,1fr)}
+ body.collapsed #workspace.has-tools:not([hidden]){grid-template-columns:minmax(0,1fr) clamp(145px,14vw,190px)}
+ body.collapsed #project-navigation{display:none}
+ body.collapsed #project-tools{display:flex}
+ #menu{display:inline-block}
+ .board-mode #project-navigation button,.board-mode #project-tools button{min-height:40px}
+ .board-mode .diary-calendar button{min-height:32px}
+ .board-mode .diary-sidebar .diary-tag{min-height:34px;padding:5px 7px;font-size:13px}
+ .diary-sidebar{align-self:start}
+ .gate{overflow:auto}
+}
+@media(min-width:901px) and (max-width:1150px){
+ .diary-layout{grid-template-columns:minmax(0,1fr) minmax(155px,190px);gap:8px}
+ .diary-sidebar{padding:7px}
+ .diary-panel{padding:10px}
+ .diary-calendar button{font-size:11px}
+}
+@media(max-width:900px){
+ #toolsToggle:not([hidden]){display:inline-block}
+ #workspace:not([hidden]),body.collapsed #workspace:not([hidden]){grid-template-columns:minmax(0,1fr)}
+ #workspace>article{grid-column:1}
+ #project-tools:not([hidden]){display:none}
+ body.tools-open #project-tools:not([hidden]){display:flex;grid-column:1;grid-row:1;border-left:0;border-bottom:1px solid #c9bea0}
+ #projectTools{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #projectList{max-height:180px}
+}
+@media(max-width:700px){
+ .diary-layout{grid-template-columns:minmax(0,1fr)}
+ .diary-sidebar{order:-1}
+ #toolsToggle{font-size:13px;padding:7px 9px;min-height:38px}
+}
