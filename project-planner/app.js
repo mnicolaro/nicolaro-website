@@ -79,7 +79,7 @@ function editRecord(p,m,r){
   const vs=ds.map(d=>v[d.name].trim()),ink=readInk(),handwritingOnly=!vs[0]&&ink.length>0;
   if(m==='Tasks'&&readInk.isRecognizing?.())return false;
   if(m==='Tasks'&&ink.length&&(JSON.stringify(ink)!==recognizedInk||!vs[0])){
-   if(!vs[0]||confirm('Convert the new handwriting into the task title and notes?')){await readInk.convert();return false;}
+   if(!vs[0]||confirm('Convert the new handwriting into the task title and notes?')){const converted=await readInk.convert();if(converted)return false;if(!$('editor').open||!confirm('Conversion was unavailable. Save this task with its original handwriting and any typed text instead?'))return false;}
   }
   if(!vs[0]&&!ink.length)throw Error('Enter a name'+(supportsInk?' or write with the pen.':'.'));
   if(handwritingOnly)vs[0]=m==='Tasks'?'Handwritten task':'Handwritten milestone';
