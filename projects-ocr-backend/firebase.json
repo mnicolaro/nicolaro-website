@@ -1,0 +1,12 @@
+{
+  "functions": {
+    "source": "functions",
+    "codebase": "projects-ocr",
+    "ignore": [
+      "node_modules",
+      ".git",
+      "firebase-debug.log",
+      "firebase-debug.*.log"
+    ]
+  }
+}
