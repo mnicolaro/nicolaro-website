@@ -92,16 +92,16 @@ function editRecord(p,m,r){
 }
 function postTask(p,task){
  const existing=records(p,'Timeline').find(t=>t.sourceTaskId===task.id),today=todayLocal();
- const start=task.startDate||existing?.values[1]||today;
+ const start=task.startDate||today;
  const due=task.values[1]||existing?.values[2]||start;
  const ds=[{label:'Timeline title (optional with handwriting)',name:'title',value:existing&&!existing.handwritingOnly?existing.values[0]:taskTitle(task)},{label:'Start date',name:'start',type:'date',value:start,required:true},{label:'End date',name:'end',type:'date',value:due,required:true}];
  form(existing?'Update Timeline':'Post to Timeline',ds,async v=>{
   const ink=JSON.parse(JSON.stringify(task.handwritingStrokeData||[])),title=v.title.trim();
   if(!title&&!ink.length)throw Error('Enter a timeline title.');
   if(!v.start||!v.end||v.start>v.end)throw Error('End date must be on or after start date.');
-  await mutate(p.id,p.rev,n=>{if(n.status==='Archived')throw Error('Restore archived project first.');const source=records(n,'Tasks').find(t=>t.id===task.id);if(!source)throw Error('Task no longer exists.');if(!source.startDate)source.startDate=v.start;const a=n.records.Timeline??=[];let x=a.find(t=>t.sourceTaskId===task.id);if(!x){x={id:uuid(),sourceTaskId:task.id};a.push(x)}x.values=[title||'Handwritten milestone',v.start,v.end];x.handwritingStrokeData=ink;x.handwritingOnly=!title;x.notes=task.notes||'';},true);
+  await mutate(p.id,p.rev,n=>{if(n.status==='Archived')throw Error('Restore archived project first.');const source=records(n,'Tasks').find(t=>t.id===task.id);if(!source)throw Error('Task no longer exists.');const a=n.records.Timeline??=[];let x=a.find(t=>t.sourceTaskId===task.id);if(!x){x={id:uuid(),sourceTaskId:task.id};a.push(x)}x.values=[title||'Handwritten milestone',v.start,v.end];x.handwritingStrokeData=ink;x.handwritingOnly=!title;x.notes=task.notes||'';},true);
   notice(existing?'Timeline updated. Original task retained.':'Posted to Timeline. Original task retained.');
- },root=>{root.append(el('p','The original task stays in Tasks. The timeline receives a copy of its handwriting and notes. Review the dates, then post. Dates changed here apply only to the timeline.','muted'));if(task.handwritingStrokeData?.length){const c=el('canvas',undefined,'task-ink-preview');root.append(c);drawTaskInk(c,task.handwritingStrokeData)}});
+ },root=>{root.append(el('p','The original task stays in Tasks. The timeline receives a copy of its handwriting and notes. Review the dates, then post. Dates changed here apply only to the timeline.','muted'));if(!task.startDate)root.append(el('p','This older task has no saved start date. Today is suggested; change it as needed, or edit the original task to save its start date.','muted'));if(task.handwritingStrokeData?.length){const c=el('canvas',undefined,'task-ink-preview');root.append(c);drawTaskInk(c,task.handwritingStrokeData)}});
 }
 
 let diaryModule;
