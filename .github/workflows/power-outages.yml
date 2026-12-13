@@ -42,6 +42,8 @@ jobs:
           git fetch --depth 1 origin data-power 2>/dev/null && git show FETCH_HEAD:utility-counties.json > pub/utility-counties.json || echo "No cached service areas"
 
       - name: Collect outages
+        env:
+          ODIN_PROBE: ${{ github.ref_name != 'main' && '1' || '' }}
         run: python .github/scripts/power_outages.py --out pub/power-outages.json --territory pub/utility-counties.json --samples pub
 
       - name: Publish to the data-power branch

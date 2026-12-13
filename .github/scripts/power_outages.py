@@ -125,6 +125,28 @@ def eia_territory(idx):
 
 
 # ------------------------------------------------------------------ ODIN
+def odin_probe():
+    """ODIN's /odi/status began answering 404 on 2026-12-12: log what the server answers now, to find where it moved."""
+    paths = ['/odi/status', '/odi/status/', '/odi/v1/status', '/api/odi/status', '/odi/api/status', '/api/status', '/odi/utilities',
+             '/odi/map?scale=COUNTY', '/odi/map', '/v3/api-docs', '/v2/api-docs', '/odi/v3/api-docs', '/swagger-ui/index.html',
+             '/pages/outages.html', '/outages/pages/outages.html', '/']
+    for path in paths:
+        try:
+            req = urllib.request.Request(ODIN + path, headers={'User-Agent': UA, 'Accept': 'application/json, */*'})
+            with urllib.request.urlopen(req, timeout=40) as r:
+                body = r.read()
+                print(f'PROBE {path} -> {r.status} {r.geturl()} {len(body)}b {body[:300]!r}')
+                if 'api-docs' in path:
+                    try:
+                        print('PROBE paths:', sorted(json.loads(body).get('paths', {}).keys()))
+                    except Exception:
+                        pass
+                if path.endswith('.html'):
+                    print('PROBE urls in page:', sorted(set(re.findall(r'["\'](/[^"\' ]*(?:odi|api|status|map)[^"\' ]*)', body.decode('utf-8', 'replace'))))[:40])
+        except Exception as e:
+            print(f'PROBE {path} -> {type(e).__name__}: {e}'[:200])
+
+
 def odin_status():
     j = get_json(f'{ODIN}/odi/status')
     out = []
@@ -211,6 +233,9 @@ def main():
         print(f'EIA-861 {terr_year}: {len(terr)} utilities, {miss} county names not matched')
         t = {'built': NOW}
 
+    if os.environ.get('ODIN_PROBE'):
+        odin_probe()
+        sys.exit(1)   # never publish from a probe run
     utils = odin_status()
     counties, unmatched, sample_areas = odin_counties(idx, by_fips)
     coverage, no_terr = {}, []
