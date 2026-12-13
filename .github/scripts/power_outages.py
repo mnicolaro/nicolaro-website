@@ -127,6 +127,14 @@ def eia_territory(idx):
 # ------------------------------------------------------------------ ODIN
 def odin_probe():
     """ODIN's /odi/status began answering 404 on 2026-12-12: log what the server answers now, to find where it moved."""
+    for url in ['https://ornl.opendatasoft.com/api/explore/v2.1/catalog/datasets?where=search(%22odin%22)&limit=30&select=dataset_id,metas.default.title,metas.default.modified,metas.default.records_count',
+                'https://ornl.opendatasoft.com/api/explore/v2.1/catalog/datasets/odin-real-time-outages-county/records?limit=3',
+                'https://ornl.opendatasoft.com/api/explore/v2.1/catalog/datasets/odin-real-time-outages-county',
+                'https://openenergyhub.ornl.gov/api/explore/v2.1/catalog/datasets?where=search(%22odin%22)&limit=30&select=dataset_id,metas.default.title,metas.default.modified']:
+        try:
+            print(f'PROBE {url} -> {get(url, timeout=60, tries=1)[:3000]!r}')
+        except Exception as e:
+            print(f'PROBE {url} -> {e}'[:300])
     paths = ['/odi/status', '/odi/status/', '/odi/v1/status', '/api/odi/status', '/odi/api/status', '/api/status', '/odi/utilities',
              '/odi/map?scale=COUNTY', '/odi/map', '/v3/api-docs', '/v2/api-docs', '/odi/v3/api-docs', '/swagger-ui/index.html',
              '/pages/outages.html', '/outages/pages/outages.html', '/']
