@@ -25,12 +25,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
           sparse-checkout: .github
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -45,6 +45,7 @@ jobs:
         run: python .github/scripts/power_outages.py --out pub/power-outages.json --territory pub/utility-counties.json --samples pub
 
       - name: Publish to the data-power branch
+        if: hashFiles('pub/power-outages.json') != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
