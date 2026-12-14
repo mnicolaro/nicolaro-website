@@ -211,8 +211,15 @@ def main():
         print(f'EIA-861 {terr_year}: {len(terr)} utilities, {miss} county names not matched')
         t = {'built': NOW}
 
-    utils = odin_status()
-    counties, unmatched, sample_areas = odin_counties(idx, by_fips)
+    try:
+        utils = odin_status()
+        counties, unmatched, sample_areas = odin_counties(idx, by_fips)
+    except RuntimeError as e:
+        # ODIN unreachable (odin.ornl.gov answered 404 on every page from 2026-12-12). Publish nothing, so the last good file stays up
+        # with its own time stamp; the CAT Wall treats a file older than 3 hours as "outage data unavailable". Exit 0 so the job is not
+        # marked failed (and does not send a failure email) every 15 minutes while ODIN is down; it picks up again by itself.
+        print(f'::warning title=ODIN unavailable::{e}. Nothing published; the CAT Wall will show outage data as unavailable.')
+        return
     coverage, no_terr = {}, []
     # counties each utility has reported outages in, kept between runs: a fallback service area
     for f, c in counties.items():

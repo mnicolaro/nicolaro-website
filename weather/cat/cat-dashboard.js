@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.4.1';
+const BUILD = '3.4.2';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -437,6 +437,9 @@ function roadsInView(list){
 // ODIN, and the counties those utilities serve (EIA-861). That second part is what lets a briefing say "none reported" honestly;
 // in counties no reporting utility serves, the answer is "no outage data".
 const POWER_URL = 'https://raw.githubusercontent.com/mnicolaro/nicolaro-website/data-power/power-outages.json';
+// 3.4.2: data older than this is not shown as current (ODIN went offline 2026-12-12 and the last file stayed published)
+const POWER_STALE_H = 3;
+const powerStale = P => !!(P && !P.demo && P.generated && Date.now() - P.generated > POWER_STALE_H*3600e3);
 function loadPower(){
   return once('power', async () => {
     try {
@@ -463,6 +466,7 @@ function powerFor(e){
   const P = C.demo || e.demo ? demoPower(e) : P2.power;
   const cos = [...e.counties.values()].map(x => x.c);
   if (!P) return {ok:false, n:cos.length};
+  if (powerStale(P)) return {ok:false, stale:true, n:cos.length, gen:P.generated};
   const covered = cos.filter(c => P.coverage[c.fips]), outs = cos.map(c => ({c, o:P.counties[c.fips]})).filter(x => x.o && x.o.out > 0)
     .sort((a, b) => b.o.out - a.o.out);
   const uids = new Set(outs.flatMap(x => x.o.utils || [])), names = [...uids].map(u => P.uname.get(String(u)) || ('EIA ' + u));
@@ -474,7 +478,8 @@ const titleCase = s => String(s).toLowerCase().replace(/\b([a-z])/g, m => m.toUp
 function powerText(e, always){
   const p = powerFor(e);
   if (!p.n) return null;
-  if (!p.ok) return always ? 'Power outages: outage data unavailable right now (the ODIN feed did not load).' : null;
+  if (!p.ok) return !always ? null : p.stale ? `Power outages: outage data unavailable right now (the ODIN feed has not updated since ${when(p.gen)}).`
+    : 'Power outages: outage data unavailable right now (the ODIN feed did not load).';
   const asOf = p.gen ? ` as of ${when(p.gen)}` : '', rest = p.n - p.covered;
   const gap = rest > 0 && p.covered > 0 ? ` The other ${rest} count${rest === 1 ? 'y has' : 'ies have'} no outage data.` : '';
   if (p.total > 0){
@@ -493,13 +498,14 @@ const OUT_RAMP = [['<1', '#fde68a'], ['1', '#fbbf24'], ['5', '#f97316'], ['15', 
 function outageNote(){
   if (C.demo) return 'Not shown in demonstration mode.';
   const P = P2.power; if (!P) return 'Outage data not loaded yet.';
+  if (powerStale(P)) return `Outage data unavailable: the ODIN feed has not updated since ${when(P.generated)}. No counties are shaded.`;
   const n = Object.values(P.counties).filter(o => o.out > 0).length;
   return `${n} count${n === 1 ? 'y' : 'ies'} with outages${P.generated ? ', as of ' + when(P.generated) : ''}. Counties not shaded have no reported outages or no utility sharing data.`;
 }
 function powerRow(e){
   const p = powerFor(e);
   if (!p.n) return '<span class="k-note">No counties of concern</span>';
-  if (!p.ok) return '<span class="k-note">Outage data unavailable</span>';
+  if (!p.ok) return `<span class="k-note">Outage data unavailable${p.stale ? ' (ODIN feed not updated since ' + when(p.gen) + ')' : ''}</span>`;
   const tag = tagEv(p.demo ? 'DEMO' : 'ODIN · utility-reported');
   if (p.total > 0) return `${fmtN(p.total)} customers out · ${p.outs.length} of ${p.n} counties${tag}` + (p.covered < p.n ? `<div class="k-note">${p.n - p.covered} count${p.n - p.covered === 1 ? 'y' : 'ies'} without outage data</div>` : '');
   if (p.covered > 0) return `None reported${tag}<div class="k-note">${p.covered} of ${p.n} counties covered by reporting utilities</div>`;
@@ -2388,7 +2394,7 @@ function roadIcon(m, id, color, letter, hollow){
 }
 function setCountySource(){
   const m = W.map; if (!m || !layersAdded || !CO.ready || !m.getSource('cat-counties')) return;
-  const PW = C.demo ? null : P2.power;
+  const PW = C.demo || powerStale(P2.power) ? null : P2.power;
   m.getSource('cat-counties').setData({type:'FeatureCollection', features:CO.list.map(c => {
     const p = popOf(c.fips); const props = {f:c.fips}; if (p != null && c.area > 0) props.d = Math.round(p/c.area*10)/10;
     // 3.3.0: share of customers without power (ODIN), for the outage layer
