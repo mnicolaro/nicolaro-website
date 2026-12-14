@@ -36,8 +36,14 @@ export function mount(root,project,account,save,remove,report,openDocuments){
  function drawFeed(){dateDocs.textContent='Documents — '+(state.date||'Today');feed.replaceChildren();const filtered=entries.filter(e=>(!state.date||day(e.createdAt)===state.date)&&(!state.tags.size||(state.logic==='AND'?[...state.tags].every(t=>(e.assignedIcons||[]).includes(t)):[...state.tags].some(t=>(e.assignedIcons||[]).includes(t))))).sort((a,b)=>state.sort==='Oldest First'?a.createdAt-b.createdAt:state.sort==='Group by Icon Tag'?labelTag(a.assignedIcons?.[0]||'Untagged').localeCompare(labelTag(b.assignedIcons?.[0]||'Untagged'))||b.createdAt-a.createdAt:b.createdAt-a.createdAt);
  feed.append($('p',(state.date||'All dates')+' · '+filtered.length+' entries','muted'));
  if(!filtered.length){feed.append($('h3',state.date?title(new Date(state.date+'T12:00')):title(Date.now())),$('p','No milestones yet. Record an achievement, event or note.'));if(!ro)feed.append(btn('+ Add milestone',()=>editor(getDraft()),'primary'));return;}
+ const expand=value=>feed.querySelectorAll('details.diary-card').forEach(card=>card.open=value);
+ feed.append(btn('Expand all',()=>expand(true)),btn('Collapse all',()=>expand(false)));
  let group=null;for(const e of filtered){if(state.sort==='Group by Icon Tag'){const key=labelTag(e.assignedIcons?.[0]||'Untagged');if(key!==group){feed.append($('h3',key));group=key}}
- const card=$('div',undefined,'diary-card');card.append($('h3',e.title||title(e.createdAt)),$('small',stamp(e.createdAt)+(e.updatedAt>e.createdAt?' · edited '+stamp(e.updatedAt):'')),$('p',e.bodyText||'','diary-text'));const tags=$('div',undefined,'diary-palette');for(const id of e.assignedIcons||[])tags.append($('span',labelTag(id),'diary-badge'));card.append(tags);
+ const card=$('details',undefined,'diary-card'),summary=$('summary');
+ summary.style.cursor='pointer';card.append(summary);summary.append($('h3',e.title||title(e.createdAt)),$('small',stamp(e.createdAt)+(e.updatedAt>e.createdAt?' · edited '+stamp(e.updatedAt):'')),$('p',e.bodyText||'','diary-text'));const preview=summary.querySelector('p');
+ const clamp=()=>preview.style.cssText=card.open?'':'display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin-bottom:0';
+ card.ontoggle=clamp;clamp();
+ const tags=$('div',undefined,'diary-palette');for(const id of e.assignedIcons||[])tags.append($('span',labelTag(id),'diary-badge'));card.append(tags);
  if(e.handwritingStrokeData?.length){const c=$('canvas');card.append(c);ink(c,e,()=>{},false)}
  card.append(btn('Documents',()=>openDocuments?.({date:day(e.createdAt),entryId:e.id})));if(!ro){card.append(btn('Edit',()=>{if(!getDraft()||confirm('Replace the current unsaved draft?'))editor(e)}),btn('Delete',async()=>{if(confirm('Are you sure you wish to delete this diary entry? Associated documents will remain in the project Documents workspace.'))try{await remove(e.id)}catch(err){report(err.message)}}));drop(card,async id=>{const copy=clone(e);assign(copy,id);copy.updatedAt=Date.now();try{await save(copy,e.updatedAt)}catch(err){report(err.message)}})}
  feed.append(card)}

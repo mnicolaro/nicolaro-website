@@ -2519,7 +2519,7 @@ function applyLayers(){
 }
 function showRadar(){
   const m = W.map, L = W.radar; if (!m || !L) return;
-  for (const f of L.frames) if (m.getLayer(f.id)) m.setPaintProperty(f.id, 'raster-opacity', 0);
+  for (const f of L.frames) if (f.id && m.getLayer(f.id)) m.setPaintProperty(f.id, 'raster-opacity', 0);
   if (CAT.active && C.layers.radar && !C.roadsOnly){ const i = W.nowIndex(L), f = L.frames[i]; if (f && m.getLayer(f.id)) m.setPaintProperty(f.id, 'raster-opacity', .55); }
 }
 const repGlyph = {tornado:'T', hail:'H', wind:'W', flood:'F', snow:'S', ice:'I', freeze:'C', wildfire:'X', hurricane:'U', lightning:'L', heat:'E'};
@@ -4280,7 +4280,7 @@ function buildBriefing(){
   if (!ra.length) ra.push('Continue monitoring.');
   S.push({h:'Recommended actions', b:ra, note:'Neutral monitoring guidance only. Does not determine coverage, insured losses or claim eligibility.'});
   const src = SOURCES.map(([k, n, , m, dm]) => [n, srcStatus(k, m, dm)]).filter(x => x[1] !== 'Pending' && x[1] !== 'Current');
-  return {title:'Daily CAT Intelligence Briefing', when:now, demo:C.demo, period:per, sections:S,
+  return {centers:evs.filter(e=>e.bbox).map(({bbox,pclass})=>({bbox:[...bbox],pclass})),title:'Daily CAT Intelligence Briefing', when:now, demo:C.demo, period:per, sections:S,
     limits:[NOTICE, 'CAT alerts and this briefing supplement, and do not replace, official emergency warnings.',
       src.length ? 'Data sources not current at generation time: ' + src.map(x => `${x[0]} (${x[1]})`).join('; ') + '.' : 'All monitored data sources were current at generation time.']};
 }
@@ -4416,12 +4416,74 @@ function briefingPdf(B){
   P.h2('Limitations'); B.limits.forEach(x => P.bullet(x, {size:9}));
   return P.output();
 }
+// Render the full national extent independently of the operator's zoom and private pins.
+function nationalImage(B){
+  const canvas=document.createElement('canvas');
+  canvas.width=1440;canvas.height=930;
+  const g=canvas.getContext('2d');
+  const point=([lon,lat])=>[720+(lon+96)*23,460-(lat-37.5)*28];
+  g.fillStyle='#edf6fc';g.fillRect(0,0,1440,930);
+  g.fillStyle='#fff';g.strokeStyle='#8396a6';g.lineWidth=1.5;
+  for(const {geometry,properties} of window.US_STATES.features){
+    if(['Hawaii','Alaska','Puerto Rico'].includes(properties.name))continue;
+    for(const polygon of geometry.type==='Polygon'?[geometry.coordinates]:geometry.coordinates){
+      g.beginPath();
+      for(const ring of polygon){
+        ring.forEach((p,i)=>i?g.lineTo(...point(p)):g.moveTo(...point(p)));
+        g.closePath();
+      }
+      g.fill('evenodd');g.stroke();
+    }
+  }
+  function dot(x,y,key){
+    g.beginPath();g.arc(x,y,10,0,2*Math.PI);g.fillStyle=PCOLOR[key]||PCOLOR.na;
+    g.fill();g.strokeStyle='white';g.lineWidth=2;g.stroke();
+  }
+  let count=0;
+  for(const {bbox:[w,s,e,n],pclass} of B.centers){
+    const lon=(w+e)/2,lat=(s+n)/2;
+    if(lon>=-125 && lon<=-66 && lat>=24 && lat<=50){dot(...point([lon,lat]),pclass);count++}
+  }
+  g.fillStyle='#16334a';g.font='bold 36px sans-serif';
+  g.fillText((B.demo?'DEMO  |  ':'')+'Lower 48   /   CAT event overview',40,54);
+  g.font='24px sans-serif';
+  g.fillText(new Date(B.when).toLocaleString()+'   •   '+count+' approximate event centers   •   Dots do not show impact boundaries',40,94);
+  [...PCLASS,['na','Unscored']].forEach(([key,label],i)=>{
+    dot(75+i*270,865,key);g.fillStyle='#16334a';g.fillText(label,96+i*270,873);
+  });
+  return canvas.toDataURL('image/png').split(',')[1];
+}
+function briefingDraft(B,fname){
+  const outlook=B.sections.find(s=>s.h==='Developing threats');
+  const body=[(B.demo?'DEMO — ':'')+B.title+' · '+new Date(B.when).toLocaleString(),
+    ...outlook.sub.map(([label,lines])=>label+'\r\n'+lines.join('\r\n')),
+    outlook.note,B.limits.at(-1)].join('\r\n\r\n');
+  const boundary='cat-'+B.when;
+  function base64(bytes){
+    let binary='';
+    for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    return btoa(binary);
+  }
+  const part=(type,data,disposition)=>['--'+boundary,'Content-Type: '+type,
+    'Content-Disposition: '+disposition,'Content-Transfer-Encoding: base64','',data.match(/.{1,76}/g).join('\r\n')].join('\r\n');
+  const eml=['X-Unsent: 1','Subject: '+(B.demo?'[DEMO] ':'')+B.title+' - '+new Date(B.when).toLocaleDateString('en-US'),
+    'MIME-Version: 1.0','Content-Type: multipart/mixed; boundary="'+boundary+'"','',
+    part('text/plain; charset=UTF-8',base64(new TextEncoder().encode(body)),'inline'),
+    part('image/png',nationalImage(B),'inline; filename="Lower-48.png"'),
+    part('application/pdf',base64(briefingPdf(B)),'attachment; filename="'+fname+'"'),
+    '--'+boundary+'--',''].join('\r\n');
+  download(fname.replace(/\.pdf$/,'.eml'),eml,'message/rfc822');
+}
 function openBriefing(B){
   B = B && B.sections ? B : buildBriefing();
   const fname = B.event ? `cat-event-briefing-${B.event.id}-${stamp()}.pdf` : `cat-briefing-${tagName()}.pdf`;
-  openModal(B.title, briefingHtml(B) + `<div class="k-exp" style="justify-content:flex-end"><button data-b="copy">Copy text</button><button data-b="print">Print</button><button data-b="pdf" class="on">Download PDF</button></div>`);
+  openModal(B.title, briefingHtml(B) + (B.event?'':'<p><button data-b="email">Download email draft (.eml)</button> Includes the outlook, Lower 48 map and full PDF. Open in a compatible mail app to address and send.</p>') + `<div class="k-exp" style="justify-content:flex-end"><button data-b="copy">Copy text</button><button data-b="print">Print</button><button data-b="pdf" class="on">Download PDF</button></div>`);
   $$('#kMBody [data-b]').forEach(b => b.addEventListener('click', async () => {
     const k = b.dataset.b;
+    if(k==='email'){
+      try{briefingDraft(B,fname)}catch(err){infoToast('Could not create draft: '+err.message)}
+      return;
+    }
     if (k === 'copy'){
       const txt = briefingText(B);
       try { await navigator.clipboard.writeText(txt); infoToast('Briefing copied as text'); }
