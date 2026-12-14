@@ -4469,11 +4469,11 @@ async function briefingDraft(B,fname){
   const html=`<!doctype html><html><body style="font:15px/1.5 Arial,sans-serif;color:#19344b">
     <div style="max-width:720px"><h2 style="margin-bottom:4px">${B.demo?'DEMO — ':''}${esc(B.title)}</h2>
     <p style="margin-top:0">${esc(new Date(B.when).toLocaleString())}</p>
-    <img width="720" style="display:block;width:100%;max-width:720px;height:auto" src="cid:${cid}" alt="Lower 48 CAT Assessment Wall">
-    <div style="font-size:11px;color:#536576">Natural Earth · Mapzen / AWS · © OpenFreeMap © OpenMapTiles © OpenStreetMap contributors · NOAA / NWS · IEM · USGS</div>
     <h2>Developing threats</h2>
     ${outlook.sub.map(([label,lines])=>`<p style="font-size:17px;color:#075981;margin:18px 0 4px"><strong>${esc(label)}</strong></p>${lines.map(line=>`<p style="margin:4px 0">${esc(line)}</p>`).join('')}`).join('')}
     <p style="font-size:13px">${esc(outlook.note||'')}</p><p style="font-size:13px">${esc(B.limits.at(-1)||'')}</p>
+    <img width="720" style="display:block;width:100%;max-width:720px;height:auto" src="cid:${cid}" alt="Lower 48 CAT Assessment Wall">
+    <div style="font-size:11px;color:#536576">Natural Earth · Mapzen / AWS · © OpenFreeMap © OpenMapTiles © OpenStreetMap contributors · NOAA / NWS · IEM · USGS</div>
     </div></body></html>`;
   const encode=text=>base64(new TextEncoder().encode(text));
   const part=(sep,type,data,disposition,id)=>['--'+sep,'Content-Type: '+type,
