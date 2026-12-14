@@ -289,7 +289,7 @@ const CITIES = [
 const DAT = 'https://services.dat.noaa.gov/arcgis/rest/services/nws_damageassessmenttoolkit/DamageViewer/FeatureServer';
 const RIV = 'https://mapservices.weather.noaa.gov/eventdriven/rest/services/water/riv_gauges/MapServer';
 const LSR_CATS = {tor:['Tornado','#E3000F'], wdmg:['Wind damage','#F472B6'], wgst:['Wind gust','#3A7BD5'],
-  hail:['Hail','#18A558'], flood:['Flooding','#0E9FA8'], winter:['Snow & ice','#8A5CF6'], other:['Other','#7A7A7A']};
+  hail:['Hail','#18A558'], flood:['Flooding','#0E9FA8'], winter:['Snow & ice','#B9EEFF'], other:['Other','#7A7A7A']};
 const lsrCat = t => {
   t = String(t || '').toUpperCase();
   if (/TORNADO|FUNNEL|WATERSPOUT/.test(t)) return 'tor';
@@ -303,7 +303,7 @@ const lsrCat = t => {
 const EF_COLORS = [['EF5','#D21BD2'],['EF4','#E0202A'],['EF3','#F59B23'],['EF2','#F2E641'],['EF1','#3DD13D'],['EF0','#45C3F2'],['EFU','#A0A0A0']];
 const efColor = s => { s = String(s || '').toUpperCase(); for (const [k, c] of EF_COLORS) if (s.includes(k)) return c; return '#8C6E4E'; };
 const efNum = s => { const m = String(s || '').match(/EF(\d)/i); return m ? +m[1] : -1; };
-const RIV_COLORS = {major:'#CC33FF', moderate:'#FF0000', minor:'#FF9900'};
+const RIV_COLORS = {major:'#CC33FF', moderate:'#FF9900', minor:'#F5DC36'};
 const POWER_RE = /power|outage|lines? (were |was )?down|wires? down|utility poles?|poles? (were |was )?(down|snapped)|transformer/i;
 const USGS = 'https://earthquake.usgs.gov/earthquakes/feed/v1.0';
 const EQ_FEEDS = {day:'2.5_day', week:'2.5_week', month:'2.5_month'};
@@ -1141,7 +1141,7 @@ async function loadDamage(){
     properties:{i, kind, color:efColor(f.properties && f.properties.efscale)}}));
   map.getSource('dat').setData(fc([...dat(dmg.polys, 'poly'), ...dat(dmg.tracks, 'line'), ...dat(dmg.pts, 'pt')]));
   map.getSource('riv').setData(fc(dmg.rivers.map((f, i) => ({type:'Feature', geometry:f.geometry,
-    properties:{i, color:RIV_COLORS[String(f.properties.status).toLowerCase()] || '#FF9900'}}))));
+    properties:{i, color:RIV_COLORS[String(f.properties.status).toLowerCase()] || RIV_COLORS.minor}}))));
   if (mode === 'damage'){ renderLegend(); updateStatus(); }
   wwEmit('damage');
   if (dmgHours !== hours) loadDamage();     // window changed while loading
