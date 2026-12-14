@@ -4270,7 +4270,7 @@ function buildBriefing(){
     ['Next 24 hours', [d1.txt].concat(wTxt.length ? ['Active watches: ' + wTxt.join('; ') + '.'] : ['No active watches.'],
       storms.map(e => `${e.storm.kind} ${e.storm.name}: ${e.storm.kt ? Math.round(e.storm.kt*1.15078/5)*5 + ' mph sustained' : 'intensity unavailable'}; follow each NHC advisory.`),
       rivfc.length ? [`River flooding forecast at ${rivfc.reduce((a, e) => a + e.rivfc.length, 0)} gauge(s) (${[...new Set(rivfc.flatMap(e => e.states))].join(', ') || 'see events'}).`] : [])],
-    ['24 to 48 hours (includes hour 36)', [d2.txt, 'No separate 36-hour forecast is available in this briefing.']], ['48 to 72 hours', [d3.txt]]],
+    ['24 to 48 hours', [d2.txt]], ['48 to 72 hours', [d3.txt]]],
     note:'Forecasts from the Storm Prediction Center (severe storms only), NWS watches, NHC and NWS river forecasts. Winter, flood and heat forecasts beyond active watches are not included.'});
   // recommended actions
   const ra = [];
