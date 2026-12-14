@@ -108,11 +108,11 @@ function drawTaskInk(canvas,strokes){
  ctx.lineWidth=4;ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle='#263b50';
  for(const line of strokes){if(!line.length)continue;ctx.beginPath();ctx.moveTo(line[0][0]*1000,line[0][1]*340);for(const q of line)ctx.lineTo(q[0]*1000,q[1]*340);if(line.length===1)ctx.lineTo(line[0][0]*1000+0.5,line[0][1]*340);ctx.stroke()}
 }
-function taskInkEditor(root,initial,onConvert){
+function taskInkEditor(root,initial,onConvert,options={}){
  const strokes=JSON.parse(JSON.stringify(initial||[])),box=el('section',undefined,'task-ink-box'),canvas=el('canvas',undefined,'task-ink-canvas'),tools=el('div',undefined,'task-ink-tools'),status=el('p','','muted');
  canvas.setAttribute('aria-label','Handwriting area. Write with a pen, finger or mouse.');
- box.append(el('strong','Handwriting / pen input'),el('p',onConvert?'Write the title on the first line and notes on separate lines. Convert to text to review.':'Write your milestone here. A typed title is optional.','muted'),canvas,tools,status);root.append(box);
- let recognizing=false,erase=false,active=null,count=strokes.reduce((n,line)=>n+line.length,0),undo=[];
+ box.append(el('strong','Handwriting / pen input'),el('p',options.auto?'Write with the pen below. Text is inserted after a short pause.':onConvert?'Write the title on the first line and notes on separate lines. Convert to text to review.':'Write your milestone here. A typed title is optional.','muted'),canvas,tools,status);root.append(box);
+ let recognizing=false,erase=false,active=null,count=strokes.reduce((n,line)=>n+line.length,0),undo=[],autoTimer;const schedule=()=>{clearTimeout(autoTimer);if(options.auto&&onConvert&&strokes.some(l=>l.length))autoTimer=setTimeout(()=>{if(box.isConnected&&active===null)read.convert()},1800)};
  const draw=()=>drawTaskInk(canvas,strokes);
  const point=e=>{const b=canvas.getBoundingClientRect();return [Math.max(0,Math.min(1,(e.clientX-b.left)/b.width)),Math.max(0,Math.min(1,(e.clientY-b.top)/b.height))].map(x=>Math.round(x*1000)/1000)};
  function snapshot(){undo.push(JSON.stringify(strokes));if(undo.length>12)undo.shift()}
@@ -120,17 +120,17 @@ function taskInkEditor(root,initial,onConvert){
  function add(q){if(count>=2500){status.textContent='Handwriting limit reached. Erase strokes or create another task.';return;}const line=strokes[strokes.length-1];if(!line)return;const prev=line[line.length-1];if(!prev||Math.hypot((prev[0]-q[0])*1000,(prev[1]-q[1])*340)>=2){line.push(q);count++}}
  const pen=btn('Pen',()=>{erase=false;pen.classList.add('active');eraser.classList.remove('active')},'active'),eraser=btn('Eraser',()=>{erase=true;eraser.classList.add('active');pen.classList.remove('active')});
  tools.append(pen,eraser,btn('Undo',()=>{if(!undo.length)return;strokes.splice(0,strokes.length,...JSON.parse(undo.pop()));count=strokes.reduce((n,line)=>n+line.length,0);status.textContent='';draw()}),btn('Clear',()=>{if(confirm('Clear all handwriting?')){snapshot();strokes.length=0;count=0;status.textContent='';draw()}}));
- canvas.onpointerdown=e=>{if(active!==null||e.button===2||recognizing)return;e.preventDefault();if(!erase&&count>=2500){status.textContent='Handwriting limit reached.';return;}snapshot();active=e.pointerId;canvas.setPointerCapture(e.pointerId);const q=point(e);if(erase)eraseAt(q);else{strokes.push([]);add(q)}draw()};
+ canvas.onpointerdown=e=>{if(active!==null||e.button===2||recognizing)return;clearTimeout(autoTimer);e.preventDefault();if(!erase&&count>=2500){status.textContent='Handwriting limit reached.';return;}snapshot();active=e.pointerId;canvas.setPointerCapture(e.pointerId);const q=point(e);if(erase)eraseAt(q);else{strokes.push([]);add(q)}draw()};
  canvas.onpointermove=e=>{if(active!==e.pointerId)return;e.preventDefault();const q=point(e);if(erase)eraseAt(q);else add(q);draw()};
- canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=()=>{active=null};draw();
+ canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=()=>{if(active!==null){active=null;schedule()}};draw();
  const read=()=>strokes.filter(line=>line.length).map(line=>line.map(q=>q.slice()));
  if(onConvert){
   const convert=btn('Convert to Text',()=>read.convert(),'primary');
   read.convert=async()=>{
-   if(recognizing)return false;
+   clearTimeout(autoTimer);if(recognizing)return false;
    const ink=read();if(!ink.length){status.textContent='Write something first.';return false;}
    if(!api?.recognizeInk){status.textContent='Handwriting recognition needs an authenticated internet connection.';return false;}
-   const editor=$('editor'),account=uid;recognizing=true;const controls=[...editor.querySelectorAll('button,input,textarea,select')],disabled=controls.map(x=>x.disabled);
+   const editor=options.dialog||$('editor'),account=uid;recognizing=true;const controls=[...editor.querySelectorAll('button,input,textarea,select')],disabled=controls.map(x=>x.disabled);
    controls.forEach(x=>x.disabled=true);status.textContent='Converting handwriting…';
    try{
     const image=document.createElement('canvas');drawTaskInk(image,ink);const ctx=image.getContext('2d');ctx.globalCompositeOperation='destination-over';ctx.fillStyle='#ffffff';ctx.fillRect(0,0,image.width,image.height);
@@ -139,11 +139,11 @@ function taskInkEditor(root,initial,onConvert){
     const lines=text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
     if(!lines.length)throw Error('No readable text was found.');
     onConvert(lines[0],lines.slice(1).join('\n'),ink);
-    status.textContent='Converted. Check the title and notes before saving.';return true;
+    if(options.auto){strokes.length=0;count=0;undo=[];draw();status.textContent='Converted. Review the text above.'}else status.textContent='Converted. Check the title and notes before saving.';return true;
    }catch(e){if(box.isConnected)status.textContent='Could not convert handwriting: '+(e.message||'Try again online.')+' Your ink is preserved.';return false}
    finally{recognizing=false;controls.forEach((x,i)=>x.disabled=disabled[i])}
   };
-  read.isRecognizing=()=>recognizing;
+  read.isRecognizing=()=>recognizing;read.cancelAuto=()=>clearTimeout(autoTimer);
   tools.append(convert);
  }
  return read;
@@ -235,13 +235,13 @@ function notebook(root,p){
  function edit(n){
  if(archived)return;
  const d=el('dialog',undefined,'notebook-editor'),ta=el('textarea');ta.value=n?.body||'';ta.placeholder='Enter notebook notes…';ta.setAttribute('aria-label','Notebook notes');
- const assigned=new Set(n?.assignedIcons||[]),iconBox=el('div',undefined,'diary-palette notebook-editor-icons');function drawEditorIcons(){iconBox.replaceChildren();for(const t of palette){const b=btn(t[1]+' '+t[2],()=>{if(assigned.has(t[0]))assigned.delete(t[0]);else assigned.add(t[0]);drawEditorIcons()},assigned.has(t[0])?'active':'diary-tag');b.setAttribute('aria-pressed',String(assigned.has(t[0])));iconBox.append(b)}}drawEditorIcons();const dirty=()=>ta.value!==(n?.body||'')||JSON.stringify([...assigned])!==JSON.stringify(n?.assignedIcons||[]);
- const actions=el('div',undefined,'notebook-actions'),save=btn('Save note',async()=>{const value=ta.value.trim();if(!value&&!n?.handwritingStrokeData?.length&&!assigned.size){ta.focus();return}save.disabled=true;
+ let readPen=()=>[];const savedInk=n?.handwritingStrokeData||[],newInk=[];const assigned=new Set(n?.assignedIcons||[]),iconBox=el('div',undefined,'diary-palette notebook-editor-icons');function drawEditorIcons(){iconBox.replaceChildren();for(const t of palette){const b=btn(t[1]+' '+t[2],()=>{if(assigned.has(t[0]))assigned.delete(t[0]);else assigned.add(t[0]);drawEditorIcons()},assigned.has(t[0])?'active':'diary-tag');b.setAttribute('aria-pressed',String(assigned.has(t[0])));iconBox.append(b)}}drawEditorIcons();const dirty=()=>ta.value!==(n?.body||'')||JSON.stringify([...assigned])!==JSON.stringify(n?.assignedIcons||[])||newInk.length>0||readPen().length>0;
+ const actions=el('div',undefined,'notebook-actions'),save=btn('Save note',async()=>{if(readPen.isRecognizing?.())return;readPen.cancelAuto?.();if(readPen().length&&readPen.convert){const ok=await readPen.convert();if(!ok&&!confirm('Handwriting could not be converted. Save the original ink with this note?'))return}const ink=[...savedInk,...newInk,...readPen()];const value=ta.value.trim();if(!value&&!ink.length&&!assigned.size){ta.focus();return}save.disabled=true;
  const id=n?.id||uuid(),now=new Date().toISOString();
- try{await mutate(p.id,p.rev,next=>{const list=Array.isArray(next.notebookEntries)?next.notebookEntries:[];if(n?.diaryId){const old=(next.diary||[]).find(e=>e.id===n.diaryId);if(!old)throw Error('Note no longer exists.');old.bodyText=value;old.updatedAt=Date.now();old.assignedIcons=[...assigned]}else if(n?.id==='legacy'){next.notes='';list.push({id,body:value,createdAt:null,updatedAt:now,assignedIcons:[...assigned]})}else if(n){const old=list.find(x=>x.id===id);if(!old)throw Error('Note no longer exists.');old.body=value;old.updatedAt=now;old.assignedIcons=[...assigned]}else list.push({id,body:value,createdAt:now,updatedAt:now,assignedIcons:[...assigned]});next.notebookEntries=list},true);notebookSelection.set(p.id,id);filters.date='';filters.tags.clear();filters.query='';if(!n)filters.month=new Date(new Date().getFullYear(),new Date().getMonth(),1);d.close();}catch(e){save.disabled=false;error.textContent=e.message||String(e)}
+ try{await mutate(p.id,p.rev,next=>{const list=Array.isArray(next.notebookEntries)?next.notebookEntries:[];if(n?.diaryId){const old=(next.diary||[]).find(e=>e.id===n.diaryId);if(!old)throw Error('Note no longer exists.');old.bodyText=value;old.updatedAt=Date.now();old.assignedIcons=[...assigned];old.handwritingStrokeData=ink}else if(n?.id==='legacy'){next.notes='';list.push({id,body:value,createdAt:null,updatedAt:now,assignedIcons:[...assigned],handwritingStrokeData:ink})}else if(n){const old=list.find(x=>x.id===id);if(!old)throw Error('Note no longer exists.');old.body=value;old.updatedAt=now;old.assignedIcons=[...assigned];old.handwritingStrokeData=ink}else list.push({id,body:value,createdAt:now,updatedAt:now,assignedIcons:[...assigned],handwritingStrokeData:ink});next.notebookEntries=list},true);notebookSelection.set(p.id,id);filters.date='';filters.tags.clear();filters.query='';if(!n)filters.month=new Date(new Date().getFullYear(),new Date().getMonth(),1);d.close();}catch(e){save.disabled=false;error.textContent=e.message||String(e)}
  },'primary'),error=el('p',undefined,'muted');
- actions.append(btn('Cancel',()=>{if(dirty()&&!confirm('Discard unsaved note changes?'))return;d.close()}),save);d.append(el('h2',n?'Edit notebook entry':'New notebook entry'),el('small','Milestone icons — tap to select'),iconBox,ta,error,actions);
- d.addEventListener('cancel',e=>{if(dirty()&&!confirm('Discard unsaved note changes?'))e.preventDefault()});d.addEventListener('close',()=>{d.remove();editing=false;render()},{once:true});document.body.append(d);editing=true;d.showModal();ta.focus();
+ actions.append(btn('Cancel',()=>{if(dirty()&&!confirm('Discard unsaved note changes?'))return;d.close()}),save);d.append(el('h2',n?'Edit notebook entry':'New notebook entry'),el('small','Milestone icons — tap to select'),iconBox,ta);if(boardMode){const penBox=el('details',undefined,'notebook-pen');penBox.open=true;penBox.append(el('summary','Write with pen — automatic text conversion'));readPen=taskInkEditor(penBox,[],(first,rest,ink)=>{newInk.push(...ink);const text=[first,rest].filter(Boolean).join('\n');ta.value+=(ta.value?'\n':'')+text},{auto:true,dialog:d});d.append(penBox)}d.append(error,actions);
+ d.addEventListener('cancel',e=>{if(dirty()&&!confirm('Discard unsaved note changes?'))e.preventDefault()});d.addEventListener('close',()=>{readPen.cancelAuto?.();d.remove();editing=false;render()},{once:true});document.body.append(d);editing=true;d.showModal();if(!boardMode)ta.focus();
  }
  if(!archived)section.append(btn('+ New note',()=>edit(null),'primary'));const spread=el('div',undefined,'notebook-spread');spread.append(body,tabs,tools);section.append(spread);root.append(section);drawCalendar();drawTagFilters();draw();const selectedTab=tabs.querySelector('button.active');if(selectedTab)tabs.scrollTop=Math.max(0,selectedTab.offsetTop-tabs.offsetTop-tabs.clientHeight+selectedTab.offsetHeight);
 }
@@ -280,4 +280,4 @@ $('boardSync').onclick=async()=>{
  finally{busy=false;$('boardSync').disabled=false;$('logout').disabled=false}
 };
 async function start(){if(!firebaseConfig||!ownerUid){gate('Firebase is not configured. Use the local workspace only to test the interface. Do not enter irreplaceable or private records.');$('connection').textContent='SETUP REQUIRED';$('demo').hidden=false;return}try{api=await import('./cloud.js?v=20261212-ocr1');api.start(firebaseConfig,async user=>{const token=++epoch;if(unsub)unsub();unsub=null;projects.clear();recentProjects=[];selected='';screen='Dashboard';let initialLoad=true;$('logout').hidden=!user;if(!user){$('boardSync').hidden=true;uid='';mode='';$('login').hidden=false;$('connection').textContent='SIGNED OUT';gate('Sign in to your private workspace.');return}if(user.uid!==ownerUid){uid='';gate('This account is not authorized.');$('login').hidden=true;return}uid=user.uid;if(boardMode){mode='board';$('login').hidden=true;$('boardSync').hidden=false;try{projects=new Map(board.read(uid).map(p=>[p.id,p]));restoreView();boardStatus();openWorkspace();notice('Manual mode: select Cloud Sync to retrieve or send project records.');}catch(e){gate(e.message)}return}mode='cloud';$('login').hidden=true;$('connection').textContent='CONNECTING';gate('Loading project records…');unsub=api.listen(uid,items=>{if(token!==epoch)return;projects=new Map(items.map(p=>[p.id,p]));if(initialLoad){initialLoad=false;restoreView()}else if(!selected||!projects.has(selected)){selected=projects.keys().next().value||'';screen='Dashboard';if(selected)$('filter').value=projects.get(selected).status;}$('connection').textContent='CLOUD · SIGNED IN';openWorkspace()},e=>{if(token!==epoch)return;$('connection').textContent='CLOUD ERROR';gate('Unable to load project records: '+e.message)})});$('login').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await api.login(f.get('email'),f.get('password'));e.target.reset()}catch(err){$('gateMessage').textContent='Sign-in failed. Check credentials and Firebase setup.'}};$('logout').onclick=()=>{if(busy)return;if(mode==='board'&&board.pending(uid)&&!confirm('Unsynced changes are retained on this device. Sign out anyway?'))return;api.logout()}}catch(e){gate('Cloud initialization failed: '+e.message)}}start();
-if(boardMode&&'serviceWorker' in navigator)navigator.serviceWorker.register('./board-worker.js?v=20261214-tapnote').catch(()=>{});
+if(boardMode&&'serviceWorker' in navigator)navigator.serviceWorker.register('./board-worker.js?v=20261214-notebookink').catch(()=>{});
