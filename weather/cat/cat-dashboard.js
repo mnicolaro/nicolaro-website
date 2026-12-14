@@ -2017,7 +2017,7 @@ function wire(){
   $('#kLayersBtn').addEventListener('click', () => { layersOpen = !layersOpen; if (layersOpen && roadsOpen){ roadsOpen = false; renderRoadsPanel(); } renderLayers(); });
   $('#kRoadsBtn').addEventListener('click', () => { roadsOpen = !roadsOpen; if (roadsOpen && layersOpen){ layersOpen = false; renderLayers(); } renderRoadsPanel(); });
   $('#kRoadsAll').addEventListener('click', () => setRoadsOnly(false));
-  $$('#cat [data-area]').forEach(b => b.addEventListener('click', () => { $$('#cat [data-area]').forEach(x => x.classList.toggle('on', x === b)); fitArea(b.dataset.area); }));
+  $$('#cat [data-area]').forEach(b => b.addEventListener('click', () => fitArea(b.dataset.area)));
   $('#kRefresh').addEventListener('click', () => refreshAll(false));
   $('#kStatus').addEventListener('click', openSources);
   $('#kSettings').addEventListener('click', openSettings);
@@ -2837,27 +2837,26 @@ function exportRoads(kind, scope){
 }
 
 // ---------------------------------------------------------------- selection & detail
-// 3.1: opening an event zooms the map to it and shows that event only. "All events" (on the map or in the panel, or Esc)
-// closes it and returns the map to the view you had before you opened the first event.
-let preSelView = null;
+// Event selection is temporary. All Events always returns to the national extent.
 function select(id, fromList){
-  const m = W.map;
-  if (!selId && m) preSelView = {c:m.getCenter().toArray(), z:m.getZoom()};
   selId = id; detailOpen = true;
   $('#kDetail').hidden = false; $('#kZoomEv').hidden = false; $('#kAllEv').hidden = false;
   render();
   zoomToEvent(id);
   $('#kDBody').scrollTop = 0;
 }
-function closeDetail(){
+function clearEventSelection(){
   if (W.map && W.map.getSource('cat-focus')) W.map.getSource('cat-focus').setData({type:'FeatureCollection', features:[]});
   detailOpen = false; selId = null; $('#kDetail').hidden = true; $('#kZoomEv').hidden = true; $('#kAllEv').hidden = true;
+  $('#kCaption').hidden = true;
+}
+function closeDetail(){
+  clearEventSelection();
   render();
-  const m = W.map;
-  if (m){ if (preSelView) m.flyTo({center:preSelView.c, zoom:preSelView.z, duration:1000}); else fitArea('us'); }
-  preSelView = null;
+  fitArea('us',0);
 }
 function zoomToEvent(id){
+  viewVersion++;
   const e = EVENTS.find(x => x.id === id), m = W.map; if (!e || !m) return;
   const b = e.bbox, pad = Math.max(0.15, (b[2] - b[0])*.15);
   m.fitBounds([[b[0] - pad, b[1] - pad], [b[2] + pad, b[3] + pad]], {padding:40, maxZoom:9, duration:1200});
@@ -3376,7 +3375,7 @@ function cycleStep(){
   if (now - lastInteract < C.resumeSec*1000){ $('#kCaption').hidden = true; cycleNext = now + 3000; return; }
   if (now < cycleNext) return;
   const top = filtered().filter(e => e.pclass === 'crit' || e.pclass === 'high' || e.pclass === 'elev').sort(sorters.priority).slice(0, 8);
-  if (!top.length || cycleIdx >= top.length){ cycleIdx = 0; selId = null; preSelView = null; fitArea('us'); $('#kCaption').hidden = false; $('#kCaption').textContent = 'National view';
+  if (!top.length || cycleIdx >= top.length){ cycleIdx = 0; selId = null; fitArea('us'); $('#kCaption').hidden = false; $('#kCaption').textContent = 'National view';
     cycleNext = now + C.cycleSec*1000; render(); return; }
   const e = top[cycleIdx++];
   selId = e.id; zoomToEvent(e.id);
@@ -4420,6 +4419,7 @@ function briefingPdf(B){
 async function nationalImage(){
   const m=W.map;
   if(!m || !CAT.active || !m.getLayer('cat-rep-dot')) throw Error('Wait for the CAT map to load and try again.');
+  const captureVersion = viewVersion;
   const camera={center:m.getCenter(),zoom:m.getZoom(),bearing:m.getBearing(),pitch:m.getPitch(),padding:m.getPadding()};
   const hidden=['pin-dot','pin-label','cat-focus-line','cat-focus-pt'].filter(id=>m.getLayer(id))
     .map(id=>[id,m.getLayoutProperty(id,'visibility') || 'visible']);
@@ -4459,7 +4459,7 @@ async function nationalImage(){
     });
   } finally {
     for(const [id,v] of hidden)if(m.getLayer(id))m.setLayoutProperty(id,'visibility',v);
-    m.jumpTo(camera);
+    if (CAT.active && captureVersion === viewVersion) m.jumpTo(camera);
   }
 }
 async function briefingDraft(B,fname){
@@ -4527,9 +4527,17 @@ function openBriefing(B){
 
 // ---------------------------------------------------------------- view switching
 const CAT = window.CAT = {active:false, busy:false, onMapClick, show, hide, rebuild, get events(){ return EVENTS; }};
-let weatherView = null, catView = store.get('cat.view', null), prevMode = 'radar', timers = [];
+let weatherView = null, prevMode = 'radar', timers = [];
 const AREAS = {us:[[-124.9, 24.3], [-66.9, 49.4]], ak:[[-170, 51], [-129.5, 71.5]], hi:[[-160.6, 18.8], [-154.6, 22.4]], pr:[[-67.4, 17.8], [-64.5, 18.6]]};
-function fitArea(a){ const m = W.map; if (m) m.fitBounds(AREAS[a] || AREAS.us, {padding:{top:60, bottom:40, left:30, right:30}, duration:900}); }
+let viewVersion = 0;
+function fitArea(a, duration=900){
+  viewVersion++;
+  $$('#cat [data-area]').forEach(b => b.classList.toggle('on', b.dataset.area === a));
+  const m = W.map;
+  if (!m) return;
+  m.stop();
+  m.fitBounds(AREAS[a] || AREAS.us, {padding:{top:60, bottom:40, left:30, right:30}, bearing:0, pitch:0, duration, retainPadding:false});
+}
 // the app's folder (/weather/), captured once at start-up: later address changes must not move it
 const APP_ROOT = (() => { try { return new URL('.', document.baseURI).pathname; } catch (e) { return null; } })();
 const appRoot = () => APP_ROOT;
@@ -4553,12 +4561,13 @@ function show(){
   if (mapEl.parentNode !== slot) slot.appendChild(mapEl);
   if (!W.mapReady){ pendingShow = true; return; }   // finished when the map is ready
   const m = W.map;
-  weatherView = {c:m.getCenter(), z:m.getZoom()};
+  if (W.mode !== 'cat') weatherView = {c:m.getCenter(), z:m.getZoom()};
+  clearEventSelection();
   if (W.mode !== 'cat') prevMode = W.mode;
   W.setMode('cat');
   addLayers(); darkMap(true); applyLayers();
   m.resize();
-  if (catView) m.jumpTo({center:catView.c, zoom:catView.z}); else fitArea('us');
+  fitArea('us',0);
   loadCounties().then(() => { setCountySource(); rebuild(); }); loadPopulation().then(() => { setCountySource(); rebuild(); });
   startTimers(); refreshAll(true); rebuild(); render();
 }
@@ -4566,7 +4575,6 @@ function hide(){
   pendingShow = false;   // 3.2.3: Weather Wall chosen before the map finished starting: don't bring CAT back when it does
   if (!CAT.active) return;
   const m = W.map;
-  if (m) catView = {c:m.getCenter(), z:m.getZoom()}; store.set('cat.view', catView);
   if (presenting) togglePresent();
   CAT.active = false;
   document.body.classList.remove('cat');
@@ -4589,6 +4597,7 @@ function setPeriod(h){
 }
 let refreshing = false;
 async function refreshAll(quiet){
+  if (!quiet && CAT.active) closeDetail();
   const h = C.period, jobs = [];
   if (W.dmgHours !== h || !W.dmg.time || Date.now() - W.dmg.time > 4*60000 || !quiet) jobs.push(W.loadDamage(h));
   const wq = h <= 24 ? 'day' : h <= 168 ? 'week' : 'month';
