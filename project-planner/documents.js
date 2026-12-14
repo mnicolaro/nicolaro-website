@@ -31,16 +31,16 @@ function preview(blob,m){
   d.addEventListener('close',()=>{d.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)},{once:true});document.body.append(d);d.showModal();
 }
 export function mount(root,uid,project,isCurrent,context={}){
-  const section=el('section',undefined,'panel documents-panel'), head=el('div',undefined,'sectionhead'), title=el('h2',context.featureId?'Photos & files':context.date?'Diary documents — '+context.date:'Documents'), status=el('p','Loading documents…','muted'), listBox=el('div');
+  const section=el('section',undefined,'panel documents-panel'), head=el('div',undefined,'sectionhead'), title=el('h2',context.featureId?'Photos & files':context.notebook?'Notebook attachments':context.date?'Diary documents — '+context.date:'Documents'), status=el('p','Loading documents…','muted'), listBox=el('div');
   status.setAttribute('role','status');head.append(title);section.append(head,status);root.append(section);
   const live=()=>section.isConnected&&isCurrent();
   const validDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(v||'');
   const dateOf=m=>m.customMetadata?.diaryDate||'';
   const entryOf=m=>m.customMetadata?.diaryEntryId||'';
-  const matches=m=>context.featureId?m.customMetadata?.featureId===context.featureId:context.entryId?entryOf(m)===context.entryId:context.date?linkedDate(m)===context.date:true;
+  const matches=m=>context.featureId?m.customMetadata?.featureId===context.featureId:context.noteId?m.customMetadata?.notebookEntryId===context.noteId:context.entryId?entryOf(m)===context.entryId:context.date?linkedDate(m)===context.date:true;
   function localDay(t){const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
   const linkedDate=m=>{const entry=(project.diary||[]).find(e=>e.id===entryOf(m));return entry?localDay(entry.createdAt):dateOf(m)};
-  if(context.date)section.append(el('p',context.entryId?'Files attached to this milestone. Also available in the project Documents workspace.':'Files associated with this date. Also available in the project Documents workspace.','muted'));
+  if(context.notebook)section.append(el('p','Photos and files attached to this note. Also available in the project Documents workspace.','muted'));else if(context.date)section.append(el('p',context.entryId?'Files attached to this milestone. Also available in the project Documents workspace.':'Files associated with this date. Also available in the project Documents workspace.','muted'));
   let busy=false,files=[],loading=false;
   const showStatus=s=>{if(live())status.textContent=s;};
   const run=async fn=>{if(busy||!live())return;busy=true;section.querySelectorAll('button,input,select').forEach(b=>b.disabled=true);
@@ -55,8 +55,8 @@ export function mount(root,uid,project,isCurrent,context={}){
     category.value=software?'Images':'Other documents';label.append(category);
     const dateLabel=el('label','Diary date (optional)');diaryDate=el('input');diaryDate.type='date';diaryDate.value=context.date||'';dateLabel.append(diaryDate);if(context.date)diaryDate.readOnly=true;
     const fLabel=el('label','Select documents or photos (up to 50 MB each)');picker=el('input');picker.type='file';picker.multiple=true;fLabel.append(picker);
-    if(context.featureId){
-      category.value='Images';dateLabel.hidden=true;
+    if(context.featureId||context.notebook){
+      if(context.featureId)category.value='Images';dateLabel.hidden=true;
       const photo=el('input');photo.type='file';photo.accept='image/*';photo.setAttribute('capture','environment');photo.hidden=true;
       photo.onchange=()=>{if(photo.files.length){picker.files=photo.files;upload.click()}};
       section.append(photo,button('Take or select a photo',()=>photo.click()));
@@ -66,7 +66,7 @@ export function mount(root,uid,project,isCurrent,context={}){
       if(chosen.some(f=>f.size>MAX))throw Error('Each file must be 50 MB or smaller.');
       for(let i=0;i<chosen.length;i++){
         if(!live())break;const f=chosen[i];const target=fileRef(uid,project.id,crypto.randomUUID());
-        const task=uploadBytesResumable(target,f,{contentType:f.type||'application/octet-stream',cacheControl:'private, no-store',customMetadata:{...(context.featureId?{featureId:String(context.featureId)}:{}),displayName:safeName(f.name),category:cat,...(validDate(diaryDate.value)?{diaryDate:diaryDate.value}:{}),...(context.entryId?{diaryEntryId:context.entryId}:{})}});
+        const task=uploadBytesResumable(target,f,{contentType:f.type||'application/octet-stream',cacheControl:'private, no-store',customMetadata:{...(context.featureId?{featureId:String(context.featureId)}:{}),displayName:safeName(f.name),category:cat,...(validDate(diaryDate.value)?{diaryDate:diaryDate.value}:{}),...(context.entryId?{diaryEntryId:context.entryId}:{}),...(context.noteId?{notebookEntryId:String(context.noteId)}:{})}});
         await new Promise((resolve,reject)=>task.on('state_changed',s=>showStatus('Uploading '+(i+1)+' of '+chosen.length+': '+Math.round(100*s.bytesTransferred/Math.max(1,s.totalBytes))+'%'),reject,resolve));
       }
       if(live()){picker.value='';await load('Upload complete.');}
