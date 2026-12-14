@@ -3129,7 +3129,7 @@ function doExport(kind, e){
   } else if (kind === 'events-kml'){
     download(`cat-events-${tagName()}.kml`, listKml(list), 'application/vnd.google-earth.kml+xml');
   } else if (kind === 'brief-pdf'){
-    download(`cat-briefing-${tagName()}.pdf`, briefingPdf(buildBriefing()), 'application/pdf');
+    const B=buildBriefing(); nationalImage().then(image=>download(`cat-briefing-${tagName()}.pdf`,briefingPdf(B,image),'application/pdf')).catch(err=>infoToast('Could not create PDF: '+err.message));
   } else if (kind === 'ev-geo' && e){
     download(`cat-event-${e.id}-${stamp()}.geojson`, JSON.stringify({type:'FeatureCollection', name:e.name, generated:new Date().toISOString(), notice:NOTICE,
       features:eventFeatures(e)}), 'application/geo+json');
@@ -4382,7 +4382,7 @@ function briefingText(B){
   L.push('LIMITATIONS'); B.limits.forEach(x => L.push('- ' + x));
   return L.join('\n');
 }
-function briefingPdf(B){
+function briefingPdf(B,image){
   const P = new window.CATX.Pdf({title:B.title, footer:`CAT Assessment Wall · ${B.event ? 'Event briefing ' + B.event.id : 'Daily briefing'} · ${new Date(B.when).toLocaleString()} · Public information only.`});
   if (B.demo) P.para('DEMONSTRATION DATA: simulated events for testing. Not live.', {size:12, bold:true, color:'#b3001b'});
   P.para('CAT Assessment Wall · National Catastrophe Intelligence', {size:9, color:'#5a6672', gap:0});
@@ -4393,17 +4393,8 @@ function briefingPdf(B){
     P.map([b[0] - px, b[1] - py, b[2] + px, b[3] + py], pdfMapLayers(e), {height:270,
       caption:'Yellow: counties of concern. Red dotted: warning areas (not impact). Fills: estimated or surveyed footprints. Rose/yellow outlines: evacuation zones. Dots: storm reports.'});
   } else {
-  // national overview map: priority events
-  const evs = EVENTS.filter(e => e.family !== 'outlook' && RANK(e.pclass) >= 1);
-  const st = (window.US_STATES && window.US_STATES.features) || [];
-  const layers = [{geoms:st.map(f => f.geometry), fill:'#ffffff', alpha:1, stroke:'#9aa7b4', width:.5}];
-  for (const k of ['elev', 'high', 'crit']){
-    const es = evs.filter(e => e.pclass === k);
-    layers.push({geoms:es.flatMap(e => e.footprints.map(f => f.geom).concat(e.alerts.filter(m => m.geom).map(m => m.geom))), fill:PCOLOR[k], alpha:.45, stroke:PCOLOR[k], width:.5});
-    if (CO.ready) layers.push({geoms:es.flatMap(e => [...e.counties.values()].map(x => x.c.geom)), fill:PCOLOR[k], alpha:.25});
-    layers.push({points:es.map(e => [(e.bbox[0] + e.bbox[2])/2, (e.bbox[1] + e.bbox[3])/2]), color:PCOLOR[k], r:3.2});
-  }
-  P.map([-124.8, 24.4, -66.9, 49.4], layers, {height:250, caption:'Lower 48: Elevated (yellow), High (orange) and Critical (red) events with their counties, footprints and warning areas.'});
+    if (!image) throw Error('Lower 48 map capture required.');
+    P.jpeg(image,{caption:'Lower 48 CAT Assessment Wall · Natural Earth · Mapzen / AWS · OpenFreeMap · OpenMapTiles · OpenStreetMap contributors · NOAA / NWS · IEM · USGS'});
   }
   for (const s2 of B.sections){
     P.h2(s2.h);
@@ -4496,7 +4487,7 @@ async function briefingDraft(B,fname){
     part(related,'text/html; charset=UTF-8',encode(html),'inline'),
     part(related,'image/jpeg',image,'inline',cid),
     '--'+related+'--','--'+alt+'--',
-    part(boundary,'application/pdf',base64(briefingPdf(B)),'attachment; filename="'+fname+'"'),
+    part(boundary,'application/pdf',base64(briefingPdf(B,image)),'attachment; filename="'+fname+'"'),
     '--'+boundary+'--',''].join('\r\n');
   download(fname.replace(/\.pdf$/,'.eml'),eml,'message/rfc822');
 }
@@ -4521,7 +4512,13 @@ function openBriefing(B){
     } else if (k === 'print'){
       if (W.IN_APP){ infoToast('Printing is not available in the board app. Use the website, or Download PDF there.'); return; }
       document.body.classList.add('cat-printing'); setTimeout(() => { window.print(); setTimeout(() => document.body.classList.remove('cat-printing'), 500); }, 50);
-    } else download(fname, briefingPdf(B), 'application/pdf');
+    } else {
+      const label=b.textContent;
+      b.disabled=true; b.textContent='Preparing map…';
+      try { download(fname, briefingPdf(B,B.event?null:await nationalImage()), 'application/pdf'); }
+      catch(err){infoToast('Could not create PDF: '+err.message)}
+      finally{b.disabled=false;b.textContent=label}
+    }
   }));
 }
 
