@@ -49,7 +49,9 @@ export function mount(root,uid,project,isCurrent,context={}){
   let category, picker, diaryDate;
   if(project.status!=='Archived'){
     const form=el('div',undefined,'document-upload');
-    const label=el('label','Folder / category');category=el('input');category.setAttribute('list','document-categories');category.maxLength=80;category.value='Other documents';const suggestions=el('datalist');suggestions.id='document-categories';for(const c of (context.featureId||context.date||context.entryId?[]:project.type==='Construction'?categories:[])){const o=el('option');o.value=c;suggestions.append(o)}label.append(category,suggestions);if(context.featureId)label.hidden=true;
+    const label=el('label','Folder / category');category=el('select');category.setAttribute('aria-label','Folder / category');
+    for(const c of [...categories,...(context.featureId?['Feature attachments']:[])]){const o=el('option',c);o.value=c;category.append(o)}
+    category.value=context.featureId?'Feature attachments':'Other documents';label.append(category);
     const dateLabel=el('label','Diary date (optional)');diaryDate=el('input');diaryDate.type='date';diaryDate.value=context.date||'';dateLabel.append(diaryDate);if(context.date)diaryDate.readOnly=true;
     const fLabel=el('label','Select documents or photos (up to 50 MB each)');picker=el('input');picker.type='file';picker.multiple=true;fLabel.append(picker);
     if(context.featureId){
@@ -59,7 +61,7 @@ export function mount(root,uid,project,isCurrent,context={}){
       section.append(photo,button('Take or select a photo',()=>photo.click()));
     }
     const upload=button('Upload selected files',()=>run(async()=>{
-      const chosen=Array.from(picker.files||[]), cat=context.featureId?'Feature attachments':category.value.trim()||'Other documents';if(!chosen.length)throw Error('Choose at least one file.');
+      const chosen=Array.from(picker.files||[]), cat=category.value.trim()||(context.featureId?'Feature attachments':'Other documents');if(!chosen.length)throw Error('Choose at least one file.');
       if(chosen.some(f=>f.size>MAX))throw Error('Each file must be 50 MB or smaller.');
       for(let i=0;i<chosen.length;i++){
         if(!live())break;const f=chosen[i];const target=fileRef(uid,project.id,crypto.randomUUID());
@@ -74,7 +76,7 @@ export function mount(root,uid,project,isCurrent,context={}){
     if(!live()||loading)return;loading=true;showStatus('Loading documents…');
     try{files=(await all(uid,project.id)).filter(matches);if(!live())return;listBox.replaceChildren();
       const groups=new Map();for(const m of files){const c=catOf(m);if(!groups.has(c))groups.set(c,[]);groups.get(c).push(m);}
-      const suggestions=section.querySelector('datalist');if(suggestions){suggestions.replaceChildren();for(const c of groups.keys()){const o=el('option');o.value=c;suggestions.append(o);}}
+      if(category){for(const c of groups.keys()){if(!Array.from(category.options).some(o=>o.value===c)){const o=el('option',c);o.value=c;category.append(o);}}}
       for(const [cat,items] of groups){const folder=el('details',undefined,'document-folder');folder.open=items.length>0;folder.append(el('summary',cat+' ('+items.length+')'));if(!items.length)folder.append(el('p','No files yet.','muted'));
         for(const m of items){const row=el('div',undefined,'record'),info=el('div',undefined,'info');info.append(el('strong',nameOf(m)),el('small',sizeText(m.size)));if(linkedDate(m))info.append(el('small','Diary date: '+linkedDate(m)+(entryOf(m)?' · Linked milestone':'')));row.append(info);
           row.append(button('View',()=>run(async()=>{showStatus('Retrieving '+nameOf(m)+'…');const b=await getBlob(fileRef(uid,project.id,m.name),MAX);if(live()){preview(b,m);showStatus('Ready.');}})),button('Download',()=>run(async()=>{showStatus('Downloading…');const b=await getBlob(fileRef(uid,project.id,m.name),MAX);if(live()){download(b,nameOf(m));showStatus('Download ready.');}})));
