@@ -1,7 +1,7 @@
 import {getApp} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import {getStorage,ref,list,getMetadata,uploadBytesResumable,getBlob,updateMetadata,deleteObject} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
 const MAX=50*1024*1024;
-const categories=['Permits','Plans & drawings','Estimates & proposals','Receipts & invoices','Progress photographs','Inspection reports','Other documents'];
+const categories=['Permits','Plans & drawings','Estimates & proposals','Receipts & invoices','Progress photographs','Inspection reports','Images','Other documents'];
 const directory=(uid,id)=>ref(getStorage(getApp()),'owners/'+uid+'/projects/'+id+'/documents');
 const fileRef=(uid,id,key)=>ref(directory(uid,id),key);
 function el(t,txt,cls){const e=document.createElement(t);if(txt!==undefined)e.textContent=txt;if(cls)e.className=cls;return e;}
@@ -50,18 +50,19 @@ export function mount(root,uid,project,isCurrent,context={}){
   if(project.status!=='Archived'){
     const form=el('div',undefined,'document-upload');
     const label=el('label','Folder / category');category=el('select');category.setAttribute('aria-label','Folder / category');
-    for(const c of [...categories,...(context.featureId?['Feature attachments']:[])]){const o=el('option',c);o.value=c;category.append(o)}
-    category.value=context.featureId?'Feature attachments':'Other documents';label.append(category);
+    const software=project.type==='Software'||!!context.featureId;
+    for(const c of (software?['Images']:categories)){const o=el('option',c);o.value=c;category.append(o)}
+    category.value=software?'Images':'Other documents';label.append(category);
     const dateLabel=el('label','Diary date (optional)');diaryDate=el('input');diaryDate.type='date';diaryDate.value=context.date||'';dateLabel.append(diaryDate);if(context.date)diaryDate.readOnly=true;
     const fLabel=el('label','Select documents or photos (up to 50 MB each)');picker=el('input');picker.type='file';picker.multiple=true;fLabel.append(picker);
     if(context.featureId){
-      category.value='Feature attachments';dateLabel.hidden=true;
+      category.value='Images';dateLabel.hidden=true;
       const photo=el('input');photo.type='file';photo.accept='image/*';photo.setAttribute('capture','environment');photo.hidden=true;
       photo.onchange=()=>{if(photo.files.length){picker.files=photo.files;upload.click()}};
       section.append(photo,button('Take or select a photo',()=>photo.click()));
     }
     const upload=button('Upload selected files',()=>run(async()=>{
-      const chosen=Array.from(picker.files||[]), cat=category.value.trim()||(context.featureId?'Feature attachments':'Other documents');if(!chosen.length)throw Error('Choose at least one file.');
+      const chosen=Array.from(picker.files||[]), cat=category.value.trim()||((project.type==='Software'||context.featureId)?'Images':'Other documents');if(!chosen.length)throw Error('Choose at least one file.');
       if(chosen.some(f=>f.size>MAX))throw Error('Each file must be 50 MB or smaller.');
       for(let i=0;i<chosen.length;i++){
         if(!live())break;const f=chosen[i];const target=fileRef(uid,project.id,crypto.randomUUID());
@@ -76,7 +77,7 @@ export function mount(root,uid,project,isCurrent,context={}){
     if(!live()||loading)return;loading=true;showStatus('Loading documents…');
     try{files=(await all(uid,project.id)).filter(matches);if(!live())return;listBox.replaceChildren();
       const groups=new Map();for(const m of files){const c=catOf(m);if(!groups.has(c))groups.set(c,[]);groups.get(c).push(m);}
-      if(category){for(const c of groups.keys()){if(!Array.from(category.options).some(o=>o.value===c)){const o=el('option',c);o.value=c;category.append(o);}}}
+      if(category&&project.type!=='Software'&&!context.featureId){for(const c of groups.keys()){if(!Array.from(category.options).some(o=>o.value===c)){const o=el('option',c);o.value=c;category.append(o);}}}
       for(const [cat,items] of groups){const folder=el('details',undefined,'document-folder');folder.open=items.length>0;folder.append(el('summary',cat+' ('+items.length+')'));if(!items.length)folder.append(el('p','No files yet.','muted'));
         for(const m of items){const row=el('div',undefined,'record'),info=el('div',undefined,'info');info.append(el('strong',nameOf(m)),el('small',sizeText(m.size)));if(linkedDate(m))info.append(el('small','Diary date: '+linkedDate(m)+(entryOf(m)?' · Linked milestone':'')));row.append(info);
           row.append(button('View',()=>run(async()=>{showStatus('Retrieving '+nameOf(m)+'…');const b=await getBlob(fileRef(uid,project.id,m.name),MAX);if(live()){preview(b,m);showStatus('Ready.');}})),button('Download',()=>run(async()=>{showStatus('Downloading…');const b=await getBlob(fileRef(uid,project.id,m.name),MAX);if(live()){download(b,nameOf(m));showStatus('Download ready.');}})));
