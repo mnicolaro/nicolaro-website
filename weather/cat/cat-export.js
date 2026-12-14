@@ -130,7 +130,7 @@ class Pdf {
   constructor(opts = {}){
     this.W = 612; this.H = 792; this.M = opts.margin || 44;
     this.pages = []; this.footer = opts.footer || ''; this.title = opts.title || 'CAT Assessment Wall';
-    this.alphas = new Set();
+    this.alphas = new Set(); this.images = [];
     this.newPage();
   }
   newPage(){ this.cur = []; this.pages.push(this.cur); this.y = this.H - this.M; return this; }
@@ -251,6 +251,32 @@ class Pdf {
     if (caption) this.para(caption, {size:8, color:'#5a6672', gap:6});
     return this;
   }
+  // Embed the original JPEG bytes, preserving the email map exactly.
+  jpeg(base64, {caption = ''} = {}){
+    const data = atob(base64);
+    if (data.charCodeAt(0) !== 255 || data.charCodeAt(1) !== 216) throw Error('Invalid map JPEG');
+    let w=0,h=0;
+    for(let i=2;i+8<data.length;){
+      if(data.charCodeAt(i++)!==255) break;
+      while(data.charCodeAt(i)===255)i++;
+      const marker=data.charCodeAt(i++), len=data.charCodeAt(i)*256+data.charCodeAt(i+1);
+      if(marker===0xc0 || marker===0xc1 || marker===0xc2){
+        h=data.charCodeAt(i+3)*256+data.charCodeAt(i+4);
+        w=data.charCodeAt(i+5)*256+data.charCodeAt(i+6); break;
+      }
+      if(len<2)break; i+=len;
+    }
+    if(!w||!h)throw Error('Map JPEG dimensions unavailable');
+    const full=this.W-2*this.M, width=Math.min(full,340*w/h), height=width*h/w;
+    this.ensure(height+42);
+    const name='Im'+(this.images.length+1);
+    this.images.push({name,w,h,data});
+    this.y-=height+4;
+    this.op(`q ${n2(width)} 0 0 ${n2(height)} ${n2(this.M+(full-width)/2)} ${n2(this.y)} cm /${name} Do Q`);
+    this.y-=4;
+    if(caption)this.para(caption,{size:8,color:'#5a6672',gap:6});
+    return this;
+  }
   // build the file
   output(){
     const total = this.pages.length;
@@ -269,12 +295,13 @@ class Pdf {
     const f1 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
     const f2 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
     const gs = [...this.alphas].map(k => `/GA${k} ${add(`<< /Type /ExtGState /ca ${n2(k/100)} /CA ${n2(Math.min(1, k/100 + .3))} >>`)} 0 R`).join(' ');
+    const images=this.images.map(({name,w,h,data})=>`/${name} ${add(`<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${data.length} >>\nstream\n${data}\nendstream`)} 0 R`).join(' ');
     const kids = [];
     for (const ops of this.pages){
       const body = ops.join('\n');
       const c = add(`<< /Length ${body.length} >>\nstream\n${body}\nendstream`);
       kids.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${this.W} ${this.H}] /Contents ${c} 0 R ` +
-        `/Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >>${gs ? ` /ExtGState << ${gs} >>` : ''} >> >>`));
+        `/Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >>${gs ? ` /ExtGState << ${gs} >>` : ''}${images ? ` /XObject << ${images} >>` : ''} >> >>`));
     }
     objs[catalog - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
     objs[pagesId - 1] = `<< /Type /Pages /Kids [${kids.map(k => k + ' 0 R').join(' ')}] /Count ${kids.length} >>`;
