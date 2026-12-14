@@ -574,7 +574,13 @@ const loops = {
 const activeLoop = () => loops[mode] || null;
 let lastSwitch = 0;
 
+function requestFrame(f){
+  if (!f?.load) return;
+  Object.assign(f, f.load());
+  delete f.load;
+}
 function removeFrame(f){
+  if (f.load) return;
   if (map.getLayer(f.id)) map.removeLayer(f.id);
   if (map.getSource(f.id)) map.removeSource(f.id);
 }
@@ -588,10 +594,11 @@ function syncLoop(loop, items, add){
     removeFrame(f); return false;
   });
   let added = 0;
-  for (const it of items) if (!loop.frames.some(f => f.key === it.key)){ loop.frames.push(add(it)); added++; }
-  if (added > 2) loop.full = false;      // big change (first load, new loop length): wait for everything again
+  for (const it of items) if (!loop.frames.some(f => f.key === it.key)){ loop.frames.push({...it, load:()=>add(it)}); added++; }
+  if (added) loop.full = false;
   loop.frames.sort((a, b) => a.t - b.t);
-  for (const f of loop.frames) map.setPaintProperty(f.id, 'raster-opacity', 0);
+  requestFrame(loop.frames[nowIndex(loop)]);
+  for (const f of loop.frames) if (!f.load) map.setPaintProperty(f.id, 'raster-opacity', 0);
   loop.cur = -1;
   if (activeLoop() === loop){
     $('#scrub').max = loop.frames.length - 1;
@@ -615,10 +622,11 @@ function updateTrack(){
 
 function showFrame(loop, i){
   const old = loop.frames[loop.cur];
-  if (old && map.getLayer(old.id)) map.setPaintProperty(old.id, 'raster-opacity', 0);
+  if (old && !old.load && map.getLayer(old.id)) map.setPaintProperty(old.id, 'raster-opacity', 0);
   loop.cur = i;
   const f = loop.frames[i];
   if (!f || activeLoop() !== loop) return;
+  requestFrame(f);
   map.setPaintProperty(f.id, 'raster-opacity', f.failed ? 0 : loop.opacity);
   $('#scrub').value = i;
   const fc = !!f.forecast;
@@ -633,8 +641,9 @@ function showFrame(loop, i){
 function checkReady(){
   const now = Date.now();
   for (const loop of Object.values(loops)) for (const f of loop.frames){
+    if (f.load) continue;
     if (!f.ready && map.isSourceLoaded(f.id)) f.ready = true;
-    if (!f.ready && now - f.added > 90000){ f.ready = true; f.failed = true; }   // give up on a stuck frame
+    if (!f.ready && now - f.added > 30000){ f.ready = true; f.failed = true; }   // give up on a stuck frame
   }
   const loop = activeLoop(), el = $('#loading');
   if (!loop){
@@ -642,11 +651,20 @@ function checkReady(){
     el.textContent = `Loading forecasts ${fcData.size} / ${CITIES.length}`;
     return;
   }
-  for (const l of Object.values(loops))
-    if (!l.full && l.frames.length && l.frames.every(f => f.ready)) l.full = true;
-  const r = loop.frames.filter(f => f.ready).length, n = loop.frames.length;
-  el.hidden = loop.full;
-  el.innerHTML = n ? `Loading ${loop.name.toLowerCase()} ${r} of ${n} frames — the loop starts when all are in` +
+  const frames=loop.frames, n=frames.length, ni=nowIndex(loop);
+  const r=frames.filter(f=>f.ready).length, valid=frames.filter(f=>f.ready&&!f.failed).length;
+  loop.full=n>0 && r===n;
+  // Keep the latest observation ahead of the queue, then alternate history and forecast.
+  if(n && !loop.full){
+    const newest=frames[ni];
+    let slots=(newest.ready || now-newest.added>1200 ? (loop===loops.radar?4:3):1)
+       - frames.filter(f=>!f.load&&!f.ready).length;
+    for(let i=1;i<n && slots>0;i++){
+      for(const f of [frames[ni-i],frames[ni+i]]) if(slots>0 && f?.load){requestFrame(f);slots--}
+    }
+  }
+  el.hidden = loop.full && valid===n;
+  el.innerHTML = loop.full ? (n-valid)+' '+loop.name+' frames unavailable' : n ? `Loading ${loop.name.toLowerCase()} ${r} of ${n} frames` +
     `<div class="lbar"><i style="width:${Math.round(r/n*100)}%"></i></div>` : `Loading ${loop.name.toLowerCase()}…`;
 }
 
@@ -655,12 +673,7 @@ function tick(now){
   if (mode === 'wind') windStep();
   const loop = activeLoop();
   if (!loop || !loop.frames.length) return;
-  if (!loop.full){
-    const ni = nowIndex(loop);
-    if (loop.cur !== ni && loop.frames[ni].ready && now - lastSwitch > 1000){ lastSwitch = now; showFrame(loop, ni); }
-    return;
-  }
-  if (!playing) return;
+  if (!playing || (!loop.full && loop.frames.filter(f=>f.ready&&!f.failed).length<2)) return;
   const hold = loop.cur === loop.frames.length - 1 ? 1800 : loop.cur === nowIndex(loop) ? 1500 : SPEEDS[speed].ms;
   if (now - lastSwitch < hold) return;
   lastSwitch = now;
@@ -700,12 +713,17 @@ async function hrrrRuns(){
   for (const r of res) if (r && r.init && Date.now() - r.init < 24*3600000) max.set(r.init, Math.max(max.get(r.init) || 0, r.L));
   return [...max.entries()].sort((a, b) => b[0] - a[0]);
 }
+let radarGeneration=0;
 async function syncRadar(){
+  const generation=++radarGeneration;
   const {hours, radarStep, futureHours, futureStep} = LOOP(), last = await latestRadar(), n = Math.round(hours*60/radarStep);
   const items = [];
   for (let i = n-1; i >= 0; i--){ const t = new Date(last.getTime() - i*radarStep*60000); items.push({t, key:stamp(t), latest:i === 0}); }
+  if(generation!==radarGeneration)return;
   if (futureOn){
+    if(!loops.radar.frames.length) syncLoop(loops.radar,items,addRadar);
     const runs = await hrrrRuns();
+    if(generation!==radarGeneration)return;
     const step = futureStep*60000, start = Math.floor(last.getTime()/step)*step + step;
     for (let k = 0; k < Math.round(futureHours*60/futureStep); k++){
       const vt = start + k*step;
@@ -716,7 +734,8 @@ async function syncRadar(){
       items.push({t:new Date(vt), key:'F' + stamp(new Date(vt)) + 'i' + stamp(init), forecast:true, fmin, init});
     }
   }
-  syncLoop(loops.radar, items, it => {
+  syncLoop(loops.radar, items, addRadar);
+  function addRadar(it){
     const id = 'rf' + it.key;
     const tiles = it.forecast
       ? iemTiles(`/cache/tile.py/1.0.0/hrrr::REFD-F${String(it.fmin).padStart(4, '0')}-${stamp(it.init)}/{z}/{x}/{y}.png`)
@@ -726,7 +745,7 @@ async function syncRadar(){
       tiles});
     map.addLayer({id, type:'raster', source:id, paint:{'raster-opacity':0, 'raster-fade-duration':0}}, 'mask');
     return {t:it.t, key:it.key, id, ready:false, latest:!!it.latest, forecast:!!it.forecast, added:Date.now()};
-  });
+  }
 }
 
 // ---------- satellite (NOAA NESDIS GOES-East infrared, 24 h archive) ----------
@@ -741,7 +760,7 @@ async function syncSat(){
   last.setUTCMinutes(Math.floor(last.getUTCMinutes()/10)*10, 0, 0);
   const {hours, satStep} = LOOP(), n = Math.round(hours*60/satStep), items = [];
   for (let i = n-1; i >= 0; i--){ const t = new Date(last.getTime() - i*satStep*60000); items.push({t, key:stamp(t)}); }
-  const [w, h] = imgSize(1920);
+  const [w, h] = imgSize(innerWidth<800?960:1440);
   syncLoop(loops.satellite, items, ({t, key}) => {
     const id = 'sf' + key, ms = t.getTime();
     map.addSource(id, {type:'image', coordinates:imgCoords(),
@@ -1517,8 +1536,8 @@ function setMode(m){
   const loop = activeLoop();
   $('#fcBadge').hidden = true;
   $('#flabel').classList.remove('fc');
-  for (const l of Object.values(loops)) for (const f of l.frames) map.setPaintProperty(f.id, 'raster-opacity', 0);
-  if (m === 'satellite' && !loops.satellite.started){ loops.satellite.started = true; syncSat(); }
+  for (const l of Object.values(loops)) for (const f of l.frames) if (!f.load) map.setPaintProperty(f.id, 'raster-opacity', 0);
+  if (m === 'satellite' && (!loops.satellite.started || Date.now()-loops.satellite.started>600000)){ loops.satellite.started = Date.now(); syncSat(); }
   if (loop){
     $('#scrub').max = Math.max(0, loop.frames.length - 1);
     updateTrack();
@@ -1787,9 +1806,9 @@ async function init(){
     syncRadar();
     loadAlerts();
     loadObs();
-    setInterval(checkReady, 700);
+    setInterval(checkReady, 250);
     setInterval(syncRadar, 5*60000);
-    setInterval(() => { if (loops.satellite.started) syncSat(); }, 10*60000);
+    setInterval(() => { if (mode==="satellite") syncSat(); }, 10*60000);
     setInterval(loadAlerts, 2*60000);
     setInterval(loadObs, 10*60000);
     setInterval(() => { if (mode === 'warnings') refreshWWA(); }, 5*60000);
@@ -1890,6 +1909,6 @@ else init();
 }
 </script>
 <script src="cat/cat-export.js?v=3.4.1"></script>
-<script src="cat/cat-dashboard.js?v=3.4.1"></script>
+<script src="cat/cat-dashboard.js?v=20261214"></script>
 </body>
 </html>

@@ -31,13 +31,13 @@ function preview(blob,m){
   d.addEventListener('close',()=>{d.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)},{once:true});document.body.append(d);d.showModal();
 }
 export function mount(root,uid,project,isCurrent,context={}){
-  const section=el('section',undefined,'panel documents-panel'), head=el('div',undefined,'sectionhead'), title=el('h2',context.date?'Diary documents — '+context.date:'Documents'), status=el('p','Loading documents…','muted'), listBox=el('div');
+  const section=el('section',undefined,'panel documents-panel'), head=el('div',undefined,'sectionhead'), title=el('h2',context.featureId?'Photos & files':context.date?'Diary documents — '+context.date:'Documents'), status=el('p','Loading documents…','muted'), listBox=el('div');
   status.setAttribute('role','status');head.append(title);section.append(head,status);root.append(section);
   const live=()=>section.isConnected&&isCurrent();
   const validDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(v||'');
   const dateOf=m=>m.customMetadata?.diaryDate||'';
   const entryOf=m=>m.customMetadata?.diaryEntryId||'';
-  const matches=m=>context.entryId?entryOf(m)===context.entryId:context.date?linkedDate(m)===context.date:true;
+  const matches=m=>context.featureId?m.customMetadata?.featureId===context.featureId:context.entryId?entryOf(m)===context.entryId:context.date?linkedDate(m)===context.date:true;
   function localDay(t){const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
   const linkedDate=m=>{const entry=(project.diary||[]).find(e=>e.id===entryOf(m));return entry?localDay(entry.createdAt):dateOf(m)};
   if(context.date)section.append(el('p',context.entryId?'Files attached to this milestone. Also available in the project Documents workspace.':'Files associated with this date. Also available in the project Documents workspace.','muted'));
@@ -52,12 +52,18 @@ export function mount(root,uid,project,isCurrent,context={}){
     const label=el('label','Folder / category');category=el('input');category.setAttribute('list','document-categories');category.maxLength=80;category.value='Other documents';const suggestions=el('datalist');suggestions.id='document-categories';for(const c of categories){const o=el('option');o.value=c;suggestions.append(o)}label.append(category,suggestions);
     const dateLabel=el('label','Diary date (optional)');diaryDate=el('input');diaryDate.type='date';diaryDate.value=context.date||'';dateLabel.append(diaryDate);if(context.date)diaryDate.readOnly=true;
     const fLabel=el('label','Select documents or photos (up to 50 MB each)');picker=el('input');picker.type='file';picker.multiple=true;fLabel.append(picker);
+    if(context.featureId){
+      category.value='Feature attachments';dateLabel.hidden=true;
+      const photo=el('input');photo.type='file';photo.accept='image/*';photo.setAttribute('capture','environment');photo.hidden=true;
+      photo.onchange=()=>{if(photo.files.length){picker.files=photo.files;upload.click()}};
+      section.append(photo,button('Take or select a photo',()=>photo.click()));
+    }
     const upload=button('Upload selected files',()=>run(async()=>{
       const chosen=Array.from(picker.files||[]), cat=category.value.trim()||'Other documents';if(!chosen.length)throw Error('Choose at least one file.');
       if(chosen.some(f=>f.size>MAX))throw Error('Each file must be 50 MB or smaller.');
       for(let i=0;i<chosen.length;i++){
         if(!live())break;const f=chosen[i];const target=fileRef(uid,project.id,crypto.randomUUID());
-        const task=uploadBytesResumable(target,f,{contentType:f.type||'application/octet-stream',cacheControl:'private, no-store',customMetadata:{displayName:safeName(f.name),category:cat,...(validDate(diaryDate.value)?{diaryDate:diaryDate.value}:{}),...(context.entryId?{diaryEntryId:context.entryId}:{})}});
+        const task=uploadBytesResumable(target,f,{contentType:f.type||'application/octet-stream',cacheControl:'private, no-store',customMetadata:{...(context.featureId?{featureId:String(context.featureId)}:{}),displayName:safeName(f.name),category:cat,...(validDate(diaryDate.value)?{diaryDate:diaryDate.value}:{}),...(context.entryId?{diaryEntryId:context.entryId}:{})}});
         await new Promise((resolve,reject)=>task.on('state_changed',s=>showStatus('Uploading '+(i+1)+' of '+chosen.length+': '+Math.round(100*s.bytesTransferred/Math.max(1,s.totalBytes))+'%'),reject,resolve));
       }
       if(live()){picker.value='';await load('Upload complete.');}
@@ -80,4 +86,35 @@ export function mount(root,uid,project,isCurrent,context={}){
     }finally{loading=false;}
   }
   run(load);
+}
+
+// A standalone, offline report. Never put cloud URLs or account tokens in the file.
+export async function featureReport(uid,project,records,current){
+  const ids=new Set(records.map(r=>String(r.id)));
+  const files=(await all(uid,project.id)).filter(m=>ids.has(m.customMetadata?.featureId));
+  const main=el('main');
+  main.append(el('h1',project.name+' · Open features'),el('p',new Date().toLocaleString()+' · '+records.length+' open · '+files.length+' attachments'));
+  for(const r of records){
+    const section=el('section');
+    section.append(el('h2',r.values[0]),el('strong',r.values[1]||'To do'));
+    if(r.notes)section.append(el('p',r.notes));
+    for(const m of files.filter(f=>f.customMetadata.featureId===String(r.id))){
+      if(!current())throw Error('Project changed.');
+      const blob=await getBlob(fileRef(uid,project.id,m.name),MAX);
+      const link=el('a',nameOf(m)+' · '+sizeText(blob.size));
+      link.download=nameOf(m);
+      link.href=await new Promise((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(reader.result);
+        reader.onerror=()=>reject(reader.error);
+        reader.readAsDataURL(new Blob([blob],{type:/^image\/(jpeg|png|gif|webp)$/i.test(m.contentType)?m.contentType:'application/octet-stream'}));
+      });
+      if(link.href.startsWith('data:image/')){
+        const img=el('img');img.src=link.href;img.alt=nameOf(m);link.append(img);
+      }
+      section.append(link);
+    }
+    main.append(section);
+  }
+  if(current())download(new Blob(['<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Open features</title><style>body{max-width:850px;margin:auto;padding:24px;font:16px system-ui;color:#16334a;overflow-wrap:anywhere}section{border-top:1px solid #abc;margin:24px 0;break-inside:avoid}h2{white-space:pre-wrap}strong{color:#086859}a,img{display:block;margin:12px 0;max-width:100%;max-height:420px}</style>',main.outerHTML]),'Open-features.html');
 }
