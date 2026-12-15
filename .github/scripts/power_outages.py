@@ -189,6 +189,37 @@ ALIASES = [
 ]
 
 
+def backup_counts(a):
+    """Power Out Map reports positive counties only. Never infer zero coverage."""
+    rows, stamp, count = {}, None, None
+    for offset in range(0, 5000, 500):
+        page = get_json(f'https://poweroutmap.com/api/v1/outages/counties?limit=500&offset={offset}')
+        meta = page['meta']
+        if offset == 0:
+            stamp = meta['updated']
+            count = int(page.get('count', meta.get('count', -1)))
+            if not 0 < count <= 5000 or not -300 <= NOW - (epoch(stamp) or 0) <= 2700:
+                raise ValueError('Empty, invalid or stale backup outage data')
+        if meta['updated'] != stamp or len(page['data']) != min(500, count-offset):
+            raise ValueError('Incomplete or mixed outage snapshots')
+        for row in page['data']:
+            f = str(row['fips']).zfill(5)
+            out = int(row['customers_out'])
+            if not re.fullmatch(r'[0-9]{5}', f) or f in rows or out <= 0:
+                raise ValueError('Invalid county outage record')
+            rows[f] = dict(out=out, served=int(row.get('customers') or 0), utils=[])
+        if len(rows) == count:
+            break
+    data = dict(product='power-outages', version=1, generated=stamp, source='Power Out Map',
+                source_url='https://poweroutmap.com/', counties=rows, utilities=[],
+                coverage={f: [] for f in rows}, notice='Unlisted counties have unknown status.')
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    with open(a.out + '.tmp', 'w') as fh:
+        json.dump(data, fh, separators=(',', ':'))
+    os.replace(a.out + '.tmp', a.out)
+    print(f'Power Out Map: {len(rows)} counties at {stamp}')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', required=True)
@@ -211,8 +242,14 @@ def main():
         print(f'EIA-861 {terr_year}: {len(terr)} utilities, {miss} county names not matched')
         t = {'built': NOW}
 
-    utils = odin_status()
-    counties, unmatched, sample_areas = odin_counties(idx, by_fips)
+    try:
+        utils = odin_status()
+        counties, unmatched, sample_areas = odin_counties(idx, by_fips)
+        if not utils or not counties:
+            raise ValueError('Missing ODIN records')
+    except (RuntimeError, ValueError) as err:
+        print(f'::warning::ODIN unavailable ({err}), trying Power Out Map')
+        return backup_counts(a)
     coverage, no_terr = {}, []
     # counties each utility has reported outages in, kept between runs: a fallback service area
     for f, c in counties.items():
