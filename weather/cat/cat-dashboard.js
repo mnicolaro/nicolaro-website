@@ -445,10 +445,11 @@ function loadPower(){
       const j = await r.json();
       if (!j || j.product !== 'power-outages' || !j.coverage || !j.counties) throw new Error('Unexpected response');
       const un = new Map((j.utilities || []).map(u => [String(u.eia), u.name]));
-      P2.power = {counties:j.counties, coverage:j.coverage, uname:un, generated:Date.parse(j.generated) || null, time:Date.now(),
+      if (!Date.parse(j.generated) || Date.now()-Date.parse(j.generated)>45*60000) throw new Error('Stale outage data');
+      P2.power = {backup:j.source==='Power Out Map', counties:j.counties, coverage:j.coverage, uname:un, generated:Date.parse(j.generated) || null, time:Date.now(),
         nUtil:(j.utilities || []).filter(u => u.active).length};
       W.srcMark('power', true, null, P2.power.generated || Date.now());
-    } catch (e) { W.srcMark('power', false, e); }
+    } catch (e) { if (P2.power && Date.now()-P2.power.generated>45*60000) P2.power=null; W.srcMark('power', false, e); }
   });
 }
 // demonstration: every demo county is covered; the hurricane has outages, other events none
@@ -467,26 +468,26 @@ function powerFor(e){
     .sort((a, b) => b.o.out - a.o.out);
   const uids = new Set(outs.flatMap(x => x.o.utils || [])), names = [...uids].map(u => P.uname.get(String(u)) || ('EIA ' + u));
   const covNames = [...new Set(covered.flatMap(c => P.coverage[c.fips]))].map(u => P.uname.get(String(u))).filter(Boolean);
-  return {ok:true, n:cos.length, covered:covered.length, total:outs.reduce((a, x) => a + x.o.out, 0), outs, names, covNames, gen:P.generated, demo:!!P.demo};
+  return {ok:true, n:cos.length, covered:covered.length, total:outs.reduce((a, x) => a + x.o.out, 0), outs, names, covNames, backup:P.backup, gen:P.generated, demo:!!P.demo};
 }
 const titleCase = s => String(s).toLowerCase().replace(/\b([a-z])/g, m => m.toUpperCase()).replace(/\b(Co|Inc|Llc)\b/g, m => m.toUpperCase() === 'LLC' ? 'LLC' : m);
 // one plain sentence (or two) for briefings; null when there is nothing worth saying for this priority
 function powerText(e, always){
   const p = powerFor(e);
   if (!p.n) return null;
-  if (!p.ok) return always ? 'Power outages: outage data unavailable right now (the ODIN feed did not load).' : null;
+  if (!p.ok) return always ? 'Power outages: outage data unavailable right now (the outage feed did not load).' : null;
   const asOf = p.gen ? ` as of ${when(p.gen)}` : '', rest = p.n - p.covered;
   const gap = rest > 0 && p.covered > 0 ? ` The other ${rest} count${rest === 1 ? 'y has' : 'ies have'} no outage data.` : '';
   if (p.total > 0){
     const top = p.outs.slice(0, 3).map(x => `${x.c.name} ${x.c.st} (${fmtN(x.o.out)})`).join(', ');
     const by = p.names.slice(0, 3).map(titleCase).join(', ') + (p.names.length > 3 ? ` and ${p.names.length - 3} more` : '');
     return `Power outages: about ${fmtN(p.total)} customers without power in ${p.outs.length} of the ${p.n} counties of concern (largest: ${top}), ` +
-      `reported${by ? ' by ' + by : ''} through ODIN${asOf}.${gap}`;
+      `reported${by ? ' by ' + by : ''} through ${p.backup ? 'Power Out Map (https://poweroutmap.com/)' : 'ODIN'}${asOf}.${gap}`;
   }
   if (!always) return null;
   if (p.covered > 0) return `Power outages: none reported${asOf} in the ${p.covered === p.n ? (p.n === 1 ? 'county' : p.n + ' counties') + ' of concern' : p.covered + ' of ' + p.n + ' counties of concern'} served by ` +
     `utilities that share outage data (ODIN).${gap}`;
-  return `Power outages: no outage data for this area. None of the ${p.n === 1 ? 'county' : p.n + ' counties'} of concern is served by a utility that shares outage data (ODIN).`;
+  return `Power outages: no outage data for this area. Coverage is unknown.`;
 }
 // 3.3.0: outage map layer colours (percent of customers out) and its status note
 const OUT_RAMP = [['<1', '#fde68a'], ['1', '#fbbf24'], ['5', '#f97316'], ['15', '#dc2626'], ['35+', '#7f1d1d']];
@@ -496,14 +497,15 @@ function outageNote(){
   const n = Object.values(P.counties).filter(o => o.out > 0).length;
   return `${n} count${n === 1 ? 'y' : 'ies'} with outages${P.generated ? ', as of ' + when(P.generated) : ''}. Counties not shaded have no reported outages or no utility sharing data.`;
 }
+const backupCredit = '<a href="https://poweroutmap.com/" target="_blank" rel="noopener" style="color:inherit">Power Out Map</a>';
 function powerRow(e){
   const p = powerFor(e);
   if (!p.n) return '<span class="k-note">No counties of concern</span>';
   if (!p.ok) return '<span class="k-note">Outage data unavailable</span>';
-  const tag = tagEv(p.demo ? 'DEMO' : 'ODIN · utility-reported');
+  const tag = p.backup ? ' · '+backupCredit : tagEv(p.demo ? 'DEMO' : 'ODIN · utility-reported');
   if (p.total > 0) return `${fmtN(p.total)} customers out · ${p.outs.length} of ${p.n} counties${tag}` + (p.covered < p.n ? `<div class="k-note">${p.n - p.covered} count${p.n - p.covered === 1 ? 'y' : 'ies'} without outage data</div>` : '');
   if (p.covered > 0) return `None reported${tag}<div class="k-note">${p.covered} of ${p.n} counties covered by reporting utilities</div>`;
-  return '<span class="k-note">No outage data for this area (no reporting utility serves these counties)</span>';
+  return '<span class="k-note">No outage data for this area</span>';
 }
 // ---------------------------------------------------------------- 3.3.0: before / after imagery (Phase 4)
 // A swipe comparison for one event. Before: Esri World Imagery (sharp, usually months to a few years old) or a NASA satellite
@@ -2196,7 +2198,7 @@ const SOURCES = [
   ['rivfc', 'NWS river flood forecasts', 'mapservices.weather.noaa.gov', 60], ['shakemap', 'USGS ShakeMap intensity', 'earthquake.usgs.gov', 0],
   ['evac', 'California active evacuation zones (Cal OES)', 'services.arcgis.com (Cal OES)', 10],
   ['mesh', 'MRMS radar hail swaths (MESH 24-h max, converted by the nicolaro.com GitHub Action)', 'nicolaro.com/weather/mesh', 45, 120],
-  ['power', 'Power outages (ODIN, Oak Ridge National Laboratory; collected by the nicolaro.com GitHub Action)', 'raw.githubusercontent.com (data-power)', 30, 45],
+  ['power', 'Power outages (ODIN or Power Out Map; collected by the nicolaro.com GitHub Action)', 'raw.githubusercontent.com (data-power)', 30, 45],
   ['roads', 'Road closures (state DOT feeds, collected by the nicolaro.com GitHub Action)', 'raw.githubusercontent.com (data-roads)', 30, 45],
   ['noaaimg', 'NOAA aerial imagery catalog (NGS emergency response flights; collected by the nicolaro.com GitHub Action; loaded when imagery is opened)', 'raw.githubusercontent.com (data-imagery)', 0],
   ['rain', 'MRMS rainfall tiles (when the layer is on)', 'mesonet.agron.iastate.edu', 0],
@@ -2686,7 +2688,7 @@ function renderLegend(){
       on('shake') && O.shake && item(sw(shakeColor(5)) + sw(shakeColor(6)) + sw(shakeColor(7)), 'Shaking V · VI · VII+')),
     row(on('rain') && item(sw('linear-gradient(90deg,#7fcdff,#1e6eff,#ffd43b,#ff6b6b)'), `Rainfall, last ${C.rainH} h (radar)`),
       on('density') && item(sw('linear-gradient(90deg,#14232f,#3b8bc2,#cde9ff)'), 'People per mi²')),
-    on('outage') ? `<div class="row">${ramp(OUT_RAMP.map(x => x[1]), OUT_RAMP.map(x => x[0]))}<span class="it"><span>Customers without power, % (ODIN)</span></span></div>` : '',
+    on('outage') ? `<div class="row">${ramp(OUT_RAMP.map(x => x[1]), OUT_RAMP.map(x => x[0]))}<span class="it"><span>Customers without power, % (${P2.power?.backup ? backupCredit : 'ODIN'})</span></span></div>` : '',
     roadRow
   ].join('');
   L.classList.toggle('min', !!C.legendMin);
@@ -2723,7 +2725,7 @@ function renderLayers(){
     ${cb('fires', 'Wildfire perimeters')}${cb('shake', 'Earthquake shaking (ShakeMap)')}
     <h4>Public reports</h4>${cb('dmgrep', 'Reported storm damage')}${cb('hail', 'Hail reports')}${cb('tornado', 'Tornado reports')}${cb('wind', 'Wind reports')}${cb('flood', 'Flash flooding & river gauges')}${cb('winter', 'Winter storms / freeze reports')}
     <h4>Transportation (separate from events)</h4>${cb('roads', 'Road closures (state DOT)')}<label class="sub">Storm-related, construction and other closures, labeled by cause. More options under Roads.</label>
-    <h4>Other hazards & context</h4>${cb('quakes', 'Earthquakes')}${cb('rain', 'Rainfall (radar estimate)')}${C.layers.rain ? rainSel : ''}${cb('density', 'Population density (Census)')}${cb('outage', 'Power outages (ODIN, % of customers out)')}${C.layers.outage ? `<label class="sub">${esc(outageNote())}</label>` : ''}
+    <h4>Other hazards & context</h4>${cb('quakes', 'Earthquakes')}${cb('rain', 'Rainfall (radar estimate)')}${C.layers.rain ? rainSel : ''}${cb('density', 'Population density (Census)')}${cb('outage', 'Power outages (% of customers out)')}${C.layers.outage ? `<label class="sub">${esc(outageNote())}${P2.power?.backup ? ' · '+backupCredit : ''}</label>` : ''}
     ${cb('statenames', 'State names')}${cb('radar', 'Weather radar (latest)')}${cb('counties', 'County boundaries')}${cb('states', 'State boundaries')}${cb('pins', 'My pins (private to this device)')}
     <h4>Overlay opacity</h4><input type="range" min="0.15" max="1" step="0.05" value="${C.opacity}" id="kOpacity" aria-label="Overlay opacity">
     <h4>Not available yet</h4>${pend('Storm surge inundation', 'Later phase')}
@@ -4348,7 +4350,7 @@ function buildEventBriefing(e){
     Sx.push({h:'Power outages', b:[pw].concat(p.ok && p.total > 0 ? p.outs.slice(0, 10).map(x => `${x.c.name} ${x.c.st}: ${fmtN(x.o.out)} customers out` +
       (x.o.served ? ` of ${fmtN(x.o.served)} served by the reporting utilit${(x.o.utils || []).length > 1 ? 'ies' : 'y'}` : '')) : [],
       p.ok && p.covNames.length ? [`Utilities sharing outage data for these counties: ${p.covNames.slice(0, 8).map(titleCase).join(', ')}${p.covNames.length > 8 ? ` and ${p.covNames.length - 8} more` : ''}.`] : []),
-      note:'Utility-reported counts through ODIN (Oak Ridge National Laboratory). Only some utilities share data; counties they do not serve have no outage data.'}); }
+      note:P2.power?.backup ? 'Power Out Map (https://poweroutmap.com/). Unlisted counties have unknown status.' : 'Utility-reported counts through ODIN (Oak Ridge National Laboratory). Only some utilities share data; counties they do not serve have no outage data.'}); }
   if ((e.evacZones || []).length || (e.evacAlerts || []).length) Sx.push({h:'Evacuations', b:[S.evac ? S.evac.v.charAt(0).toUpperCase() + S.evac.v.slice(1) + '.' : '',
     e.evacPop != null ? `About ${fmtN(e.evacPop)} people live in the evacuation zones (Census ACS, approximate).` : '']
     .concat((e.evacZones || []).filter(m => m.z.status === 'order').slice(0, 10).map(m => `Order: ${m.z.name}${m.z.city ? ', ' + m.z.city : ''} (${m.z.county})`),
