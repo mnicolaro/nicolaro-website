@@ -1,0 +1,70 @@
+# Fishing layers for the Marine & Fishing Wall (www.nicolaro.com/weather/marine/)
+# Every 6 hours: sea surface temperature + temperature breaks (NASA JPL MUR), chlorophyll (Sentinel-3 OLCI,
+# NOAA-20 VIIRS fallback), surface currents (NOAA CoastWatch altimetry) and depth contours (ETOPO, built once),
+# all from NOAA CoastWatch ERDDAP, published on the `data-marine` branch (replaced each run). Free public data; no keys.
+#   https://raw.githubusercontent.com/<owner>/<repo>/data-marine/fishing.json
+name: Marine fishing layers
+
+on:
+  schedule:
+    - cron: '41 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      rebuild_depth:
+        description: Rebuild the depth contours too
+        type: boolean
+        default: false
+  push:
+    paths:
+      - .github/scripts/marine_fishing.py
+      - .github/workflows/marine-fishing.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: marine-fishing
+  cancel-in-progress: false
+
+jobs:
+  fishing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: .github
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install --quiet numpy pillow contourpy netCDF4 shapely
+
+      - name: Previous files (depth contours are kept between runs; other layers are kept if a source is down)
+        run: |
+          mkdir -p pub
+          if git fetch --depth 1 origin data-marine 2>/dev/null; then
+            for f in fishing.json sst.png chl.png depth.png isotherms.geojson depth-contours.geojson currents.json; do
+              git show FETCH_HEAD:$f > pub/$f 2>/dev/null || rm -f pub/$f
+            done
+          else
+            echo "No previous data-marine branch"
+          fi
+
+      - name: Build fishing layers
+        run: python .github/scripts/marine_fishing.py --out pub ${{ inputs.rebuild_depth && '--rebuild-depth' || '' }}
+
+      - name: Publish to the data-marine branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd pub
+          git init -q -b data-marine
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          printf 'Fishing layers for the Marine & Fishing Wall. Written every 6 hours by .github/workflows/marine-fishing.yml on main.\n' > README.md
+          git add -A
+          git commit -qm "Marine fishing layers $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data-marine
