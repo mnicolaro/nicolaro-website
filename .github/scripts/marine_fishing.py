@@ -235,10 +235,10 @@ def do_sst(out, meta):
     img = resample(f, la, lo, 1200)
     save16((img - 20) * 100, os.path.join(out, 'sst.png'))
     # temperature breaks: 2 deg F isotherms on a lightly smoothed field
-    z = smooth(f, 3)
+    z = smooth(f, 5)
     lo_f, hi_f = np.nanpercentile(z, 1), np.nanpercentile(z, 99)
     levels = list(range(int(math.ceil(lo_f / 2) * 2), int(hi_f) + 1, 2))
-    write_json(contour_features(z, la, lo, levels, lambda v: f'{v}°', 0.01, 0.15),
+    write_json(contour_features(z, la, lo, levels, lambda v: f'{v}°', 0.012, 0.35),
                os.path.join(out, 'isotherms.geojson'))
     meta['sst'] = {'date': tm[0].strftime('%Y-%m-%d') if tm else None,
                    'source': 'NASA JPL MUR SST v4.1 (daily, ~1 km, gap-free analysis) via NOAA CoastWatch ERDDAP',
