@@ -82,7 +82,7 @@ def fetch_grid(server, ds, var, step_deg, time_sel='last'):
     lats, lons = axis(server, ds, 'latitude'), axis(server, ds, 'longitude')
     w, s, e, n = BOUNDS
     lon_off = 0.0
-    if lons.max() > 180:  # 0..360 datasets
+    if lons.min() >= 0 and lons.max() > 180:  # true 0..360 datasets (a -180..180 axis can end just past 180)
         lon_off = 360.0
     i0, i1 = index_range(lats, s, n)
     j0, j1 = index_range(lons, w + lon_off, e + lon_off)
