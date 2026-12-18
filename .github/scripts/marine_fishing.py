@@ -26,7 +26,7 @@ import contourpy
 from netCDF4 import Dataset
 from shapely.geometry import LineString
 
-BOUNDS = (-83.0, 22.5, -60.0, 48.5)  # west, south, east, north
+BOUNDS = (-98.0, 17.0, -50.0, 52.0)  # west, south, east, north: Gulf of Mexico to past Bermuda, Cuba to Newfoundland
 UA = {'User-Agent': 'nicolaro.com Marine & Fishing Wall (github.com/mnicolaro/nicolaro-website)'}
 
 
@@ -232,7 +232,7 @@ def do_sst(out, meta):
     elif np.nanmedian(sst) > 200:
         sst = sst - 273.15
     f = sst * 9 / 5 + 32
-    img = resample(f, la, lo, 1200)
+    img = resample(f, la, lo, 2000)
     save16((img - 20) * 100, os.path.join(out, 'sst.png'))
     # temperature breaks: 2 deg F isotherms on a lightly smoothed field
     z = smooth(f, 5)
@@ -242,7 +242,7 @@ def do_sst(out, meta):
                os.path.join(out, 'isotherms.geojson'))
     meta['sst'] = {'date': tm[0].strftime('%Y-%m-%d') if tm else None,
                    'source': 'NASA JPL MUR SST v4.1 (daily, ~1 km, gap-free analysis) via NOAA CoastWatch ERDDAP',
-                   'link': f'{PFEG}/griddap/jplMURSST41.html', 'width': 1200,
+                   'link': f'{PFEG}/griddap/jplMURSST41.html', 'width': 2000,
                    'encoding': '16-bit (degF - 20) * 100 in R,G'}
 
 
@@ -269,13 +269,13 @@ def do_chl(out, meta):
             log(f'  {ds}: {data.shape[0]} time steps, coverage {cover:.0%}')
             if cover < 0.05:
                 raise RuntimeError('almost no valid pixels')
-            img = resample(comp, la, lo, 800)
+            img = resample(comp, la, lo, 1400)
             enc = 1 + (np.log10(np.clip(img, 0.01, 63)) + 2) / 3.8 * 254
             save8(enc, os.path.join(out, 'chl.png'))
             meta['chl'] = {'start': tm[0].strftime('%Y-%m-%d') if tm else None,
                            'date': tm[-1].strftime('%Y-%m-%d') if tm else None,
                            'source': f'{label} (NOAA CoastWatch ERDDAP)', 'dataset': ds,
-                           'link': f'{server}/griddap/{ds}.html', 'width': 800,
+                           'link': f'{server}/griddap/{ds}.html', 'width': 1400,
                            'encoding': '8-bit 1 + (log10(mg/m3) + 2) / 3.8 * 254 in R'}
             return
         except Exception as e:
@@ -319,7 +319,7 @@ def do_depth(out, meta, rebuild):
     png = os.path.join(out, 'depth.png')
     meta['depth'] = {'source': 'NOAA NCEI ETOPO1 (1 arc-minute) via NOAA CoastWatch ERDDAP. '
                                'Not for navigation; use NOAA charts.',
-                     'link': f'{PFEG}/griddap/etopo180.html', 'levels_fathoms': DEPTH_LEVELS_FM, 'width': 1000,
+                     'link': f'{PFEG}/griddap/etopo180.html', 'levels_fathoms': DEPTH_LEVELS_FM, 'width': 1600,
                      'encoding': '16-bit metres in R,G'}
     if not rebuild and os.path.exists(contours) and os.path.exists(png):
         log('Depth: kept from previous run')
@@ -327,7 +327,7 @@ def do_depth(out, meta, rebuild):
     log('Depth (ETOPO)')
     data, la, lo, _, _ = fetch_grid(PFEG, 'etopo180', 'altitude', 1 / 60)
     depth_m = np.where(data < 0, -data, 0.0).astype(np.float32)
-    save16(resample(depth_m, la, lo, 1000), png)
+    save16(resample(depth_m, la, lo, 1600), png)
     fm = smooth(depth_m / FATHOM, 1)
     write_json(contour_features(fm, la, lo, DEPTH_LEVELS_FM, lambda v: f'{v} fm', 0.004, 0.05), contours)
 
@@ -351,7 +351,7 @@ def main():
             'corners': [[w, n], [e, n], [e, s], [w, s]],
             'errors': {}}
     jobs = [('sst', do_sst), ('chl', do_chl), ('currents', do_currents),
-            ('depth', lambda o, m: do_depth(o, m, a.rebuild_depth))]
+            ('depth', lambda o, m: do_depth(o, m, a.rebuild_depth or old.get('bounds') != [w, s, e, n]))]
     ok = 0
     for name, fn in jobs:
         try:
