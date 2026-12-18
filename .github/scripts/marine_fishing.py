@@ -48,6 +48,27 @@ def get(url, timeout=240, tries=3):
 
 
 # ---------------------------------------------------------------- ERDDAP helpers
+MIRRORS = {'https://coastwatch.pfeg.noaa.gov/erddap': ['https://upwell.pfeg.noaa.gov/erddap']}
+_server_ok = {}
+
+
+def pick_server(server, ds):
+    """First of server and its mirrors that answers for this dataset (remembered for the run)."""
+    if server in _server_ok:
+        return _server_ok[server]
+    last = None
+    for s in [server] + MIRRORS.get(server, []):
+        try:
+            get(f'{s}/info/{ds}/index.json', timeout=60, tries=2)
+            _server_ok[server] = s
+            if s != server:
+                log(f'  using mirror {s}')
+            return s
+        except Exception as e:
+            last = e
+    raise RuntimeError(f'{server} and mirrors unreachable: {last}')
+
+
 def info(server, ds):
     rows = json.loads(get(f'{server}/info/{ds}/index.json'))['table']['rows']
     dims, vars_ = [], {}
@@ -77,6 +98,7 @@ def index_range(values, lo, hi):
 
 def fetch_grid(server, ds, var, step_deg, time_sel='last'):
     """Return (data[t?, lat, lon] float32, lats, lons, times) for the region, lat ascending."""
+    server = pick_server(server, ds)
     dims, vars_, attrs = info(server, ds)
     vdims = vars_[var]
     lats, lons = axis(server, ds, 'latitude'), axis(server, ds, 'longitude')
@@ -332,6 +354,25 @@ def do_depth(out, meta, rebuild):
     write_json(contour_features(fm, la, lo, DEPTH_LEVELS_FM, lambda v: f'{v} fm', 0.004, 0.05), contours)
 
 
+def refit_png(path, old_bounds, width):
+    """Place an image made for old_bounds into the current BOUNDS (values kept, outside = no data)."""
+    old = np.array(Image.open(path).convert('RGBA'))
+    h0, w0 = old.shape[:2]
+    ow, os_, oe, on = old_bounds
+    xs, lats = target_grid(width)
+    ci = np.floor((xs - ow) / (oe - ow) * w0).astype(int)
+    ri = np.floor((merc_y(on) - merc_y(lats)) / (merc_y(on) - merc_y(os_)) * h0).astype(int)
+    out = np.zeros((len(lats), len(xs), 4), np.uint8)
+    rok, cok = (ri >= 0) & (ri < h0), (ci >= 0) & (ci < w0)
+    out[np.ix_(rok, cok)] = old[np.ix_(ri[rok], ci[cok])]
+    Image.fromarray(out, 'RGBA').save(path)
+    log(f'  re-fitted {path} from {old_bounds} to {list(BOUNDS)}')
+
+
+LEGACY_BOUNDS = [-83.0, 22.5, -60.0, 48.5]  # area of every image made before Dec 18, 2026
+WIDTHS = {'sst': 2000, 'chl': 1400, 'depth': 1600}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', required=True)
@@ -362,7 +403,21 @@ def main():
             meta['errors'][name] = str(ex)[:300]
             if name in old:  # keep the previous files and say how old they are
                 meta[name] = old[name]
-                meta[name]['stale'] = True
+                meta[name]['stale'] = name != 'depth'
+                ob = old[name].get('bounds') or LEGACY_BOUNDS  # images from before per-layer bounds
+                png = os.path.join(a.out, name + '.png')
+                if ob and list(ob) != [w, s, e, n] and os.path.exists(png):
+                    try:
+                        refit_png(png, ob, WIDTHS[name])
+                        meta[name]['width'] = WIDTHS[name]
+                    except Exception as ex2:
+                        log(f'  could not re-fit {png}: {ex2}')
+                        os.remove(png)
+    for name in ('sst', 'chl', 'depth'):
+        if name in meta and name not in meta['errors']:
+            meta[name]['bounds'] = [w, s, e, n]
+        elif name in meta:
+            meta[name]['bounds'] = [w, s, e, n]  # re-fitted above (or removed)
     write_json(meta, meta_path)
     if ok == 0:
         sys.exit('Every fishing layer failed')
