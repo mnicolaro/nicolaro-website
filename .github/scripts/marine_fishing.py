@@ -26,7 +26,7 @@ import contourpy
 from netCDF4 import Dataset
 from shapely.geometry import LineString
 
-BOUNDS = (-83.0, 22.5, -60.0, 48.5)  # west, south, east, north
+BOUNDS = (-98.0, 17.0, -50.0, 52.0)  # west, south, east, north: Gulf of Mexico to past Bermuda, Cuba to Newfoundland
 UA = {'User-Agent': 'nicolaro.com Marine & Fishing Wall (github.com/mnicolaro/nicolaro-website)'}
 
 
@@ -48,6 +48,27 @@ def get(url, timeout=240, tries=3):
 
 
 # ---------------------------------------------------------------- ERDDAP helpers
+MIRRORS = {'https://coastwatch.pfeg.noaa.gov/erddap': ['https://upwell.pfeg.noaa.gov/erddap']}
+_server_ok = {}
+
+
+def pick_server(server, ds):
+    """First of server and its mirrors that answers for this dataset (remembered for the run)."""
+    if server in _server_ok:
+        return _server_ok[server]
+    last = None
+    for s in [server] + MIRRORS.get(server, []):
+        try:
+            get(f'{s}/info/{ds}/index.json', timeout=60, tries=2)
+            _server_ok[server] = s
+            if s != server:
+                log(f'  using mirror {s}')
+            return s
+        except Exception as e:
+            last = e
+    raise RuntimeError(f'{server} and mirrors unreachable: {last}')
+
+
 def info(server, ds):
     rows = json.loads(get(f'{server}/info/{ds}/index.json'))['table']['rows']
     dims, vars_ = [], {}
@@ -77,6 +98,7 @@ def index_range(values, lo, hi):
 
 def fetch_grid(server, ds, var, step_deg, time_sel='last'):
     """Return (data[t?, lat, lon] float32, lats, lons, times) for the region, lat ascending."""
+    server = pick_server(server, ds)
     dims, vars_, attrs = info(server, ds)
     vdims = vars_[var]
     lats, lons = axis(server, ds, 'latitude'), axis(server, ds, 'longitude')
@@ -223,16 +245,32 @@ CW = 'https://coastwatch.noaa.gov/erddap'
 PFEG = 'https://coastwatch.pfeg.noaa.gov/erddap'
 
 
+SST_SOURCES = [
+    (PFEG, 'jplMURSST41', 0.02, 'NASA JPL MUR SST v4.1 (daily, ~1 km, gap-free analysis) via NOAA CoastWatch ERDDAP'),
+    (CW, 'noaacwBLENDEDsstDNDaily', 0.05, 'NOAA Geo-polar Blended SST, day+night (daily, 5 km, gap-free analysis) '
+                                          'via NOAA CoastWatch ERDDAP; used while the MUR server is unavailable'),
+]
+
+
 def do_sst(out, meta):
-    log('SST (MUR)')
-    data, la, lo, tm, units = fetch_grid(PFEG, 'jplMURSST41', 'analysed_sst', 0.02)
+    errors = []
+    for server, ds, step, label in SST_SOURCES:
+        log(f'SST ({ds})')
+        try:
+            data, la, lo, tm, units = fetch_grid(server, ds, 'analysed_sst', step)
+            break
+        except Exception as e:
+            errors.append(f'{ds}: {e}')
+            log(f'  {ds} failed: {e}')
+    else:
+        raise RuntimeError('; '.join(errors))
     sst = data[0] if data.ndim == 3 else data
     if 'K' in units and 'deg' not in units.lower():
         sst = sst - 273.15
     elif np.nanmedian(sst) > 200:
         sst = sst - 273.15
     f = sst * 9 / 5 + 32
-    img = resample(f, la, lo, 1200)
+    img = resample(f, la, lo, 2000)
     save16((img - 20) * 100, os.path.join(out, 'sst.png'))
     # temperature breaks: 2 deg F isotherms on a lightly smoothed field
     z = smooth(f, 5)
@@ -240,9 +278,8 @@ def do_sst(out, meta):
     levels = list(range(int(math.ceil(lo_f / 2) * 2), int(hi_f) + 1, 2))
     write_json(contour_features(z, la, lo, levels, lambda v: f'{v}°', 0.012, 0.35),
                os.path.join(out, 'isotherms.geojson'))
-    meta['sst'] = {'date': tm[0].strftime('%Y-%m-%d') if tm else None,
-                   'source': 'NASA JPL MUR SST v4.1 (daily, ~1 km, gap-free analysis) via NOAA CoastWatch ERDDAP',
-                   'link': f'{PFEG}/griddap/jplMURSST41.html', 'width': 1200,
+    meta['sst'] = {'date': tm[0].strftime('%Y-%m-%d') if tm else None, 'source': label, 'dataset': ds,
+                   'link': f'{server}/griddap/{ds}.html', 'width': 2000,
                    'encoding': '16-bit (degF - 20) * 100 in R,G'}
 
 
@@ -269,13 +306,13 @@ def do_chl(out, meta):
             log(f'  {ds}: {data.shape[0]} time steps, coverage {cover:.0%}')
             if cover < 0.05:
                 raise RuntimeError('almost no valid pixels')
-            img = resample(comp, la, lo, 800)
+            img = resample(comp, la, lo, 1400)
             enc = 1 + (np.log10(np.clip(img, 0.01, 63)) + 2) / 3.8 * 254
             save8(enc, os.path.join(out, 'chl.png'))
             meta['chl'] = {'start': tm[0].strftime('%Y-%m-%d') if tm else None,
                            'date': tm[-1].strftime('%Y-%m-%d') if tm else None,
                            'source': f'{label} (NOAA CoastWatch ERDDAP)', 'dataset': ds,
-                           'link': f'{server}/griddap/{ds}.html', 'width': 800,
+                           'link': f'{server}/griddap/{ds}.html', 'width': 1400,
                            'encoding': '8-bit 1 + (log10(mg/m3) + 2) / 3.8 * 254 in R'}
             return
         except Exception as e:
@@ -319,17 +356,38 @@ def do_depth(out, meta, rebuild):
     png = os.path.join(out, 'depth.png')
     meta['depth'] = {'source': 'NOAA NCEI ETOPO1 (1 arc-minute) via NOAA CoastWatch ERDDAP. '
                                'Not for navigation; use NOAA charts.',
-                     'link': f'{PFEG}/griddap/etopo180.html', 'levels_fathoms': DEPTH_LEVELS_FM, 'width': 1000,
+                     'link': f'{PFEG}/griddap/etopo180.html', 'levels_fathoms': DEPTH_LEVELS_FM, 'width': 1600,
                      'encoding': '16-bit metres in R,G'}
     if not rebuild and os.path.exists(contours) and os.path.exists(png):
+        meta['depth']['contour_bounds'] = list(BOUNDS)
         log('Depth: kept from previous run')
         return
     log('Depth (ETOPO)')
     data, la, lo, _, _ = fetch_grid(PFEG, 'etopo180', 'altitude', 1 / 60)
     depth_m = np.where(data < 0, -data, 0.0).astype(np.float32)
-    save16(resample(depth_m, la, lo, 1000), png)
+    save16(resample(depth_m, la, lo, 1600), png)
+    meta['depth']['contour_bounds'] = list(BOUNDS)
     fm = smooth(depth_m / FATHOM, 1)
     write_json(contour_features(fm, la, lo, DEPTH_LEVELS_FM, lambda v: f'{v} fm', 0.004, 0.05), contours)
+
+
+def refit_png(path, old_bounds, width):
+    """Place an image made for old_bounds into the current BOUNDS (values kept, outside = no data)."""
+    old = np.array(Image.open(path).convert('RGBA'))
+    h0, w0 = old.shape[:2]
+    ow, os_, oe, on = old_bounds
+    xs, lats = target_grid(width)
+    ci = np.floor((xs - ow) / (oe - ow) * w0).astype(int)
+    ri = np.floor((merc_y(on) - merc_y(lats)) / (merc_y(on) - merc_y(os_)) * h0).astype(int)
+    out = np.zeros((len(lats), len(xs), 4), np.uint8)
+    rok, cok = (ri >= 0) & (ri < h0), (ci >= 0) & (ci < w0)
+    out[np.ix_(rok, cok)] = old[np.ix_(ri[rok], ci[cok])]
+    Image.fromarray(out, 'RGBA').save(path)
+    log(f'  re-fitted {path} from {old_bounds} to {list(BOUNDS)}')
+
+
+LEGACY_BOUNDS = [-83.0, 22.5, -60.0, 48.5]  # area of every image made before Dec 18, 2026
+WIDTHS = {'sst': 2000, 'chl': 1400, 'depth': 1600}
 
 
 def main():
@@ -350,8 +408,18 @@ def main():
             'bounds': [w, s, e, n],
             'corners': [[w, n], [e, n], [e, s], [w, s]],
             'errors': {}}
+    # Images made before Dec 18, 2026 cover LEGACY_BOUNDS at other widths: place them in the current area
+    # so a layer kept through a source outage is never stretched over the wrong area.
+    for name, width in WIDTHS.items():
+        png = os.path.join(a.out, name + '.png')
+        if os.path.exists(png) and Image.open(png).size[0] != width:
+            try:
+                refit_png(png, LEGACY_BOUNDS, width)
+            except Exception as ex:
+                log(f'  could not re-fit {png}: {ex}')
+                os.remove(png)
     jobs = [('sst', do_sst), ('chl', do_chl), ('currents', do_currents),
-            ('depth', lambda o, m: do_depth(o, m, a.rebuild_depth))]
+            ('depth', lambda o, m: do_depth(o, m, a.rebuild_depth or (old.get('depth') or {}).get('contour_bounds') != [w, s, e, n]))]
     ok = 0
     for name, fn in jobs:
         try:
@@ -362,7 +430,14 @@ def main():
             meta['errors'][name] = str(ex)[:300]
             if name in old:  # keep the previous files and say how old they are
                 meta[name] = old[name]
-                meta[name]['stale'] = True
+                meta[name]['stale'] = name != 'depth'
+                if name in WIDTHS:
+                    meta[name]['width'] = WIDTHS[name]
+    for name in ('sst', 'chl', 'depth'):
+        if name in meta and name not in meta['errors']:
+            meta[name]['bounds'] = [w, s, e, n]
+        elif name in meta:
+            meta[name]['bounds'] = [w, s, e, n]  # re-fitted above (or removed)
     write_json(meta, meta_path)
     if ok == 0:
         sys.exit('Every fishing layer failed')
