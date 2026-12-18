@@ -1,10 +1,19 @@
 rules_version = '2';
 service cloud.firestore {
- match /databases/{database}/documents {
-  match /calendarMirrors/{uid}/snapshots/{snapshot} {
-   allow read: if request.auth != null && request.auth.uid == uid;
-   allow create, update: if request.auth != null && request.auth.uid == uid && snapshot == 'current' && request.resource.data.keys().hasOnly(['backup','updatedAt','digest']) && request.resource.data.backup is map && request.resource.data.digest is string && request.resource.data.updatedAt == request.time;
-   allow delete: if false;
+  match /databases/{database}/documents {
+    match /calendarMirrors/jhbA18GAZdY5dkGduOsaXcxWDJq1/snapshots/current {
+      function owner() {
+        return request.auth != null && request.auth.uid == 'jhbA18GAZdY5dkGduOsaXcxWDJq1';
+      }
+      allow get: if owner();
+      allow create, update: if owner()
+        && request.resource.data.keys().hasAll(['payload','digest','updatedAt'])
+        && request.resource.data.keys().hasOnly(['payload','digest','updatedAt'])
+        && request.resource.data.payload is string
+        && request.resource.data.payload.size() <= 700000
+        && request.resource.data.digest is string
+        && request.resource.data.digest.matches('^[a-f0-9]{64}$')
+        && request.resource.data.updatedAt == request.time;
+    }
   }
- }
 }
