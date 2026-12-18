@@ -245,9 +245,25 @@ CW = 'https://coastwatch.noaa.gov/erddap'
 PFEG = 'https://coastwatch.pfeg.noaa.gov/erddap'
 
 
+SST_SOURCES = [
+    (PFEG, 'jplMURSST41', 0.02, 'NASA JPL MUR SST v4.1 (daily, ~1 km, gap-free analysis) via NOAA CoastWatch ERDDAP'),
+    (CW, 'noaacwBLENDEDsstDNDaily', 0.05, 'NOAA Geo-polar Blended SST, day+night (daily, 5 km, gap-free analysis) '
+                                          'via NOAA CoastWatch ERDDAP; used while the MUR server is unavailable'),
+]
+
+
 def do_sst(out, meta):
-    log('SST (MUR)')
-    data, la, lo, tm, units = fetch_grid(PFEG, 'jplMURSST41', 'analysed_sst', 0.02)
+    errors = []
+    for server, ds, step, label in SST_SOURCES:
+        log(f'SST ({ds})')
+        try:
+            data, la, lo, tm, units = fetch_grid(server, ds, 'analysed_sst', step)
+            break
+        except Exception as e:
+            errors.append(f'{ds}: {e}')
+            log(f'  {ds} failed: {e}')
+    else:
+        raise RuntimeError('; '.join(errors))
     sst = data[0] if data.ndim == 3 else data
     if 'K' in units and 'deg' not in units.lower():
         sst = sst - 273.15
@@ -262,9 +278,8 @@ def do_sst(out, meta):
     levels = list(range(int(math.ceil(lo_f / 2) * 2), int(hi_f) + 1, 2))
     write_json(contour_features(z, la, lo, levels, lambda v: f'{v}°', 0.012, 0.35),
                os.path.join(out, 'isotherms.geojson'))
-    meta['sst'] = {'date': tm[0].strftime('%Y-%m-%d') if tm else None,
-                   'source': 'NASA JPL MUR SST v4.1 (daily, ~1 km, gap-free analysis) via NOAA CoastWatch ERDDAP',
-                   'link': f'{PFEG}/griddap/jplMURSST41.html', 'width': 2000,
+    meta['sst'] = {'date': tm[0].strftime('%Y-%m-%d') if tm else None, 'source': label, 'dataset': ds,
+                   'link': f'{server}/griddap/{ds}.html', 'width': 2000,
                    'encoding': '16-bit (degF - 20) * 100 in R,G'}
 
 
