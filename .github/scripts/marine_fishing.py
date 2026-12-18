@@ -344,12 +344,14 @@ def do_depth(out, meta, rebuild):
                      'link': f'{PFEG}/griddap/etopo180.html', 'levels_fathoms': DEPTH_LEVELS_FM, 'width': 1600,
                      'encoding': '16-bit metres in R,G'}
     if not rebuild and os.path.exists(contours) and os.path.exists(png):
+        meta['depth']['contour_bounds'] = list(BOUNDS)
         log('Depth: kept from previous run')
         return
     log('Depth (ETOPO)')
     data, la, lo, _, _ = fetch_grid(PFEG, 'etopo180', 'altitude', 1 / 60)
     depth_m = np.where(data < 0, -data, 0.0).astype(np.float32)
     save16(resample(depth_m, la, lo, 1600), png)
+    meta['depth']['contour_bounds'] = list(BOUNDS)
     fm = smooth(depth_m / FATHOM, 1)
     write_json(contour_features(fm, la, lo, DEPTH_LEVELS_FM, lambda v: f'{v} fm', 0.004, 0.05), contours)
 
@@ -391,8 +393,18 @@ def main():
             'bounds': [w, s, e, n],
             'corners': [[w, n], [e, n], [e, s], [w, s]],
             'errors': {}}
+    # Images made before Dec 18, 2026 cover LEGACY_BOUNDS at other widths: place them in the current area
+    # so a layer kept through a source outage is never stretched over the wrong area.
+    for name, width in WIDTHS.items():
+        png = os.path.join(a.out, name + '.png')
+        if os.path.exists(png) and Image.open(png).size[0] != width:
+            try:
+                refit_png(png, LEGACY_BOUNDS, width)
+            except Exception as ex:
+                log(f'  could not re-fit {png}: {ex}')
+                os.remove(png)
     jobs = [('sst', do_sst), ('chl', do_chl), ('currents', do_currents),
-            ('depth', lambda o, m: do_depth(o, m, a.rebuild_depth or old.get('bounds') != [w, s, e, n]))]
+            ('depth', lambda o, m: do_depth(o, m, a.rebuild_depth or (old.get('depth') or {}).get('contour_bounds') != [w, s, e, n]))]
     ok = 0
     for name, fn in jobs:
         try:
@@ -404,15 +416,8 @@ def main():
             if name in old:  # keep the previous files and say how old they are
                 meta[name] = old[name]
                 meta[name]['stale'] = name != 'depth'
-                ob = old[name].get('bounds') or LEGACY_BOUNDS  # images from before per-layer bounds
-                png = os.path.join(a.out, name + '.png')
-                if ob and list(ob) != [w, s, e, n] and os.path.exists(png):
-                    try:
-                        refit_png(png, ob, WIDTHS[name])
-                        meta[name]['width'] = WIDTHS[name]
-                    except Exception as ex2:
-                        log(f'  could not re-fit {png}: {ex2}')
-                        os.remove(png)
+                if name in WIDTHS:
+                    meta[name]['width'] = WIDTHS[name]
     for name in ('sst', 'chl', 'depth'):
         if name in meta and name not in meta['errors']:
             meta[name]['bounds'] = [w, s, e, n]
