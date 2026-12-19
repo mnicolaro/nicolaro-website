@@ -29,7 +29,7 @@ service cloud.firestore {
           && request.resource.data.sourceDigest.matches('^[a-f0-9]{64}$')
           && request.resource.data.updatedAt == request.time;
       }
-      allow get: if owner();
+      allow read: if owner();
       allow create: if owner() && valid() && request.resource.data.rev == 0
         && request.resource.data.sourceDigest == get(/databases/$(database)/documents/calendarMirrors/jhbA18GAZdY5dkGduOsaXcxWDJq1/snapshots/current).data.digest;
       allow update: if owner() && valid()
