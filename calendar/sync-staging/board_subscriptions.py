@@ -116,3 +116,70 @@ def update(board, request, previous=None, zone_name="America/New_York"):
             result["events"]=prior.get("events",[])
         sources.append(result)
     return {"version":1,"start":start.isoformat(),"end":stop.isoformat(),"state":"Ready","sources":sources}
+
+
+# Read the original board's configured RSS sources and publish text only.
+# URLs and tokens remain on the trusted Mac and are not included in Firestore.
+def news_download(raw):
+    import xml.etree.ElementTree as ET
+    url = raw.strip()
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("HTTPS news feed required")
+    opener = urllib.request.build_opener(HTTPSRedirect())
+    req = urllib.request.Request(url, headers={"Accept":"application/rss+xml, application/atom+xml, text/xml, */*",
+                                               "User-Agent":"BoardCalendarSync/2"})
+    with opener.open(req, timeout=12) as response:
+        body = response.read(2_000_001)
+    if len(body) > 2_000_000:
+        raise ValueError("RSS feed too large")
+    # External entities and DTDs are not needed for RSS or Atom.
+    if b"<!DOCTYPE" in body.upper() or b"<!ENTITY" in body.upper():
+        raise ValueError("Unsupported XML")
+    return news_titles(ET.fromstring(body))
+
+def news_titles(root):
+    def kind(tag):
+        return tag.rsplit("}", 1)[-1]
+    titles = []
+    for item in root.iter():
+        if kind(item.tag) not in ("item", "entry"):
+            continue
+        title = next((ch for ch in item if kind(ch.tag) == "title"), None)
+        if title is None:
+            continue
+        value = " ".join("".join(title.itertext()).split())[:240]
+        if value and value not in titles:
+            titles.append(value)
+        if len(titles) >= 12:
+            break
+    return titles
+
+def news_update(board, request, previous=None):
+    try:
+        prefs = request(board.rsplit("/",1)[0]+"/prefs")
+        if not isinstance(prefs,dict) or not isinstance(prefs.get("newsFeeds"),list):
+            raise ValueError("Missing news preferences")
+    except Exception:
+        if previous:
+            return dict(previous,state="Board news preferences unavailable; last headlines")
+        return {"version":1,"enabled":True,"headlines":[],"state":"Board news preferences unavailable"}
+    enabled = prefs.get("showTicker",True) is not False
+    if not enabled:
+        return {"version":1,"enabled":False,"headlines":[],"state":"Disabled in original board settings"}
+    feeds = [x.strip() for x in prefs["newsFeeds"] if isinstance(x,str) and x.strip()][:8]
+    rows, failed = [], 0
+    for url in feeds:
+        try:
+            for title in news_download(url):
+                if title not in rows:
+                    rows.append(title)
+        except Exception:
+            failed += 1
+    if not rows and failed and previous and previous.get("headlines"):
+        return dict(previous,enabled=True,state="News refresh failed; last headlines")
+    state = ("No RSS feeds configured" if not feeds else
+             "News feeds unavailable" if failed == len(feeds) else
+             "Some news feeds unavailable" if failed else
+             "Ready" if rows else "No headlines")
+    return {"version":1,"enabled":True,"headlines":rows[:60],"state":state}
