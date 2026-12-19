@@ -333,7 +333,7 @@ def do_depth(out, meta, rebuild):
 
 
 # ---------------------------------------------------------------- recent catch / sighting reports (iNaturalist)
-REPORT_DAYS = 30
+REPORT_DAYS = 7
 REPORT_SPECIES = [  # page species id, scientific name
     ('striper', 'Morone saxatilis'), ('blue', 'Pomatomus saltatrix'), ('fluke', 'Paralichthys dentatus'),
     ('seabass', 'Centropristis striata'), ('tog', 'Tautoga onitis'), ('weak', 'Cynoscion regalis'),
