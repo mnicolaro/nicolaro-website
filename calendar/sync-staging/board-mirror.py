@@ -135,7 +135,19 @@ def main():
     group.add_argument("--test",action="store_true",help="Upload synthetic data only if cloud snapshot is empty")
     group.add_argument("--once",action="store_true",help="Publish one real board snapshot")
     group.add_argument("--watch",action="store_true",help="Check board every 60 seconds while Terminal is open")
+    parser.add_argument("--subscriptions",action="store_true",help="Also mirror linked HTTPS iCalendar events; requires board_subscriptions.py and iCalendar packages")
     a=parser.parse_args()
+    subscription_module = None
+    if a.subscriptions:
+        if a.check or a.test: parser.error("--subscriptions requires --watch or --once")
+        try:
+            import importlib
+            subscription_module = importlib.import_module("board_subscriptions")
+            subscription_module.require_dependencies()
+        except ImportError:
+            raise ValueError("Subscription dependencies missing. Install icalendar and recurring-ical-events in the same environment.")
+    subscriptions = None
+    next_refresh = 0
     if a.check:
         data=validate(request(BOARD,max_bytes=MAX_BYTES))
         print("Board connected: "+counts(data)); return
@@ -144,9 +156,26 @@ def main():
     auth=Auth()
     if a.test:
         publish(auth,synthetic(),test=True); return
+    if subscription_module:
+        existing = current(auth.token())
+        if existing:
+            previous = json.loads(existing["fields"]["payload"]["stringValue"])
+            subscriptions = previous.get("externalSubscriptions")
     while True:
         try:
             backup=validate(request(BOARD,max_bytes=MAX_BYTES))
+            if subscription_module:
+                if time.monotonic() >= next_refresh:
+                    subscriptions = subscription_module.update(BOARD,request,subscriptions)
+                    next_refresh = time.monotonic() + subscription_module.REFRESH_SECONDS
+                    print("Checked subscription feeds: "+str(len(subscriptions["sources"])),flush=True)
+                backup["externalSubscriptions"] = subscriptions
+                try:
+                    canonical(backup)
+                except ValueError:
+                    # The editable cloud workspace is unaffected. Preserve the previous
+                    # mirror rather than silently losing calendar entries.
+                    raise ValueError("Combined snapshot exceeds the safe size limit; previous mirror retained.")
             publish(auth,backup)
         except (ValueError,RuntimeError,urllib.error.URLError,KeyError) as e:
             # Never print response bodies, credentials, or personal calendar entries.
@@ -162,3 +191,4 @@ if __name__ == "__main__":
         print("\nStopped. Board unchanged.")
     except (ValueError,RuntimeError,urllib.error.URLError,KeyError) as e:
         sys.exit("Unable to start: " + str(e))
+
