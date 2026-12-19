@@ -1,6 +1,6 @@
 # Fishing layers for the Marine & Fishing Wall (www.nicolaro.com/weather/marine/)
 # Every 6 hours: sea surface temperature + temperature breaks (NASA JPL MUR), chlorophyll (Sentinel-3 OLCI,
-# NOAA-20 VIIRS fallback), surface currents (NOAA CoastWatch altimetry) and depth contours (ETOPO, built once),
+# NOAA-20 VIIRS fallback), surface currents (NOAA CoastWatch altimetry), depth contours (ETOPO, built once) and recent species reports (iNaturalist),
 # all from NOAA CoastWatch ERDDAP, published on the `data-marine` branch (replaced each run). Free public data; no keys.
 #   https://raw.githubusercontent.com/<owner>/<repo>/data-marine/fishing.json
 name: Marine fishing layers
@@ -46,7 +46,7 @@ jobs:
         run: |
           mkdir -p pub
           if git fetch --depth 1 origin data-marine 2>/dev/null; then
-            for f in fishing.json sst.png chl.png depth.png isotherms.geojson depth-contours.geojson currents.json; do
+            for f in fishing.json sst.png chl.png depth.png isotherms.geojson depth-contours.geojson currents.json reports.json; do
               git show FETCH_HEAD:$f > pub/$f 2>/dev/null || rm -f pub/$f
             done
           else
