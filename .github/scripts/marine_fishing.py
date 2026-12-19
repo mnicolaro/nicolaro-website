@@ -332,6 +332,61 @@ def do_depth(out, meta, rebuild):
     write_json(contour_features(fm, la, lo, DEPTH_LEVELS_FM, lambda v: f'{v} fm', 0.004, 0.05), contours)
 
 
+# ---------------------------------------------------------------- recent catch / sighting reports (iNaturalist)
+REPORT_DAYS = 30
+REPORT_SPECIES = [  # page species id, scientific name
+    ('striper', 'Morone saxatilis'), ('blue', 'Pomatomus saltatrix'), ('fluke', 'Paralichthys dentatus'),
+    ('seabass', 'Centropristis striata'), ('tog', 'Tautoga onitis'), ('weak', 'Cynoscion regalis'),
+    ('albie', 'Euthynnus alletteratus'), ('bluefin', 'Thunnus thynnus'), ('yft', 'Thunnus albacares'),
+    ('mahi', 'Coryphaena hippurus'), ('mako', 'Isurus oxyrinchus'), ('sword', 'Xiphias gladius'),
+    ('cod', 'Gadus morhua'), ('squid', 'Doryteuthis pealeii'), ('kingmack', 'Scomberomorus cavalla'),
+    ('redfish', 'Sciaenops ocellatus')]
+
+
+def do_reports(out, meta):
+    """Research-grade (community-confirmed species ID) iNaturalist observations of the wall's species in the
+    last REPORT_DAYS days, inside the data bounds. Many are angler catches; some are divers or beach finds."""
+    log('Reports (iNaturalist)')
+    w, s, e, n = BOUNDS
+    d1 = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=REPORT_DAYS)).strftime('%Y-%m-%d')
+    items, failed = [], []
+    for sp, name in REPORT_SPECIES:
+        q = urllib.parse.urlencode({'taxon_name': name, 'quality_grade': 'research', 'captive': 'false',
+                                    'd1': d1, 'swlat': s, 'swlng': w, 'nelat': n, 'nelng': e,
+                                    'per_page': 200, 'order_by': 'observed_on', 'order': 'desc'})
+        try:
+            res = json.loads(get('https://api.inaturalist.org/v1/observations?' + q, timeout=60))['results']
+        except Exception as ex:
+            log(f'  {name}: {ex}')
+            failed.append(name)
+            continue
+        for o in res:
+            loc = (o.get('location') or '').split(',')
+            if len(loc) != 2:
+                continue
+            ph = (o.get('photos') or [{}])[0]
+            item = {'sp': sp, 'lat': round(float(loc[0]), 4), 'lng': round(float(loc[1]), 4),
+                    'date': o.get('observed_on'), 'time': o.get('time_observed_at'),
+                    'place': o.get('place_guess') or '', 'user': (o.get('user') or {}).get('login', ''),
+                    'url': o.get('uri') or f"https://www.inaturalist.org/observations/{o['id']}",
+                    'approx': bool(o.get('obscured')) or (o.get('positional_accuracy') or 0) > 1000}
+            if ph.get('url') and ph.get('license_code'):  # only openly licensed photos are shown
+                item['photo'] = ph['url'].replace('/square.', '/small.')
+                item['photo_attr'] = ph.get('attribution', '')
+            items.append(item)
+        log(f'  {name}: {len(res)}')
+        time.sleep(1.5)  # stay well under iNaturalist's rate limit
+    if len(failed) == len(REPORT_SPECIES):
+        raise RuntimeError('iNaturalist unavailable')
+    items.sort(key=lambda x: (x['date'] or '', x['time'] or ''), reverse=True)
+    write_json({'days': REPORT_DAYS, 'items': items}, os.path.join(out, 'reports.json'))
+    meta['reports'] = {'count': len(items), 'days': REPORT_DAYS, 'since': d1,
+                       'source': 'iNaturalist research-grade observations (species ID confirmed by the community)',
+                       'link': 'https://www.inaturalist.org/'}
+    if failed:
+        meta['errors']['reports'] = 'Missing: ' + ', '.join(failed)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', required=True)
@@ -351,7 +406,7 @@ def main():
             'corners': [[w, n], [e, n], [e, s], [w, s]],
             'errors': {}}
     jobs = [('sst', do_sst), ('chl', do_chl), ('currents', do_currents),
-            ('depth', lambda o, m: do_depth(o, m, a.rebuild_depth))]
+            ('depth', lambda o, m: do_depth(o, m, a.rebuild_depth)), ('reports', do_reports)]
     ok = 0
     for name, fn in jobs:
         try:
