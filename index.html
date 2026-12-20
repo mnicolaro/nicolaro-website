@@ -125,6 +125,14 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
 .scene-name-dialog input{width:100%;font:inherit;padding:11px;border:2px solid #9b6c38;border-radius:7px;background:#fffaf0;color:#302019}
 .scene-name-dialog .scene-dialog-actions{display:flex;gap:12px;justify-content:flex-end;margin-top:21px;flex-wrap:wrap}
 .scene-name-dialog button{cursor:pointer}
+.cast-link{display:inline-block;margin:0 0 14px;padding:8px 12px;background:#ffe2a7;color:#481e0e;border-radius:4px;font:bold 1rem Georgia,serif}
+#cast-posters{padding:clamp(10px,2vw,26px);scroll-margin-top:24px}
+#cast-posters h2{font-size:clamp(1.35rem,4vw,2.4rem)}
+#cast-posters .wanted-gallery{grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(12px,2vw,24px)}
+#cast-posters .wanted-caption{font-size:1.05rem;margin:0 0 18px}
+#cast-posters a:focus-visible{outline:3px solid white;outline-offset:3px}
+#cast-posters .cast-link{margin:20px 0 0}
+@media(max-width:640px){#cast-posters .wanted-gallery{grid-template-columns: minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -162,6 +170,7 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
 <div class="bulletin-wanted-layout">
 <aside class="wanted-sidebar wanted-sidebar--left" aria-label="Wanted posters — fictional Christmas movie characters">
 <h2>★ Wanted ★</h2>
+<a class="cast-link" href="#cast-posters">36 more posters ↓</a>
 <div class="wanted-gallery">
 <a class="wanted-tile wanted-new" href="wanted-posters/Wanted-Posters-All-Five/lucky-lucia.webp" target="_blank" rel="noopener" aria-label="View Lucky Lucia, a fictional Christmas movie character, wanted poster">
 <img class="wanted-poster" src="wanted-posters/Wanted-Posters-All-Five/lucky-lucia.webp" alt="Lucky Lucia — fictional 310 Doyle Gang Christmas movie wanted poster" onerror="this.hidden=true;this.nextElementSibling.hidden=false">
@@ -264,6 +273,7 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
 </section>
 <aside class="wanted-sidebar wanted-sidebar--right" aria-labelledby="wanted-sidebar-title">
 <h2 id="wanted-sidebar-title">★ Wanted ★</h2>
+<a class="cast-link" href="#cast-posters">36 more posters ↓</a>
 <div class="wanted-gallery">
 <a class="wanted-tile" href="wanted-posters/calamity-connie.webp" target="_blank" rel="noopener" aria-label="View Calamity Connie wanted poster">
 <img class="wanted-poster" src="wanted-posters/calamity-connie.webp" alt="Wanted: Calamity Connie, for bank robbery and heart breaking!" onerror="this.hidden=true;this.nextElementSibling.hidden=false">
@@ -282,6 +292,49 @@ footer{text-align:center;padding:30px 20px;background:#173c42;color:#fff2d7}foot
 </aside>
 </div>
 
+<section class="wanted-sidebar" id="cast-posters" aria-labelledby="cast-title">
+<h2 id="cast-title">★ Wanted ★</h2>
+<p class="wanted-caption">36 more posters from the 310 Doyle Gang Christmas Western. Select a poster to see it full size.</p>
+<div class="wanted-gallery">
+<a class="wanted-tile wanted-new" href="wanted/cast/Air-Traffic-Anthony-Jr.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Air-Traffic-Anthony-Jr.webp" alt="Air Traffic Anthony Jr — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Angelica-the-Alibi.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Angelica-the-Alibi.webp" alt="Angelica the Alibi — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Anthony-Sr-Two-Names.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Anthony-Sr-Two-Names.webp" alt="Anthony Sr Two Names — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Arlo-the-Avalanche.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Arlo-the-Avalanche.webp" alt="Arlo the Avalanche — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Baby-Aiden-the-Silent.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Baby-Aiden-the-Silent.webp" alt="Baby Aiden the Silent — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Baby-Frank-the-Tank.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Baby-Frank-the-Tank.webp" alt="Baby Frank the Tank — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Baby-Summer-Bandit.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Baby-Summer-Bandit.webp" alt="Baby Summer Bandit — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Black-Hat-Ben.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Black-Hat-Ben.webp" alt="Black Hat Ben — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Corinne-the-Collector.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Corinne-the-Collector.webp" alt="Corinne the Collector — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Courtney-Colts.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Courtney-Colts.webp" alt="Courtney Colts — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Frank-Sr-the-Fixer.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Frank-Sr-the-Fixer.webp" alt="Frank Sr the Fixer — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Garlic-Gabby.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Garlic-Gabby.webp" alt="Garlic Gabby — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/George-and-Wanda.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/George-and-Wanda.webp" alt="George and Wanda — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Godmother-Cuzzola.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Godmother-Cuzzola.webp" alt="Godmother Cuzzola — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Goggle-Eye-Jonathan.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Goggle-Eye-Jonathan.webp" alt="Goggle Eye Jonathan — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Jeremy-the-Shadow.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Jeremy-the-Shadow.webp" alt="Jeremy the Shadow — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/June-in-December.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/June-in-December.webp" alt="June in December — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Kellie-and-Paul.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Kellie-and-Paul.webp" alt="Kellie and Paul — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Krysta-Whiskers.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Krysta-Whiskers.webp" alt="Krysta Whiskers — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Lisa-Lasso.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Lisa-Lasso.webp" alt="Lisa Lasso — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Little-Michael-Big-Hat.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Little-Michael-Big-Hat.webp" alt="Little Michael Big Hat — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Liz-the-Blur.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Liz-the-Blur.webp" alt="Liz the Blur — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Mae-Be-Trouble.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Mae-Be-Trouble.webp" alt="Mae Be Trouble — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Margoe-the-Magnificent.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Margoe-the-Magnificent.webp" alt="Margoe the Magnificent — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Mason-Undercover.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Mason-Undercover.webp" alt="Mason Undercover — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Not-So-Saint-Nicholas.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Not-So-Saint-Nicholas.webp" alt="Not So Saint Nicholas — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Rose-the-Red.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Rose-the-Red.webp" alt="Rose the Red — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Spencer-the-Spender.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Spencer-the-Spender.webp" alt="Spencer the Spender — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/The-Candy-Cane-Kid.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/The-Candy-Cane-Kid.webp" alt="The Candy Cane Kid — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/The-Outlaw.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/The-Outlaw.webp" alt="The Outlaw — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Uncle-Michael-No-Deal.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Uncle-Michael-No-Deal.webp" alt="Uncle Michael No Deal — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Veronica-and-Shelby.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Veronica-and-Shelby.webp" alt="Veronica and Shelby — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Vincent-Van-Snooze.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Vincent-Van-Snooze.webp" alt="Vincent Van Snooze — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Wide-Brim-Frank.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Wide-Brim-Frank.webp" alt="Wide Brim Frank — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Will-the-Wild-Card.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Will-the-Wild-Card.webp" alt="Will the Wild Card — fictional movie wanted poster"></a>
+<a class="wanted-tile wanted-new" href="wanted/cast/Willow-the-Whisperer.webp" target="_blank" rel="noopener"><img class="wanted-poster" width="750" height="1000" loading="lazy" decoding="async" src="wanted/cast/Willow-the-Whisperer.webp" alt="Willow the Whisperer — fictional movie wanted poster"></a>
+</div>
+<a class="cast-link" href="#cast-posters">Back to the first poster ↑</a>
+</section>
 </main>
 <footer>🎄 The 310 Doyle Gang Family Christmas · 2026 🎄<br><small>Made for the family with love, laughter, and a little cowboy chaos.</small></footer>
 
