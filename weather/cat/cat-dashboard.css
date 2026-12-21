@@ -79,6 +79,7 @@ body.cat.cat-light{
 .k-maptools>*{pointer-events:auto}
 #cat .k-maptools button{background:rgba(13,22,32,.88);border-color:#2a3a4a;color:#e7edf3}
 #cat .k-maptools button.on{background:var(--k-accent);color:#04121f}
+#cat .k-maptools button:disabled{opacity:.42;cursor:not-allowed;background:rgba(13,22,32,.88);color:#a0aab5;}
 .k-maptools .sp{flex:1}
 .k-legend{position:absolute;left:.6em;bottom:.6em;z-index:2;background:rgba(10,16,24,.86);color:#e7edf3;border:1px solid #2a3a4a;border-radius:.55em;
   padding:.4em .7em;font-size:.8em;display:flex;flex-direction:column;gap:.3em;max-width:min(36em,calc(100% - 1.2em))}

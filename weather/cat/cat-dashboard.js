@@ -1950,7 +1950,9 @@ function build(){
         <span class="sp"></span>
         <button id="kAllEv" class="on" hidden>${ICON.back}<span>All events</span></button>
         <button id="kZoomEv" hidden>${ICON.zoom}<span>Zoom to event</span></button>
-        <button id="kRoadsBtn" aria-expanded="false" title="Road closures (separate layer)">${ICON.road}<span>Roads</span></button>
+        <button id="kRoadsToggle" aria-pressed="false" title="Show or hide road closures">${ICON.road}<span>Roads</span></button>
+        <button id="kRoadsBtn" aria-expanded="false" aria-label="Road closure settings" title="Road closure settings and exports">${ICON.gear}</button>
+        <button id="kPowerToggle" aria-pressed="false" title="Show or hide power outages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 10-12h-8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Power Outages</span></button>
         <button id="kLayersBtn" aria-expanded="false">${ICON.layers}<span>Layers</span></button>
       </div>
       <div class="k-roadsbar" id="kRoadsBar" hidden role="status">${ICON.road}<span>Road closures only · weather layers hidden</span><button id="kRoadsAll">Show all layers</button></div>
@@ -2018,6 +2020,15 @@ function wire(){
   $('#kZoomEv').addEventListener('click', () => zoomToEvent(selId));
   $('#kAllEv').addEventListener('click', closeDetail);
   $('#kLayersBtn').addEventListener('click', () => { layersOpen = !layersOpen; if (layersOpen && roadsOpen){ roadsOpen = false; renderRoadsPanel(); } renderLayers(); });
+  $('#kRoadsToggle').addEventListener('click', () => {
+    const on = !roadsShown(); C.layers.roads = on; if (!on) C.roadsOnly = false;
+    saveC(); applyLayers(); renderRoads(); renderLegend(); keyFromView(); if (layersOpen) renderLayers();
+  });
+  $('#kPowerToggle').addEventListener('click', () => {
+    const on = !C.layers.outage || C.roadsOnly;
+    if (on && C.roadsOnly) { C.roadsOnly = false; C.layers.roads = true; }
+    C.layers.outage = on; saveC(); applyLayers(); renderRoads(); renderLegend(); keyFromView(); if (layersOpen) renderLayers();
+  });
   $('#kRoadsBtn').addEventListener('click', () => { roadsOpen = !roadsOpen; if (roadsOpen && layersOpen){ layersOpen = false; renderLayers(); } renderRoadsPanel(); });
   $('#kRoadsAll').addEventListener('click', () => setRoadsOnly(false));
   $$('#cat [data-area]').forEach(b => b.addEventListener('click', () => fitArea(b.dataset.area)));
@@ -2217,6 +2228,7 @@ function srcStatus(key, mins, dataMins){
   return 'Current';
 }
 function renderHeader(){
+  renderQuickLayers();
   let ok = 0, bad = 0, n = 0, last = 0;
   for (const [k, , , m, dm] of SOURCES){
     const st = srcStatus(k, m, dm); if (st === 'Pending') continue;
@@ -2498,7 +2510,24 @@ const CAT_LAYERS = {
   shake:['cat-shake-fill', 'cat-shake-line'], density:['cat-density'], outage:['cat-outage'], roads:['cat-road-case', 'cat-road-line', 'cat-road-pline', 'cat-road-pt']
 };
 const ROADS_ONLY_KEEP = new Set(['statenames', 'states', 'counties']);   // context layers that stay in the closures-only view
+function renderQuickLayers(){
+  const road = $('#kRoadsToggle'), power = $('#kPowerToggle');
+  const R = roadSrc(), P = P2.power;
+  const roadOK = !!(R && (C.demo || (R.generated && Date.now()-R.generated<=45*60000)));
+  const powerOK = !!(!C.demo && P && P.generated && Date.now()-P.generated<=45*60000);
+  if (road) {
+    const on = roadOK && roadsShown();
+    road.disabled = !roadOK; road.classList.toggle('on', on); road.setAttribute('aria-pressed', String(on));
+    road.title = roadOK ? 'Show or hide road closures' : 'Road closure data unavailable or delayed. Open road settings for feed details.';
+  }
+  if (power) {
+    const on = powerOK && !!(C.layers.outage && !C.roadsOnly);
+    power.disabled = !powerOK; power.classList.toggle('on', on); power.setAttribute('aria-pressed', String(on));
+    power.title = (powerOK ? 'Show or hide power outages · ' : 'Power outage data unavailable · ') + outageNote();
+  }
+}
 function applyLayers(){
+  renderQuickLayers();
   const m = W.map; if (!m || !layersAdded) return;
   const vis = (id, on) => m.getLayer(id) && m.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
   const RO = !!C.roadsOnly;
@@ -2528,6 +2557,7 @@ function showRadar(){
 const repGlyph = {tornado:'T', hail:'H', wind:'W', flood:'F', snow:'S', ice:'I', freeze:'C', wildfire:'X', hurricane:'U', lightning:'L', heat:'E'};
 const repCat = p => p === 'snow' || p === 'ice' || p === 'freeze' ? 'winter' : p === 'tornado' || p === 'hail' || p === 'flood' ? p : 'wind';
 function renderRoads(){
+  renderQuickLayers();
   const m = W.map; if (!m || !layersAdded || !m.getSource('cat-roads')) return;
   const out = [];
   if (roadsShown()) for (const f of roadList()){
@@ -2758,7 +2788,7 @@ function roadStateRows(){
 }
 function renderRoadsPanel(){
   const P = $('#kRoads'); if (!P) return;
-  P.hidden = !roadsOpen; $('#kRoadsBtn').setAttribute('aria-expanded', String(roadsOpen)); $('#kRoadsBtn').classList.toggle('on', roadsOpen || roadsShown());
+  P.hidden = !roadsOpen; $('#kRoadsBtn').setAttribute('aria-expanded', String(roadsOpen)); $('#kRoadsBtn').classList.toggle('on', roadsOpen);
   if (!roadsOpen) return;
   const R = roadSrc(), all = R ? R.feats : [], list = roadList(), inView = roadsInView(list);
   const by = k => all.filter(f => f.properties.cause === k).length;
@@ -4637,7 +4667,7 @@ async function refreshAll(quiet){
   if (!quiet || stale(P2.evac && P2.evac.time, 5) || (W.SRC.evac && W.SRC.evac.ok === false && stale(W.SRC.evac.lastAttempt, 5))) jobs.push(loadEvac().then(rebuild));
   if (!quiet || stale(P2.mesh && P2.mesh.time, 10) || (W.SRC.mesh && W.SRC.mesh.ok === false && stale(W.SRC.mesh.lastAttempt, 10))) jobs.push(loadMesh().then(rebuild));
   if (!quiet || stale(P2.roads && P2.roads.time, 5) || (W.SRC.roads && W.SRC.roads.ok === false && stale(W.SRC.roads.lastAttempt, 5))) jobs.push(loadRoads().then(() => { renderRoads(); keyFromView(); }));
-  if (!quiet || stale(P2.power && P2.power.time, 5) || (W.SRC.power && W.SRC.power.ok === false && stale(W.SRC.power.lastAttempt, 5))) jobs.push(loadPower().then(() => { setCountySource(); if (detailOpen) renderDetail(); if (layersOpen) renderLayers(); renderLegend(); keyFromView(); }));
+  if (!quiet || stale(P2.power && P2.power.time, 5) || (W.SRC.power && W.SRC.power.ok === false && stale(W.SRC.power.lastAttempt, 5))) jobs.push(loadPower().then(() => { setCountySource(); renderQuickLayers(); if (detailOpen) renderDetail(); if (layersOpen) renderLayers(); renderLegend(); keyFromView(); }));
   if (!C.demo && !quiet) jobs.push(loadNoaaImagery().then(() => { if (detailOpen) renderDetail(); }));   // 3.3.3: decides the imagery button's label
   if (!quiet || !W.spcTime[3] || Date.now() - W.spcTime[3] > 60*60000) jobs.push(W.loadSpc(3));   // day 3 is used by the daily briefing
   if (quiet || refreshing) return;
