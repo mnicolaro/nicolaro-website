@@ -2353,10 +2353,10 @@ function addLayers(){
       'circle-opacity':.8, 'circle-stroke-color':'#fff', 'circle-stroke-width':1.5*S}});
   m.addLayer({id:'cat-rep-dot', type:'circle', source:'cat-rep', layout:{visibility:'none', 'circle-sort-key':['get','hl']},
     paint:{'circle-radius':['case', ['==', ['get','hl'], 1], 7.5*S, ['==', ['get','dmg'], 1], 5.6*S, 4.2*S],
-      'circle-color':['case', ['==', ['get','hl'], 1], '#9fd8ff', '#4fb3ff'],
+      'circle-color':['case', ['==', ['get','dmg'], 1], ['case', ['==', ['get','hl'], 1], REPORT_BLUE.damageSelected, REPORT_BLUE.damage], ['case', ['==', ['get','hl'], 1], REPORT_BLUE.generalSelected, REPORT_BLUE.general]],
       'circle-stroke-color':['case', ['==', ['get','dmg'], 1], '#ffffff', '#0d1620'], 'circle-stroke-width':['case', ['==', ['get','dmg'], 1], 2*S, 1*S]}});
   m.addLayer({id:'cat-rep-glyph', type:'symbol', source:'cat-rep', minzoom:6, layout:{visibility:'none', 'text-field':['get','g'], 'text-font':['Noto Sans Bold'],
-    'text-size':8.5*S, 'text-allow-overlap':true, 'text-ignore-placement':true}, paint:{'text-color':'#04121f'}});
+    'text-size':8.5*S, 'text-allow-overlap':true, 'text-ignore-placement':true}, paint:{'text-color':['case', ['all', ['==', ['get','dmg'], 1], ['!=', ['get','hl'], 1]], '#ffffff', '#04121f']}});
   m.addLayer({id:'cat-trop-pt', type:'circle', source:'cat-trop', filter:['==', ['get','k'], 'pt'], layout:{visibility:'none'},
     paint:{'circle-radius':['case', ['==', ['get','cur'], 1], 8*S, 4.5*S], 'circle-color':['get','color'], 'circle-stroke-color':'#0d1620', 'circle-stroke-width':1.2*S}});
   m.addLayer({id:'cat-trop-lbl', type:'symbol', source:'cat-trop', filter:['all', ['==', ['get','k'], 'pt'], ['==', ['get','cur'], 1]], layout:{visibility:'none',
@@ -2554,6 +2554,7 @@ function showRadar(){
   for (const f of L.frames) if (f.id && m.getLayer(f.id)) m.setPaintProperty(f.id, 'raster-opacity', 0);
   if (CAT.active && C.layers.radar && !C.roadsOnly){ const i = W.nowIndex(L), f = L.frames[i]; if (f && m.getLayer(f.id)) m.setPaintProperty(f.id, 'raster-opacity', .55); }
 }
+const REPORT_BLUE = {general:'#8bd8ff', generalSelected:'#c0ebff', damage:'#4169e1', damageSelected:'#7896ff'};
 const repGlyph = {tornado:'T', hail:'H', wind:'W', flood:'F', snow:'S', ice:'I', freeze:'C', wildfire:'X', hurricane:'U', lightning:'L', heat:'E'};
 const repCat = p => p === 'snow' || p === 'ice' || p === 'freeze' ? 'winter' : p === 'tornado' || p === 'hail' || p === 'flood' ? p : 'wind';
 function renderRoads(){
@@ -2710,7 +2711,7 @@ function renderLegend(){
     row(O.obs && on('surveys') && item('<span class="lg-ln"></span>', 'Surveyed / observed'), O.warn && on('warnings') && item('<span class="lg-ln dot"></span>', 'Warning area'),
       O.watch && on('warnings') && item('<span class="lg-ln dash" style="border-color:#f9c74f"></span>', 'Watch'),
       O.fcst && on('forecast') && item('<span class="lg-ln dash" style="border-color:#f8961e"></span>', 'Forecast risk')),
-    row(O.rep && item('<span class="lg-dot" style="border-color:#0d1620"></span>', 'Storm report'), O.repDmg && item('<span class="lg-dot"></span>', 'Describes damage'),
+    row(O.rep && item('<span class="lg-dot" style="background:' + REPORT_BLUE.general + ';border-color:#0d1620"></span>', 'Storm report — no damage described'), O.repDmg && item('<span class="lg-dot" style="background:' + REPORT_BLUE.damage + '"></span>', 'Storm report — describes damage'),
       O.quake && on('quakes') && item('<span class="lg-dot" style="background:transparent;border-color:#e7edf3"></span>', 'Earthquake')),
     ((on('mesh') && O.mesh) || (on('hailswath') && O.hailEst)) ? `<div class="row">${ramp(HAIL_RAMP.map(x => x[1]), ['¾', '1', '1½', '2', '2½', '3+'])}<span class="it"><span>Hail size, in (${hailSrc})</span></span></div>` : '',
     row(on('tropical') && O.wind && item(sw(WIND50) + sw(WIND64), 'Hurricane wind 58+ · 74+ mph'), on('tropical') && O.cone && item('<span class="lg-ln dash" style="border-color:#e9eef3"></span>', 'Forecast cone')),
@@ -4190,8 +4191,8 @@ function pdfMapLayers(e){
     if (gs.length) L.push({geoms:gs, fill:EVAC_COLOR[st], alpha:.22, stroke:EVAC_COLOR[st], width:1.4, dash:st === 'order' ? null : [3, 2]});
   }
   L.push({geoms:e.surveys.map(m => m.geom), stroke:'#5c3d1e', width:1.6});
-  if (e.reports.length) L.push({points:e.reports.filter(m => !m.damage).map(m => [m.lon, m.lat]), color:'#4fb3ff', r:2.2});
-  if (e.damageReports.length) L.push({points:e.damageReports.map(m => [m.lon, m.lat]), color:'#1c4ed8', stroke:'#ffffff', r:2.8});
+  if (e.reports.length) L.push({points:e.reports.filter(m => !m.damage).map(m => [m.lon, m.lat]), color:REPORT_BLUE.general, stroke:'#0d1620', r:2.2});
+  if (e.damageReports.length) L.push({points:e.damageReports.map(m => [m.lon, m.lat]), color:REPORT_BLUE.damage, stroke:'#ffffff', r:2.8});
   if (e.quake) L.push({points:[[e.quake.lon, e.quake.lat]], color:'#c92a2a', r:4});
   return L;
 }
@@ -4209,7 +4210,7 @@ function eventPdf(e){
   const b = e.bbox, padX = Math.max(.35, (b[2] - b[0])*.25), padY = Math.max(.25, (b[3] - b[1])*.25);
   P.h2('Event map');
   P.map([b[0] - padX, b[1] - padY, b[2] + padX, b[3] + padY], pdfMapLayers(e), {height:290,
-    caption:'Shaded yellow: counties of concern. Red dotted: official warning areas (not impact). Colored fills: estimated or surveyed footprints. Dashed: forecast areas. Dots: public storm reports (dark = describes damage). Boundaries: U.S. Census.'});
+    caption:'Shaded yellow: counties of concern. Red dotted: official warning areas (not impact). Colored fills: estimated or surveyed footprints. Dashed: forecast areas. Light blue dots: storm reports with no damage described. Royal blue dots: reports describing damage. Boundaries: U.S. Census.'});
   P.h2('Priority classification');
   P.table([{h:'Factor', w:.3}, {h:'Weight', w:.12, right:true}, {h:'Score', w:.12, right:true}, {h:'Basis', w:.46}],
     [['sev', 'Physical severity'], ['pop', 'Population & density'], ['ext', 'Geographic extent'], ['dmg', 'Damage evidence'], ['esc', 'Escalation potential']]
@@ -4449,7 +4450,7 @@ function briefingPdf(B,image){
   if (B.event){
     const e = B.event, b = e.bbox, px = Math.max(.35, (b[2] - b[0])*.25), py = Math.max(.25, (b[3] - b[1])*.25);
     P.map([b[0] - px, b[1] - py, b[2] + px, b[3] + py], pdfMapLayers(e), {height:270,
-      caption:'Yellow: counties of concern. Red dotted: warning areas (not impact). Fills: estimated or surveyed footprints. Rose/yellow outlines: evacuation zones. Dots: storm reports.'});
+      caption:'Yellow: counties of concern. Red dotted: warning areas (not impact). Fills: estimated or surveyed footprints. Rose/yellow outlines: evacuation zones. Light blue dots: storm reports with no damage described. Royal blue dots: reports describing damage.'});
   } else {
     if (!image) throw Error('Lower 48 map capture required.');
     P.jpeg(image,{caption:'Lower 48 CAT Assessment Wall · Natural Earth · Mapzen / AWS · OpenFreeMap · OpenMapTiles · OpenStreetMap contributors · NOAA / NWS · IEM · USGS'});

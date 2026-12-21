@@ -94,7 +94,7 @@ body.cat.cat-light{
 .lg-ramp.mini span{min-width:.7em;height:.8em;padding:0}
 .lg-sw.hatch{background:repeating-linear-gradient(45deg,#ff6b35 0 .18em,rgba(255,107,53,.18) .18em .4em);outline:1px solid #ff6b35}
 #kLayers .lsw{display:inline-flex;gap:.15em;align-items:center;vertical-align:middle;margin-left:.3em}
-.lg-dot{width:.85em;height:.85em;border-radius:50%;background:#4fb3ff;border:2px solid #fff;flex:none}
+.lg-dot{width:.85em;height:.85em;border-radius:50%;background:#4169e1;border:2px solid #fff;flex:none}
 .lg-sw{width:1.4em;height:.85em;border-radius:.15em;flex:none}
 .lg-ln{width:1.6em;height:0;border-top:2px solid #e7edf3;flex:none}
 .lg-ln.dash{border-top-style:dashed}.lg-ln.dot{border-top-style:dotted;border-top-width:3px}
