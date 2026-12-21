@@ -44,6 +44,22 @@ jobs:
       - name: Collect outages
         run: python .github/scripts/power_outages.py --out pub/power-outages.json --territory pub/utility-counties.json --samples pub
 
+      - name: Validate snapshot before publishing
+        run: |
+          python - <<'PY'
+          import json
+          from datetime import datetime, timezone
+          with open('pub/power-outages.json') as f:
+              data = json.load(f)
+          generated = datetime.fromisoformat(data['generated'].replace('Z', '+00:00'))
+          age = (datetime.now(timezone.utc) - generated).total_seconds()
+          if not -300 <= age <= 2700:
+              raise SystemExit(f'Snapshot is not current: {age/60:.1f} minutes old')
+          if data.get('product') != 'power-outages' or not data.get('coverage'):
+              raise SystemExit('Missing outage coverage')
+          print(f"Outage snapshot: {len(data['counties'])} counties reporting outages; age {age/60:.1f} minutes")
+          PY
+
       - name: Publish to the data-power branch
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

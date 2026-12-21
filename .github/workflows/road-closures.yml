@@ -55,6 +55,22 @@ jobs:
           PA_RCRS_PASS: ${{ secrets.PA_RCRS_PASS }}
         run: python .github/scripts/road_closures.py --out pub/road-closures.geojson --previous prev.geojson --samples pub
 
+      - name: Validate snapshot before publishing
+        run: |
+          python - <<'PY'
+          import json
+          from datetime import datetime, timezone
+          with open('pub/road-closures.geojson') as f:
+              data = json.load(f)
+          generated = datetime.fromisoformat(data['generated'].replace('Z', '+00:00'))
+          age = (datetime.now(timezone.utc) - generated).total_seconds()
+          if not -300 <= age <= 2700:
+              raise SystemExit(f'Snapshot is not current: {age/60:.1f} minutes old')
+          if data.get('product') != 'road-closures' or not any(s.get('ok') is True for s in data.get('states', {}).values()):
+              raise SystemExit('No live state road feed succeeded; preserve previous snapshot')
+          print(f"Road snapshot: {len(data['features'])} closures; age {age/60:.1f} minutes")
+          PY
+
       - name: Publish to the data-roads branch
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

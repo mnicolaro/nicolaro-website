@@ -424,7 +424,7 @@ function loadRoads(){
 const roadSrc = () => C.demo ? DEMO_P2.roads : P2.roads;
 const roadsShown = () => !!(C.layers.roads || C.roadsOnly);
 function roadList(){
-  const R = roadSrc(); if (!R) return [];
+  const R = roadSrc(); if (!R || (!C.demo && (!R.generated || Date.now()-R.generated>45*60000))) return [];
   return R.feats.filter(f => C.roadCauses[f.properties.cause] !== false && (!C.roadFullOnly || f.properties.full));
 }
 function roadsInView(list){
@@ -445,7 +445,8 @@ function loadPower(){
       const j = await r.json();
       if (!j || j.product !== 'power-outages' || !j.coverage || !j.counties) throw new Error('Unexpected response');
       const un = new Map((j.utilities || []).map(u => [String(u.eia), u.name]));
-      if (!Date.parse(j.generated) || Date.now()-Date.parse(j.generated)>45*60000) throw new Error('Stale outage data');
+      P2.powerLast = Date.parse(j.generated) || null;
+      if (!P2.powerLast || Date.now()-P2.powerLast>45*60000) throw new Error('Stale outage data' + (P2.powerLast ? ' · last snapshot ' + when(P2.powerLast) : ''));
       P2.power = {backup:j.source==='Power Out Map', counties:j.counties, coverage:j.coverage, uname:un, generated:Date.parse(j.generated) || null, time:Date.now(),
         nUtil:(j.utilities || []).filter(u => u.active).length};
       W.srcMark('power', true, null, P2.power.generated || Date.now());
@@ -493,7 +494,7 @@ function powerText(e, always){
 const OUT_RAMP = [['<1', '#fde68a'], ['1', '#fbbf24'], ['5', '#f97316'], ['15', '#dc2626'], ['35+', '#7f1d1d']];
 function outageNote(){
   if (C.demo) return 'Not shown in demonstration mode.';
-  const P = P2.power; if (!P) return 'Outage data not loaded yet.';
+  const P = P2.power; if (!P) return P2.powerLast ? 'Outage feed delayed · last snapshot ' + when(P2.powerLast) + ' · no current data.' : W.SRC.power?.ok === false ? 'Outage feed unavailable · no current data.' : 'Outage data not loaded yet.';
   const n = Object.values(P.counties).filter(o => o.out > 0).length;
   return `${n} count${n === 1 ? 'y' : 'ies'} with outages${P.generated ? ', as of ' + when(P.generated) : ''}. Counties not shaded have no reported outages or no utility sharing data.`;
 }
@@ -2674,7 +2675,7 @@ function renderLegend(){
   const roadRow = roadsShown() && (rCauses.length || !O.view) ? row(...(O.view ? rCauses : Object.keys(ROAD_CAUSE).filter(k => C.roadCauses[k] !== false))
       .map(k => item(rIco(k, !rSet.has(k) && rSet.has(k + '-p')), 'Closed: ' + ROAD_CAUSE[k].short.toLowerCase())),
     [...rSet].some(x => /-p$/.test(x)) && item(rIco('weather', true), 'Hollow / dashed: lanes closed')) : '';
-  const rows = RO ? (roadRow || '') + (roadRow ? '' : '<div class="row"><span class="k-note">No road closures in this view</span></div>') : [
+  const rows = RO ? (roadRow || '') + (roadRow ? '' : '<div class="row"><span class="k-note">No current road closures in this view (check Roads feed status)</span></div>') : [
     row(...pri.filter(([k]) => !O.view || O.cls.has(k) || (k === 'mon' && O.cls.has('na'))).map(([k, t]) => item(sw(PCOLOR[k]), t))),
     row(O.obs && on('surveys') && item('<span class="lg-ln"></span>', 'Surveyed / observed'), O.warn && on('warnings') && item('<span class="lg-ln dot"></span>', 'Warning area'),
       O.watch && on('warnings') && item('<span class="lg-ln dash" style="border-color:#f9c74f"></span>', 'Watch'),
@@ -2688,7 +2689,7 @@ function renderLegend(){
       on('shake') && O.shake && item(sw(shakeColor(5)) + sw(shakeColor(6)) + sw(shakeColor(7)), 'Shaking V · VI · VII+')),
     row(on('rain') && item(sw('linear-gradient(90deg,#7fcdff,#1e6eff,#ffd43b,#ff6b6b)'), `Rainfall, last ${C.rainH} h (radar)`),
       on('density') && item(sw('linear-gradient(90deg,#14232f,#3b8bc2,#cde9ff)'), 'People per mi²')),
-    on('outage') ? `<div class="row">${ramp(OUT_RAMP.map(x => x[1]), OUT_RAMP.map(x => x[0]))}<span class="it"><span>Customers without power, % (${P2.power?.backup ? backupCredit : 'ODIN'})</span></span></div>` : '',
+    on('outage') ? `<div class="row">${ramp(OUT_RAMP.map(x => x[1]), OUT_RAMP.map(x => x[0]))}<span class="it"><span>${P2.power ? 'Customers without power, % (' + (P2.power.backup ? backupCredit : 'ODIN') + ')' : esc(outageNote())}</span></span></div>` : '',
     roadRow
   ].join('');
   L.classList.toggle('min', !!C.legendMin);
@@ -2747,7 +2748,7 @@ function roadStateRows(){
   const keys = C.demo ? Object.keys(st) : ROAD_STATES;
   return keys.map(k => {
     const s = st[k] || {};
-    const status = C.demo ? 'Demonstration' : s.ok === true ? (s.kept_previous ? 'Feed down · earlier data' : s.warning && !s.count ? 'No current data' : 'Current')
+    const status = C.demo ? 'Demonstration' : s.ok === true && R && (!R.generated || Date.now()-R.generated>45*60000) ? 'Delayed · earlier data' : s.ok === true ? (s.kept_previous ? 'Feed down · earlier data' : s.warning && !s.count ? 'No current data' : 'Current')
       : s.ok === false ? 'Feed down' : s.needs ? 'Off · ' + s.needs : R ? 'Not collected' : 'Loading';
     const cls = /^Current|^Demonstration/.test(status) ? 'Current' : /^Off|^Not/.test(status) ? 'Pending' : /earlier|No current/.test(status) ? 'Delayed' : 'Unavailable';
     const note = s.warning || s.error || '';
@@ -3241,6 +3242,29 @@ function openArea(){
     When no footprint exists the card shows N/A rather than an estimate.</p>
     ${M.impactBy ? `<table class="k-tbl"><thead><tr><th>Footprint type</th><th class="n">Area mi²</th><th class="n">Events</th></tr></thead><tbody>${Object.entries(M.impactBy).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${fmtMi(v.a)}</td><td class="n">${v.n}</td></tr>`).join('')}</tbody></table>` : ''}`);
 }
+function reportExport(title, items, note){
+  if (!items.length) return;
+  const generated = new Date().toLocaleString();
+  const heading = (m) => [m.r.type, m.r.mag != null ? m.r.mag + ' ' + String(m.r.unit || '').toLowerCase() : ''].filter(Boolean).join(' · ');
+  const detail = (m, e) => [m.r.city, m.r.state, when(m.t1), m.r.source, e?.name].filter(Boolean).join(' · ');
+  const lines = items.map(({m,e}) => [heading(m), detail(m,e), m.r.remark || ''].filter(Boolean).join('\n'));
+  const meta = (C.demo ? 'DEMONSTRATION DATA — not live. ' : '') + note + ' Reports are preliminary public information, not verified insured damage.';
+  const txt = [title, 'Generated: ' + generated, meta, ...lines].join('\n\n');
+  $('#kMBody').insertAdjacentHTML('beforeend', '<div class="k-exp" style="justify-content:flex-end"><button id="kDmgCopy">Copy report</button><button id="kDmgPdf" class="on">Save as PDF</button></div>');
+  $('#kDmgCopy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(txt); infoToast('Damage report copied'); }
+    catch (e) { const ta = document.createElement('textarea'); ta.value = txt; ta.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(ta); ta.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch (e2) {} ta.remove(); infoToast(ok ? 'Damage report copied' : 'Copying is not available here'); }
+  });
+  $('#kDmgPdf').addEventListener('click', () => {
+    try {
+      const P = new window.CATX.Pdf({title, footer:'CAT Assessment Wall · Preliminary public reports · ' + generated});
+      P.h1(title); P.para('Generated: ' + generated); P.para(meta, {size:9});
+      items.forEach(({m,e}) => { P.h2(heading(m)); P.para(detail(m,e), {size:9}); if (m.r.remark) P.para(m.r.remark); });
+      download('damage-reports-' + tagName() + '.pdf', P.output(), 'application/pdf');
+    } catch (err) { infoToast('Could not create PDF: ' + err.message); }
+  });
+}
 function openReports(all){
   const M = CAT._metrics || {};
   if (M.damage == null){ openModal('Damage reports', '<p class="k-empty">The storm report feed is unavailable right now, so damage reports cannot be counted.</p>'); return; }
@@ -3253,6 +3277,7 @@ function openReports(all){
       <a href="#" id="kRepAll">Show all events' damage reports (${M.damage})</a></p>${rows || '<p class="k-empty">No damage reports linked to this event.</p>'}`);
     $('#kRepAll').addEventListener('click', ev => { ev.preventDefault(); openReports(true); });
     wireFly($('#kMBody'), selEv, true);
+    reportExport('Damage reports: ' + selEv.name + ' (' + selEv.damageReports.length + ')', selEv.damageReports.slice().sort((a,b)=>b.t1-a.t1).map(m=>({m,e:selEv})), 'Selected event · ' + periodLabel(C.period) + ' · current filters.');
     return;
   }
   const rows = M.damageList.slice().sort((a, b) => b.m.t1 - a.m.t1).map(({m, e}) => `<div class="k-rep" ${flyAttr(m, e)}><b>${esc(m.r.type)}${m.r.mag != null ? ' · ' + esc(m.r.mag) + ' ' + esc(String(m.r.unit).toLowerCase()) : ''}</b>
@@ -3261,7 +3286,8 @@ function openReports(all){
   openModal(`Damage reports (${M.damageList.length})`, `<p class="k-note">Unique public storm reports whose type or description indicates actual damage (${esc(periodLabel(C.period).toLowerCase())}, current filters).
     Warnings and plain hail or wind measurements are not counted. Reports are preliminary. Tap a report to see it on the map.</p>${rows || '<p class="k-empty">No damage reports in this period.</p>'}`);
   wireFly($('#kMBody'), null, true);
-  $$('#kMBody [data-go]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); closeModal(); select(a.dataset.go, true); }));
+  reportExport('Damage reports (' + M.damageList.length + ')', M.damageList.slice().sort((a,b)=>b.m.t1-a.m.t1), periodLabel(C.period) + ' · current filters.');
+  $('#kMBody [data-go]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); closeModal(); select(a.dataset.go, true); }));
 }
 function openCounty(c){
   const evs = EVENTS.filter(e => e.counties.has(c.fips));
@@ -4611,7 +4637,7 @@ async function refreshAll(quiet){
   if (!quiet || stale(P2.evac && P2.evac.time, 5) || (W.SRC.evac && W.SRC.evac.ok === false && stale(W.SRC.evac.lastAttempt, 5))) jobs.push(loadEvac().then(rebuild));
   if (!quiet || stale(P2.mesh && P2.mesh.time, 10) || (W.SRC.mesh && W.SRC.mesh.ok === false && stale(W.SRC.mesh.lastAttempt, 10))) jobs.push(loadMesh().then(rebuild));
   if (!quiet || stale(P2.roads && P2.roads.time, 5) || (W.SRC.roads && W.SRC.roads.ok === false && stale(W.SRC.roads.lastAttempt, 5))) jobs.push(loadRoads().then(() => { renderRoads(); keyFromView(); }));
-  if (!quiet || stale(P2.power && P2.power.time, 5) || (W.SRC.power && W.SRC.power.ok === false && stale(W.SRC.power.lastAttempt, 5))) jobs.push(loadPower().then(() => { setCountySource(); if (detailOpen) renderDetail(); }));
+  if (!quiet || stale(P2.power && P2.power.time, 5) || (W.SRC.power && W.SRC.power.ok === false && stale(W.SRC.power.lastAttempt, 5))) jobs.push(loadPower().then(() => { setCountySource(); if (detailOpen) renderDetail(); if (layersOpen) renderLayers(); renderLegend(); keyFromView(); }));
   if (!C.demo && !quiet) jobs.push(loadNoaaImagery().then(() => { if (detailOpen) renderDetail(); }));   // 3.3.3: decides the imagery button's label
   if (!quiet || !W.spcTime[3] || Date.now() - W.spcTime[3] > 60*60000) jobs.push(W.loadSpc(3));   // day 3 is used by the daily briefing
   if (quiet || refreshing) return;
