@@ -1945,9 +1945,17 @@ else init();
 <script src="cat/cat-export.js?v=3.4.2"></script>
 <script src="cat/cat-dashboard.js?v=20261222reload1"></script>
 <style>
-body:not(.cat) #bar{flex-wrap:wrap}
+@media (min-width:1101px) and (orientation:landscape){
+  body:not(.cat) #bar{flex-wrap:nowrap;font-size:1vw;gap:.4em;padding:.45em .6em}
+  #bar button{padding:.38em .52em;min-height:max(40px,2.45em)}
+  #bar .modes,#bar .play,#bar .ctl{gap:.3em}
+  #bar .play,#bar .ctl{margin-left:.25em}
+  #bar .track{min-width:10em}
+  #card,#legend{bottom:calc(var(--barH,4em) + .8em)}
+  #wwNav .wall-reload{padding-inline:.45em}
+}
+@media(max-width:1450px){.wall-reload .lg{display:none}}
 body:not(.cat) .modes{max-width:100%;overflow-x:auto}
-body:not(.cat) #playRow{min-width:min(100%,32em)}
 #frontPanel{bottom:calc(var(--barH,5em) + .6em);left:50%;transform:translateX(-50%);padding:.5em;max-width:96%;width:max-content;text-align:center}
 #frontPanel div{display:flex;gap:.3em;justify-content:center;flex-wrap:wrap}
 #frontPanel button{padding:.4em .65em}
