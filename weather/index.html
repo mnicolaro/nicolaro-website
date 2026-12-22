@@ -2061,45 +2061,8 @@ body:not(.cat) .modes{max-width:100%;overflow-x:auto}
           img.src=service+'/export?bbox=-16697923,1669792,-5565974,8627260&bboxSR=3857&imageSR=3857&size='+size+'&dpi='+dpi+'&layers=show:'+ids+'&format=png32&transparent=true&f=image';
         });
       }
-      async function pressureSymbols(){
-        const controller=new AbortController();
-        const timeout=setTimeout(()=>controller.abort(),4500);
-        try{
-          const response=await fetch(service+'/'+layer+'/query?where=1%3D1&outFields=feat&returnGeometry=true&outSR=3857&f=json',{signal:controller.signal,cache:'no-store'});
-          const data=await response.json();
-          const sr=data.spatialReference||{};
-          if(!response.ok||data.exceededTransferLimit||!data.features||!data.features.length||
-             ![3857,102100,102113].includes(sr.latestWkid||sr.wkid))throw Error('Pressure data unavailable');
-          const overlay=document.createElement('div');
-          const ns='http://www.w3.org/2000/svg';
-          for(const {attributes,geometry} of data.features){
-            const type=attributes.feat.trim().toLowerCase();
-            const {x,y}=geometry;
-            if(!['high valid','low valid'].includes(type)||!Number.isFinite(x)||!Number.isFinite(y))throw Error('Unknown pressure point');
-            // Same Web Mercator extent as the fronts export.
-            const left=(x+16697923)/11131949, top=(8627260-y)/6957468;
-            if(left<0||left>1||top<0||top>1)continue;
-            const high=type==='high valid';
-            const svg=document.createElementNS(ns,'svg');
-            svg.setAttribute('viewBox','0 0 32 40');
-            svg.setAttribute('aria-label',high?'High pressure':'Low pressure');
-            svg.style.cssText='position:absolute;left:'+left*100+'%;top:'+top*100+'%;width:2.4%;min-width:18px;max-width:48px;height:auto;transform:translate(-50%,-50%)';
-            const path=document.createElementNS(ns,'path');
-            path.setAttribute('d',high?'M4 3H11V16H21V3H28V37H21V23H11V37H4Z':'M6 3H13V30H28V37H6Z');
-            path.setAttribute('fill',high?'#083ea6':'#b21c24');
-            path.setAttribute('stroke','white');
-            path.setAttribute('stroke-width','3');
-            path.setAttribute('stroke-linejoin','round');
-            path.setAttribute('paint-order','stroke fill');
-            svg.appendChild(path);
-            overlay.appendChild(svg);
-          }
-          if(!overlay.childElementCount)throw Error('No visible pressure points');
-          return overlay;
-        }finally{clearTimeout(timeout)}
-      }
       // Scale the repeating front pattern independently of the pressure letters.
-      frames[i]=Promise.all([raster(layer+1,large?180:113),pressureSymbols().catch(()=>raster(layer,large?240:150))])
+      frames[i]=Promise.all([raster(layer+1,large?180:113),raster(layer,large?240:150)])
         .then(images=>{
           const group=document.createElement('div');
           group.className='frontImage';
