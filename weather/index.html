@@ -793,40 +793,88 @@ const G = (() => {                     // analysis grid, rows evenly spaced in M
     T: new Float32Array(W*H), U: new Float32Array(W*H), V: new Float32Array(W*H), SP: new Float32Array(W*H)};
 })();
 
+let obsBusy=false, obsRetry, obsNote='';
 async function loadObs(){
-  const boxes = [[-125.5,37,-96,50], [-96,37,-66,50], [-125.5,23.5,-96,37], [-96,23.5,-66,37]];
-  const url = b => `${OBS}/query?where=1%3D1&geometry=${b.join(',')}&geometryType=esriGeometryEnvelope&inSR=4326` +
-    `&spatialRel=esriSpatialRelIntersects&outFields=stationname,temperature,winddir,windspeed,windgust,timeobs` +
-    `&returnGeometry=true&outSR=4326&f=geojson`;
-  const res = await Promise.all(boxes.map(b => xfetch(url(b), {cache:'no-store'}).then(r => r.json()).catch(() => null)));
-  const seen = new Set(), pts = [], cutoff = Date.now() - 3*3600000;
-  let newest = 0;
-  for (const j of res) for (const f of ((j && j.features) || [])){
-    const p = f.properties || {}, g = f.geometry;
-    if (!g || g.type !== 'Point') continue;
-    const id = String(p.stationname || '').toUpperCase();
-    if (!id || seen.has(id)) continue;
-    const t = typeof p.timeobs === 'number' ? p.timeobs : Date.parse(p.timeobs);
-    if (t && t < cutoff) continue;
-    seen.add(id);
-    const temp = +p.temperature, wd = +p.winddir, ws = +p.windspeed, wg = +p.windgust;
-    pts.push({id, lon:g.coordinates[0], lat:g.coordinates[1],
-      temp: p.temperature != null && temp > -70 && temp < 135 ? temp : null,
-      wd: p.winddir != null && wd >= 0 && wd <= 360 ? wd : null,
-      ws: p.windspeed != null && ws >= 0 && ws < 200 ? ws*1.15078 : null,          // knots → mph
-      wg: p.windgust != null && wg > 0 && wg < 250 ? wg*1.15078 : null});
-    if (t > newest) newest = t;
-  }
-  if (pts.length < 50){ srcMark('obs', false, 'Too few stations returned'); return; }      // keep the previous analysis if this fetch came back thin
-  srcMark('obs', true, null, newest || Date.now());
-  obsPts = pts; obsTime = newest ? new Date(newest) : new Date();
-  analyze();
-  const short = id => id.length === 4 && id[0] === 'K' ? id.slice(1) : id;
-  map.getSource('obs').setData({type:'FeatureCollection', features: pts.filter(p => p.temp != null).map(p => ({
-    type:'Feature', geometry:{type:'Point', coordinates:[p.lon, p.lat]},
-    properties:{tl: Math.round(p.temp) + '°', sk: MAJOR.has(short(p.id)) ? 0 : 1}}))});
-  if (mode === 'temperature' || mode === 'wind') updateStatus();
-  if (mode === 'wind') buildWindField();
+  if(obsBusy)return;
+  obsBusy=true;
+  clearTimeout(obsRetry);
+  try{
+    const boxes = [[-125.5,37,-96,50], [-96,37,-66,50], [-125.5,23.5,-96,37], [-96,23.5,-66,37]];
+    const url = b => `${OBS}/query?where=1%3D1&geometry=${b.join(',')}&geometryType=esriGeometryEnvelope&inSR=4326` +
+      `&spatialRel=esriSpatialRelIntersects&outFields=stationname,temperature,winddir,windspeed,windgust,timeobs` +
+      `&returnGeometry=true&outSR=4326&f=geojson`;
+
+    async function read(b){
+      const controller=typeof AbortController==='function'?new AbortController():null;
+      const timeout=setTimeout(()=>{if(controller)controller.abort()},12000);
+      try{
+        const response=await xfetch(url(b),{cache:'no-store',signal:controller?controller.signal:undefined});
+        if(!response.ok)return [];
+        const j=await response.json();
+        if(!Array.isArray(j.features)||j.exceededTransferLimit||j.features.length>=2000)return [];
+        const pts=[], seen=new Set();
+        for(const f of j.features){
+          const p = f.properties || {}, g = f.geometry;
+          if (!g || g.type !== 'Point') continue;
+          const id = String(p.stationname || '').toUpperCase();
+          if (!id || seen.has(id)) continue;
+          const t = typeof p.timeobs === 'number' ? p.timeobs : Date.parse(p.timeobs);
+          if (!Number.isFinite(t) || t < Date.now()-10800000 || t>Date.now()+300000) continue;
+          seen.add(id);
+          const temp = +p.temperature, wd = +p.winddir, ws = +p.windspeed, wg = +p.windgust;
+          pts.push({id,t, lon:g.coordinates[0], lat:g.coordinates[1],
+            temp: p.temperature != null && temp > -70 && temp < 135 ? temp : null,
+            wd: p.winddir != null && wd >= 0 && wd <= 360 ? wd : null,
+            ws: p.windspeed != null && ws >= 0 && ws < 200 ? ws*1.15078 : null,          // knots → mph
+            wg: p.windgust != null && wg > 0 && wg < 250 ? wg*1.15078 : null});
+        }
+        return pts;
+      }catch(e){return []}
+      finally{clearTimeout(timeout)}
+    }
+    const valid=pts=>pts.filter(p=>p.temp!=null).length>=25 &&
+      pts.filter(p=>p.ws!=null && p.wd!=null).length>=15;
+    const missing=[], cached=[];
+    const regions=await Promise.all(boxes.map(async (b,i)=>{
+      const key='wallObsV1-'+i, name=['NW','NE','SW','SE'][i];
+      let old=[];
+      try{const stored=JSON.parse(localStorage.getItem(key));
+        if(Array.isArray(stored))old=stored.filter(p=>p && p.t>=Date.now()-10800000);
+      }catch(e){}
+      if(!valid(old))old=obsPts.filter(p=>p.t>=Date.now()-10800000 && p.lon>=b[0] && p.lon<=b[2] && p.lat>=b[1] && p.lat<=b[3]);
+      const enough=p=>valid(p)&&p.length>=old.length*.6;
+      let pts=await read(b);
+      if(!enough(pts)){
+        const [w,s,e,n]=b,m=(w+e)/2;
+        const halves=await Promise.all([read([w,s,m,n]),read([m,s,e,n])]);
+        if(halves.every(h=>h.length>=5))pts=halves[0].concat(halves[1]);
+        else pts=[];
+      }
+      if(enough(pts)){
+        try{localStorage.setItem(key,JSON.stringify(pts))}catch(e){}
+        return pts;
+      }
+      if(valid(old)){cached.push(name);return old}
+      missing.push(name);return [];
+    }));
+    obsNote=(missing.length?' · Missing '+missing.join('/'):'')+(cached.length?' · Cached '+cached.join('/'):'');
+    if(obsNote)obsRetry=setTimeout(loadObs,60000);
+    const stations=new Map();
+    for(const region of regions)for(const p of region){
+      if(!stations.has(p.id)||stations.get(p.id).t<p.t)stations.set(p.id,p);
+    }
+    const pts=Array.from(stations.values());
+    const newest=pts.reduce((t,p)=>Math.max(t,p.t),0);
+    srcMark('obs',!obsNote,obsNote||null,newest||undefined);
+    obsPts=pts;obsTime=newest?new Date(newest):null;
+    analyze();
+    const short = id => id.length === 4 && id[0] === 'K' ? id.slice(1) : id;
+    map.getSource('obs').setData({type:'FeatureCollection', features: pts.filter(p => p.temp != null).map(p => ({
+      type:'Feature', geometry:{type:'Point', coordinates:[p.lon, p.lat]},
+      properties:{tl: Math.round(p.temp) + '°', sk: MAJOR.has(short(p.id)) ? 0 : 1}}))});
+    if (mode === 'temperature' || mode === 'wind') updateStatus();
+    if (mode === 'wind') buildWindField();
+  }finally{obsBusy=false}
 }
 
 function analyze(){
@@ -1528,7 +1576,7 @@ function renderLegend(){
 function updateStatus(){
   if (activeLoop()) return;
   const set = (a, b, c) => { $('#flabel').textContent = a; $('#ftime').textContent = b; $('#fago').textContent = c; };
-  if (mode === 'temperature' || mode === 'wind') set('Observed', obsTime ? timeStr(obsTime) : '--', obsPts.length ? obsPts.length + ' stations' : 'loading…');
+  if (mode === 'temperature' || mode === 'wind') set('Observed', obsTime ? timeStr(obsTime) : '--', obsPts.length ? obsPts.length + ' stations'+obsNote : (obsNote?'Retrying'+obsNote:'loading…'));
   else if (mode === 'snow') set('Snow depth', 'today', '');
   else if (mode === 'forecast') set('Forecast', fcTime ? timeStr(fcTime) : '--', fcData.size + ' cities');
   else if (mode === 'quakes') set('Quakes', eqTime ? timeStr(eqTime) : '--', eqTime ? EQ_WIN[eqWin] : 'loading…');
