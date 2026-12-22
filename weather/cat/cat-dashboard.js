@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.4.4';
+const BUILD = '3.4.5';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -1919,6 +1919,7 @@ function build(){
     <nav class="k-nav" aria-label="Choose view">
       <button data-view="weather" aria-pressed="false">${ICON.cloud}<span>Weather<span class="lg"> Wall</span></span></button>
       <button data-view="cat" class="on" aria-pressed="true">${ICON.shield}<span>CAT<span class="lg"> Assessment Wall</span></span></button>
+      ${reloadMarkup}
     </nav>
     <div class="k-meta">
       <span class="k-pill hide-sm" id="kRefreshed">Loading data…</span>
@@ -3359,7 +3360,7 @@ function openSettings(){
   const w = C.weights, t = C.thresholds;
   openModal('Settings', `<div class="k-form">
     <label class="full"><b>Start-up view</b></label>
-    <span>Open the app in</span><select id="sStart"><option value="last">Last used view</option><option value="weather">Weather Wall</option><option value="cat">CAT Assessment Wall</option></select>
+    <span>Startup wall</span><span>Follows the launch address</span>
     <span>Appearance (map stays dark)</span><select id="sTheme"><option value="dark">Dark</option><option value="light">Light</option></select>
     <span>Show clock</span><input type="checkbox" id="sClock" ${C.clock ? 'checked' : ''}>
     <label class="full" style="margin-top:.6em"><b>Presentation mode</b></label>
@@ -3382,7 +3383,7 @@ function openSettings(){
     <span>Remove all recorded events, alerts and the review point from this device</span><button id="sClearHist" type="button">Clear history</button>
     <p class="full k-note">Location tools are for public geographic monitoring only. Do not enter confidential insured information. Pins stay on this device and are never included in CAT data.</p>
     <span class="full" style="display:flex;gap:.5em;justify-content:flex-end"><button id="sSave" class="on">Save</button></span></div>`);
-  $('#sStart').value = C.startView; $('#sTheme').value = C.theme;
+  $('#sTheme').value = C.theme;
   $('#sAlerts').addEventListener('click', openAlertSettings);
   $('#sClearHist').addEventListener('click', () => {
     if (!confirmTwice($('#sClearHist'))) return;
@@ -3392,7 +3393,7 @@ function openSettings(){
   $('#sUnlock').addEventListener('change', e => $$('#kMBody .sw8, #sReset').forEach(x => x.disabled = !e.target.checked));
   $('#sReset').addEventListener('click', () => { $$('#kMBody [data-w]').forEach(x => x.value = DEFAULTS.weights[x.dataset.w]); $$('#kMBody [data-t]').forEach(x => x.value = DEFAULTS.thresholds[x.dataset.t]); });
   $('#sSave').addEventListener('click', () => {
-    C.startView = $('#sStart').value; C.theme = $('#sTheme').value; C.clock = $('#sClock').checked;
+    C.theme = $('#sTheme').value; C.clock = $('#sClock').checked;
     C.cycle = $('#sCycle').checked; C.cycleSec = clamp(+$('#sCycleSec').value || 20, 8, 120); C.resumeSec = clamp(+$('#sResume').value || 60, 15, 600);
     C.night = $('#sNight').checked; C.chgMin = clamp(Math.round(+$('#sChgMin').value || 10), 1, 50);
     const demoWas = C.demo; C.demo = $('#sDemo').checked;
@@ -4704,7 +4705,30 @@ document.addEventListener('ww:data', e => {
 let pendingShow = false;
 
 // start-up: /weather/cat/ address, or the saved start-up preference
-const wantCat = window.WW_START_VIEW === 'cat' || C.startView === 'cat' || (C.startView === 'last' && store.get('ww.lastView', 'weather') === 'cat');
+// A manual app reload selects the active wall for this navigation only.
+const reloadURL = new URL(location.href);
+const reloadView = reloadURL.searchParams.get('reloadWall');
+const manualReload = reloadView === 'weather' || reloadView === 'cat';
+if (manualReload) {
+  reloadURL.searchParams.delete('reloadWall');
+  reloadURL.searchParams.delete('reloadAt');
+  try { history.replaceState(history.state, '', reloadURL.href); } catch(e) {}
+}
+function reloadWall(){
+  if (navigator.onLine === false) { alert('Offline. Reconnect before reloading the wall.'); return; }
+  const u = new URL(location.href);
+  const view = CAT.active ? 'cat' : 'weather';
+  if (/^https?:$/.test(u.protocol) && APP_ROOT) u.pathname = APP_ROOT + (CAT.active ? 'cat/' : '');
+  u.searchParams.set('reloadWall', view);
+  u.searchParams.set('reloadAt', String(Date.now()));
+  location.replace(u.href);
+}
+const reloadMarkup = '<button type="button" class="wall-reload" title="Reload App" aria-label="Reload App">' + ICON.refresh + '<span class="lg">Reload App</span></button>';
+document.getElementById('wwNav').insertAdjacentHTML('beforeend',reloadMarkup);
+document.addEventListener('click', e => {
+  if (e.target.closest('.wall-reload')) reloadWall();
+});
+const wantCat = manualReload ? reloadView === 'cat' : window.WW_START_VIEW === 'cat';
 document.querySelectorAll('#wwNav [data-view]').forEach(b => b.addEventListener('click', () => { if (b.dataset.view === 'cat') show(); }));
 if (wantCat) show(); else setUrl('weather');
 })();
