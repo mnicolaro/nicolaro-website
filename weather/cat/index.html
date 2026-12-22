@@ -1958,12 +1958,17 @@ else init();
 }
 @media(max-width:1450px){.wall-reload .lg{display:none}}
 body:not(.cat) .modes{max-width:100%;overflow-x:auto}
+#wallPlayback{display:grid;grid-template-columns:1fr 1fr;gap:.32em;margin-bottom:.5em}
+#wallPlayback[hidden]{display:none}
+#wallPlayback button{padding:.35em;font-size:.9em;min-height:max(42px,2.5em)}
+#wallPlayback #speedBtn:before{content:"Speed · "}
+#wallPlayback #futureBtn:before{content:"Radar · "}
 #frontPanel{bottom:calc(var(--barH,5em) + .6em);left:50%;transform:translateX(-50%);padding:.5em;max-width:96%;width:max-content;text-align:center}
 #frontPanel div{display:flex;gap:.3em;justify-content:center;flex-wrap:wrap}
 #frontPanel button{padding:.4em .65em}
 #frontStatus{display:block;font-size:.85em;margin-bottom:.4em}
 .cat #frontPanel,.cat #frontToggle,.cat .frontImage{display:none!important}
-.frontImage{position:absolute;top:0;left:0;pointer-events:none;filter:drop-shadow(0 0 1.5px white)}
+.frontImage{position:absolute;top:0;left:0;pointer-events:none;filter:drop-shadow(0 0 0.65px rgba(255,255,255,.8))}
 </style>
 <section id="frontPanel" class="panel" hidden aria-label="Fronts and pressure forecast">
 <span id="frontStatus" role="status"></span>
@@ -1979,6 +1984,41 @@ body:not(.cat) .modes{max-width:100%;overflow-x:auto}
   const service='https://mapservices.weather.noaa.gov/vector/rest/services/outlooks/natl_fcst_wx_chart/MapServer';
   let current=0, frames=[], timer, refresh, playing=false, generation=0, shown;
   // NOAA exports a fixed 8:5 Web Mercator extent. The wall is north-up with zero pitch.
+  const row=document.getElementById('playRow'), card=document.getElementById('card');
+  const controls=document.createElement('div');
+  controls.id='wallPlayback';
+  const wide=matchMedia('(min-width:1101px) and (orientation:landscape)');
+  const buttons=['playBtn','speedBtn','loopBtn','futureBtn'].map(id=>document.getElementById(id));
+  function arrange(){
+    if(wide.matches){
+      card.insertBefore(controls,card.firstChild);
+      buttons.forEach(b=>controls.appendChild(b));
+    }else{
+      buttons.forEach(b=>row.insertBefore(b,row.querySelector('.track')));
+      controls.remove();
+    }
+    controls.hidden=row.hidden;
+  }
+  arrange();wide.addListener(arrange);
+  new MutationObserver(()=>{controls.hidden=row.hidden}).observe(row,{attributes:true,attributeFilter:['hidden']});
+  let cycle=0;
+  function labelDays(){
+    const turn=++cycle;
+    days.forEach((b,i)=>{
+      b.textContent='Day '+(i+1); b.title='';
+      fetch(service+'/'+(2+i*12)+'/query?where=1%3D1&outFields=popupconte&returnGeometry=false&f=json',{cache:'no-store'})
+      .then(r=>r.json()).then(j=>{
+        if(turn!==cycle)return;
+        const m=j.features[0].attributes.popupconte.match(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{4})/i);
+        if(!m)return;
+        const d=new Date(+m[3],'janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(m[1].toLowerCase())/3,+m[2],12);
+        b.textContent=d.toDateString()===new Date().toDateString()?'Today':d.toLocaleDateString('en-US',{weekday:'long'});
+        b.title=d.toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'});
+        if(shown&&current===i)caption();
+      }).catch(()=>{});
+    });
+  }
+  function caption(){status.textContent='NOAA / WPC · '+(days[current].title||days[current].textContent)+' forecast'}
   function position(){
     if(!shown)return;
     const lat=y=>Math.atan(Math.sinh(y/6378137))*180/Math.PI;
@@ -2012,13 +2052,13 @@ body:not(.cat) .modes{max-width:100%;overflow-x:auto}
         const limit=setTimeout(reject,18000);
         img.onload=()=>{clearTimeout(limit);resolve(img)};
         img.onerror=()=>{clearTimeout(limit);reject()};
-        img.src=service+'/export?bbox=-16697923,1669792,-5565974,8627260&bboxSR=3857&imageSR=3857&size=1600,1000&dpi=150&layers=show:'+layer+','+(layer+1)+'&format=png32&transparent=true&f=image';
+        img.src=service+'/export?bbox=-16697923,1669792,-5565974,8627260&bboxSR=3857&imageSR=3857&size=3200,2000&dpi=215&layers=show:'+layer+','+(layer+1)+'&format=png32&transparent=true&f=image';
       });
     }
     frames[i].then(img=>{
       if(token!==generation)return;
       shown=img; position(); wall.map.getContainer().appendChild(img);
-      status.textContent='NOAA / WPC · Fronts & Pressure · Day '+(i+1)+' forecast';
+      caption();
       if(playing)timer=setTimeout(()=>show((i+1)%3),2400);
     }).catch(()=>{
       if(token!==generation)return;
@@ -2035,8 +2075,8 @@ body:not(.cat) .modes{max-width:100%;overflow-x:auto}
     if(!panel.hidden)return close();
     if(!wall.map || document.body.classList.contains('cat'))return;
     panel.hidden=false;toggle.classList.add('on');toggle.setAttribute('aria-pressed','true');
-    wall.map.on('move',position);show(0);
-    refresh=setInterval(()=>{const resume=playing;clear();playing=resume;if(resume)play.textContent='Ⅱ Pause';show(current)},1800000);
+    wall.map.on('move',position);labelDays();show(0);
+    refresh=setInterval(()=>{const resume=playing;clear();labelDays();playing=resume;if(resume)play.textContent='Ⅱ Pause';show(current)},1800000);
   };
   play.onclick=()=>{
     if(playing)return stop();
