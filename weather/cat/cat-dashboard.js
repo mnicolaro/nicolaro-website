@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.4.3';
+const BUILD = '3.4.4';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -248,7 +248,8 @@ async function loadCounties(){
       }
       CO.ready = true;
       W.srcMark('counties', true, null, Date.now());
-      // setCountySource publishes the complete county layer when this loader resolves.
+      const m = W.map; if (m && m.getSource('cat-counties')) m.getSource('cat-counties').setData({type:'FeatureCollection',
+        features:CO.list.map(c => ({type:'Feature', geometry:c.geom, properties:{f:c.fips}}))});
     } catch (e) { CO.failed = true; W.srcMark('counties', false, e); }
   })();
   return CO.loading;
@@ -1752,11 +1753,8 @@ function feedsReady(){
     && W.dmgHours === C.period && !W.dmgLoading && !!W.dmg.time;
 }
 function rebuild(){
-  // Coalesce bursts of feed results without postponing the first render indefinitely.
-  if (buildTimer) return;
+  clearTimeout(buildTimer);
   buildTimer = setTimeout(() => {
-    buildTimer = null;
-    if (!CAT.active) return;
     try {
       if (!C.demo) archiveAlerts();
       const O = buildObservations(C.demo);
@@ -1769,7 +1767,7 @@ function rebuild(){
       // session the run only records a baseline, so partially loaded data is never reported as escalation or as an alert.
       trackEvents(evs, now, !trackReady);
       EVENTS = evs; lastBuild = now;
-      if (trackReady && !W.dmgLoading) evaluateAlerts(evs, now);
+      if (trackReady) evaluateAlerts(evs, now);
       if (ready) trackReady = true;
       render();
     } catch (e) { console.error('CAT build', e); }
@@ -2403,14 +2401,10 @@ function roadIcon(m, id, color, letter, hollow){
   x.fillText(letter, n/2, n/2 + n*.05);
   m.addImage(id, x.getImageData(0, 0, n, n));
 }
-let countySourceInputs;
 function setCountySource(){
   const m = W.map; if (!m || !layersAdded || !CO.ready || !m.getSource('cat-counties')) return;
   const PW = C.demo ? null : P2.power;
-  const source=m.getSource('cat-counties');
-  if (countySourceInputs && countySourceInputs[0]===source && countySourceInputs[1]===CO.pop && countySourceInputs[2]===PW) return;
-  countySourceInputs=[source,CO.pop,PW];
-  source.setData({type:'FeatureCollection', features:CO.list.map(c => {
+  m.getSource('cat-counties').setData({type:'FeatureCollection', features:CO.list.map(c => {
     const p = popOf(c.fips); const props = {f:c.fips}; if (p != null && c.area > 0) props.d = Math.round(p/c.area*10)/10;
     // 3.3.0: share of customers without power (ODIN), for the outage layer
     const o = PW && PW.counties[c.fips];
@@ -2558,11 +2552,7 @@ function applyLayers(){
 function showRadar(){
   const m = W.map, L = W.radar; if (!m || !L) return;
   for (const f of L.frames) if (f.id && m.getLayer(f.id)) m.setPaintProperty(f.id, 'raster-opacity', 0);
-  if (CAT.active && CAT.radarWanted){
-    const i = W.nowIndex(L), f = L.frames[i];
-    if (f && m.getLayer(f.id) && !f.failed) m.setPaintProperty(f.id, 'raster-opacity', .55);
-    if (W.startRadar && (!f || f.failed || Date.now()-f.t>12*60000)) W.startRadar();
-  }
+  if (CAT.active && C.layers.radar && !C.roadsOnly){ const i = W.nowIndex(L), f = L.frames[i]; if (f && m.getLayer(f.id)) m.setPaintProperty(f.id, 'raster-opacity', .55); }
 }
 const REPORT_BLUE = {general:'#8bd8ff', generalSelected:'#c0ebff', damage:'#4169e1', damageSelected:'#7896ff'};
 const repGlyph = {tornado:'T', hail:'H', wind:'W', flood:'F', snow:'S', ice:'I', freeze:'C', wildfire:'X', hurricane:'U', lightning:'L', heat:'E'};
@@ -4592,7 +4582,7 @@ function openBriefing(B){
 }
 
 // ---------------------------------------------------------------- view switching
-const CAT = window.CAT = {active:false, busy:false, onMapClick, show, hide, rebuild, get radarWanted(){return !!(C.layers.radar && !C.roadsOnly);}, get events(){ return EVENTS; }};
+const CAT = window.CAT = {resumeFeeds: () => refreshAll(true), active:false, busy:false, onMapClick, show, hide, rebuild, get events(){ return EVENTS; }};
 let weatherView = null, prevMode = 'radar', timers = [];
 const AREAS = {us:[[-124.9, 24.3], [-66.9, 49.4]], ak:[[-170, 51], [-129.5, 71.5]], hi:[[-160.6, 18.8], [-154.6, 22.4]], pr:[[-67.4, 17.8], [-64.5, 18.6]]};
 let viewVersion = 0;
@@ -4634,13 +4624,8 @@ function show(){
   addLayers(); darkMap(true); applyLayers();
   m.resize();
   fitArea('us',0);
+  loadCounties().then(() => { setCountySource(); rebuild(); }); loadPopulation().then(() => { setCountySource(); rebuild(); });
   startTimers(); refreshAll(true); rebuild(); render();
-  // Allow primary requests and the initial national map to start before the large county geometry.
-  setTimeout(() => {
-    if (!CAT.active) return;
-    loadCounties().then(() => { setCountySource(); rebuild(); });
-    loadPopulation().then(() => { setCountySource(); rebuild(); });
-  }, 250);
 }
 function hide(){
   pendingShow = false;   // 3.2.3: Weather Wall chosen before the map finished starting: don't bring CAT back when it does
@@ -4668,46 +4653,36 @@ function setPeriod(h){
 }
 let refreshing = false;
 async function refreshAll(quiet){
-  if (!CAT.active || refreshing && !quiet) return;
-  if (!quiet) {
-    closeDetail();
-    refreshing = true;
-    const b = $('#kRefresh'); b.disabled=true; b.classList.add('busy'); $('span', b).textContent='Updating priority feeds…';
-  }
-  const h = C.period, jobs = [], background = [];
-  const stale = (t, min) => !t || Date.now() - t > min*60000;
-  if (!quiet || stale(W.alertsTime, 3)) jobs.push(W.loadAlerts());
+  if (!quiet && CAT.active) closeDetail();
+  const h = C.period, jobs = [];
   if (W.dmgHours !== h || !W.dmg.time || Date.now() - W.dmg.time > 4*60000 || !quiet) jobs.push(W.loadDamage(h));
   const wq = h <= 24 ? 'day' : h <= 168 ? 'week' : 'month';
   if (W.eqWin !== wq || !W.eqTime || Date.now() - W.eqTime > 4*60000 || !quiet) jobs.push(W.loadQuakes(wq));
   for (const d of [1, 2]) if (!W.spcTime[d] || Date.now() - W.spcTime[d] > 20*60000 || !quiet) jobs.push(W.loadSpc(d));
+  if (!quiet) jobs.push(W.loadAlerts());
   if (!quiet && !CO.pop) jobs.push(loadPopulation());
+  const stale = (t, min) => !t || Date.now() - t > min*60000;
   if (!quiet || stale(P2.nhc && P2.nhc.time, 15)) jobs.push(loadTropical().then(rebuild));
   if (!quiet || stale(P2.fires && P2.fires.time, 30)) jobs.push(loadFires().then(rebuild));
   if (!quiet || stale(P2.rivfc && P2.rivfc.time, 30)) jobs.push(loadRiverForecast().then(rebuild));
   if (!quiet || stale(P2.evac && P2.evac.time, 5) || (W.SRC.evac && W.SRC.evac.ok === false && stale(W.SRC.evac.lastAttempt, 5))) jobs.push(loadEvac().then(rebuild));
   if (!quiet || stale(P2.mesh && P2.mesh.time, 10) || (W.SRC.mesh && W.SRC.mesh.ok === false && stale(W.SRC.mesh.lastAttempt, 10))) jobs.push(loadMesh().then(rebuild));
-  if (!quiet || stale(P2.roads && P2.roads.time, 5) || (W.SRC.roads && W.SRC.roads.ok === false && stale(W.SRC.roads.lastAttempt, 5))) background.push(() => loadRoads().then(() => { renderRoads(); keyFromView(); }));
-  if (!quiet || stale(P2.power && P2.power.time, 5) || (W.SRC.power && W.SRC.power.ok === false && stale(W.SRC.power.lastAttempt, 5))) background.push(() => loadPower().then(() => { setCountySource(); renderQuickLayers(); if (detailOpen) renderDetail(); if (layersOpen) renderLayers(); renderLegend(); keyFromView(); }));
-  if (!C.demo && !quiet) background.push(() => loadNoaaImagery().then(() => { if (detailOpen) renderDetail(); }));   // 3.3.3: decides the imagery button's label
-  if (!quiet || !W.spcTime[3] || Date.now() - W.spcTime[3] > 60*60000) background.push(() => W.loadSpc(3));   // day 3 is used by the daily briefing
-
-  // Roads, utilities, imagery and the day-three briefing are useful enrichment, not a barrier to monitoring.
-  setTimeout(() => {
-    if (!CAT.active) return;
-    for (const run of background) Promise.resolve().then(run).catch(console.warn);
-  }, 1200);
-  if (quiet) return;
+  if (!quiet || stale(P2.roads && P2.roads.time, 5) || (W.SRC.roads && W.SRC.roads.ok === false && stale(W.SRC.roads.lastAttempt, 5))) jobs.push(loadRoads().then(() => { renderRoads(); keyFromView(); }));
+  if (!quiet || stale(P2.power && P2.power.time, 5) || (W.SRC.power && W.SRC.power.ok === false && stale(W.SRC.power.lastAttempt, 5))) jobs.push(loadPower().then(() => { setCountySource(); renderQuickLayers(); if (detailOpen) renderDetail(); if (layersOpen) renderLayers(); renderLegend(); keyFromView(); }));
+  if (!C.demo && !quiet) jobs.push(loadNoaaImagery().then(() => { if (detailOpen) renderDetail(); }));   // 3.3.3: decides the imagery button's label
+  if (!quiet || !W.spcTime[3] || Date.now() - W.spcTime[3] > 60*60000) jobs.push(W.loadSpc(3));   // day 3 is used by the daily briefing
+  if (quiet || refreshing) return;
+  // manual refresh: show progress until every source has answered, then rebuild and confirm
+  refreshing = true;
   const b = $('#kRefresh'), lbl = $('span', b);
+  b.disabled = true; b.classList.add('busy'); lbl.textContent = 'Refreshing…';
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  try {
-    const finished = await Promise.race([Promise.allSettled(jobs).then(() => true), wait(12000).then(() => false)]);
-    rebuild();
-    lbl.textContent = finished && !W.dmgLoading ? 'Priority feeds checked' : 'Feeds still updating';
-  } finally {
-    b.classList.remove('busy'); b.disabled=false; refreshing=false;
-    setTimeout(() => { if (!refreshing) lbl.textContent='Refresh'; }, 4000);
-  }
+  await Promise.race([Promise.all(jobs.map(j => Promise.resolve(j).catch(() => null))), wait(30000)]);
+  for (let i = 0; i < 60 && (W.dmgLoading); i++) await wait(250);    // a refresh already in progress
+  rebuild(); await wait(450);
+  lbl.textContent = 'Refreshed ' + new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+  b.classList.remove('busy'); b.disabled = false; refreshing = false;
+  setTimeout(() => { if (!refreshing) lbl.textContent = 'Refresh'; }, 4000);
 }
 function startTimers(){
   stopTimers();
@@ -4724,7 +4699,6 @@ function nightCheck(){
 // data from the shared app → rebuild (debounced; one listener for the life of the page)
 document.addEventListener('ww:data', e => {
   if (e.detail === 'ready'){ if (pendingShow){ pendingShow = false; show(); } return; }
-  if (CAT.active && e.detail === 'radar'){ showRadar(); renderHeader(); return; }
   if (CAT.active) rebuild();
 });
 let pendingShow = false;
