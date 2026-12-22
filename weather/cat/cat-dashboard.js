@@ -1159,7 +1159,18 @@ function addPhase2Obs(O, since, now, demo){
 // once it would exceed the family's maximum span or duration, so a long squall line becomes several regional events;
 // (3) watches, forecast river crests and outlooks add context to the overlapping event instead of enlarging it.
 const watchLike = o => o.kind === 'watch' || o.src === 'rivfc';
+// Keep chains of winter reports from carrying a warning into a different region.
+function winterRegion(o){
+  if (o.family !== 'winter') return '';
+  const counts = new Map();
+  for (const f of o.counties || []){
+    const r = REGION_OF[STATE_FIPS[String(f).padStart(5,'0').slice(0,2)]];
+    if (r) counts.set(r,(counts.get(r)||0)+1);
+  }
+  return [...counts].sort((a,b)=>b[1]-a[1])[0]?.[0] || REGION_OF[o.r?.state] || '';
+}
 function groupObservations(O){
+  const winterRegions = O.map(winterRegion);
   const parent = O.map((_, i) => i);
   const attachOnly = o => o.src === 'mesh' || o.family === 'evac';     // joined to events afterwards, never by time span
   const comp = O.map(o => ({keys:o.key ? [o.key] : [], bbox:o.bbox, t0:attachOnly(o) ? Infinity : o.t0, t1:attachOnly(o) ? -Infinity : o.t1}));
@@ -1167,10 +1178,12 @@ function groupObservations(O){
   const unite = (a, b, rule) => {
     a = find(a); b = find(b); if (a === b) return;
     const A = comp[a], B = comp[b];
+    if (winterRegions[a] && winterRegions[b] && winterRegions[a] !== winterRegions[b]) return;
     if (A.keys.length && B.keys.length && !A.keys.some(k => B.keys.includes(k))) return;        // two different named systems
     const bb = bboxUnion(A.bbox, B.bbox), k = Math.cos(((bb[1] + bb[3])/2)*Math.PI/180);
     if (rule.span && !A.keys.length && !B.keys.length && Math.max((bb[2] - bb[0])*k, bb[3] - bb[1]) > rule.span) return;
     if (rule.hrs && Math.max(A.t1, B.t1) - Math.min(A.t0, B.t0) > rule.hrs*3600000) return;
+    winterRegions[a] = winterRegions[a] || winterRegions[b];
     parent[b] = a; A.keys = [...new Set(A.keys.concat(B.keys))]; A.bbox = bb; A.t0 = Math.min(A.t0, B.t0); A.t1 = Math.max(A.t1, B.t1);
   };
   const strong = o => !watchLike(o) && o.family !== 'outlook' && o.src !== 'mesh' && o.family !== 'evac';
@@ -1577,7 +1590,7 @@ function assess(ev, outlooks){
   const pname = {
     tornado:'Tornadoes & severe storms', hail:'Severe hail', wind:ev.family === 'highwind' ? 'High winds' : 'Damaging winds',
     flood:S.ffThreat || ev.alertTypes.includes('Flash Flood Warning') || ev.reports.some(m => /FLASH/i.test(m.r.type)) ? 'Flash flooding' : 'Flooding',
-    snow:ev.alertTypes.includes('Blizzard Warning') ? 'Blizzard' : 'Winter storm', ice:'Ice storm',
+    snow:ev.alerts.some(m => m.a.event === 'Blizzard Warning' && (m.active || !ev.active)) ? 'Blizzard' : 'Winter storm', ice:'Ice storm',
     freeze:ev.alertTypes.some(t => /Extreme Cold|Wind Chill/.test(t)) ? 'Extreme cold' : 'Hard freeze',
     hurricane:ev.alertTypes.includes('Hurricane Warning') ? 'Hurricane' : 'Tropical storm', surge:'Storm surge',
     heat:'Extreme heat', wildfire:'Wildfire', evac:'Evacuations', shelter:'Shelter in place', quake:ev.quake ? 'M' + ev.quake.mag.toFixed(1) + ' earthquake' : 'Earthquake'
@@ -2073,7 +2086,10 @@ function sevLine(e){
   if (S.mag) out.push(`M${S.mag.v}${S.mmi ? ' · shaking ' + S.mmi.v : ''}`);
   if (S.pager && S.pager.raw !== 'green') out.push(`PAGER ${S.pager.v}`);
   if (S.outlook) out.push(S.outlook.v + ' (forecast)');
-  if (!out.length && e.alertTypes.length) out.push(e.alertTypes.slice(0, 2).join(', '));
+  if (!out.length && e.alertTypes.length){
+    const types = e.family === 'winter' && e.active ? [...new Set(e.alerts.filter(m => m.active).map(m => m.a.event))] : e.alertTypes;
+    if (types.length) out.push(types.slice(0, 2).join(', '));
+  }
   return out.slice(0, 3).join(' · ');
 }
 // potential damage as running text: "roofing, siding, …, HVAC and solar panels" (acronyms keep their capitals)
@@ -3849,7 +3865,7 @@ function evaluateAlerts(evs, now){
   const log = getLog();
   for (const f of fired){
     recordAlertInHistory(f);
-    const old = log.find(x => !x.ack && x.rule === f.rule && !!x.demo === !!f.demo && (alertRecs(x).includes(f.rec) || alertArea(x.name) === alertArea(f.name)));
+    const old = log.find(x => !x.ack && x.rule === f.rule && !!x.demo === !!f.demo && alertArea(x.name) === alertArea(f.name));
     if (old) Object.assign(old, {t:f.t, text:f.text, eid:f.eid, rec:f.rec, recs:[...new Set(alertRecs(old).concat(f.rec))], name:f.name,
       cls:RANK(f.cls) > RANK(old.cls) ? f.cls : old.cls, n:(old.n || 1) + 1, names:[...new Set((old.names || [old.name]).concat(f.name))]});
     else log.push(f);
@@ -3905,7 +3921,7 @@ function openAlerts(){
     ${names.length > 1 || names[0] !== area ? `<span class="k-note">${esc(names.join(' · '))}</span><br>` : ''}
     <span class="k-note">${esc(when(x.t))} · ${esc([...new Set(a.map(y => ruleName(y.rule)))].join(', '))}${n > 1 ? ` · ${n} alerts` : ''}</span>
     <div>${texts.map(esc).join('<br>')}</div>
-    <div>${EVENTS.some(e => e.id === x.eid) ? `<a href="#" data-go="${esc(x.eid)}">Open event</a>` : `<a href="#" data-hist="${esc(x.rec)}">History</a>`}
+    <div>${EVENTS.some(e => e.id === x.eid && alertArea(e.name) === area) ? `<a href="#" data-go="${esc(x.eid)}">Open event</a>` : `<a href="#" data-hist="${esc(x.rec)}">History</a>`}
     <button data-ackn="${esc(area)}" style="margin-left:.5em">Acknowledge</button></div></div>`;
   }).join('');
   const quiet = quietNow(AL.quietOn, AL.quietFrom, AL.quietTo);
