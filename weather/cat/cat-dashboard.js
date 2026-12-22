@@ -2589,6 +2589,18 @@ function renderRoads(){
   const bar = $('#kRoadsBar'); if (bar) bar.hidden = !(CAT.active && C.roadsOnly);
   renderRoadsPanel();
 }
+// Color the individual bulletin, even when a storm has several alert types.
+function alertPaint(mm, e){
+  const key = mm.a.event === 'Blizzard Warning' ? 'Blizzard warning' :
+    mm.family === 'flood' ? (mm.kind === 'watch' ? 'Flood watch' : 'Flood warning') :
+    mm.family === 'winter' ? (mm.kind === 'watch' ? 'Winter watch' : 'Winter warning') : '';
+  const k = e.pclass || 'na';
+  return {eid:e.id, kind:mm.kind, k, hazard:key,
+    color:HAZARD_COLOR[key] || (mm.kind === 'watch' ? '#f9c74f' : PCOLOR[k])};
+}
+const HAZARD_COLOR = {'Flood watch':'#54d9ff','Flood warning':'#2785ff',
+  'Winter watch':'#c8b5ff','Winter warning':'#9865fa','Blizzard warning':'#ff50bb'};
+const hazardSet = props => new Set(props.map(p=>p.hazard).filter(Boolean));
 function renderMap(list){
   const m = W.map; if (!m || !layersAdded) return;
   // 3.1: while an event is open, the map shows that event only (its warnings, footprints, reports and evacuations)
@@ -2602,8 +2614,9 @@ function renderMap(list){
     const k = e.pclass || 'na', color = PCOLOR[k];
     for (const mm of e.members){
       if (mm.src === 'alert'){
-        if (mm.geom) warn.push({type:'Feature', geometry:mm.geom, properties:{eid:e.id, color, kind:mm.kind, k}});
-        else for (const f of mm.counties){ const c = CO.byFips.get(f); if (c) evc.push({type:'Feature', geometry:c.geom, properties:{eid:e.id, color: mm.kind === 'watch' ? '#f9c74f' : color, kind:mm.kind, k}}); }
+        const properties = alertPaint(mm, e);
+        if (mm.geom) warn.push({type:'Feature', geometry:mm.geom, properties});
+        else for (const f of mm.counties){ const c = CO.byFips.get(f); if (c) evc.push({type:'Feature', geometry:c.geom, properties}); }
       } else if (mm.src === 'spc'){
         fcst.push({type:'Feature', geometry:mm.geom, properties:{eid:e.id, color:fcColor('SLGT')}});
         for (const q of mm.inner || []) fcst.push({type:'Feature', geometry:q.geom, properties:{eid:e.id, color:fcColor(q.L)}});
@@ -2671,7 +2684,7 @@ function renderMap(list){
   }
   m.getSource('cat-sel').setData(fc(selF));
   const kinds = new Set(fp.map(f => f.properties.kind));
-  ONMAP = {cls:new Set(list.map(e => e.pclass || 'na')), warn:warn.length + evc.filter(f => f.properties.kind !== 'watch').length > 0,
+  ONMAP = {hazards:hazardSet([...warn,...evc].map(f=>f.properties)), cls:new Set(list.map(e => e.pclass || 'na')), warn:warn.length + evc.filter(f => f.properties.kind !== 'watch').length > 0,
     watch:evc.some(f => f.properties.kind === 'watch'), fcst:fcst.length > 0, obs:obsfp.length > 0 || kinds.has('tornado') || kinds.has('damage'),
     rep:rep.length > 0, repDmg:rep.some(f => f.properties.dmg), quake:eq.length > 0, mesh:!!(meshSrc && meshSrc.bands.length), hailEst:kinds.has('hail'),
     wind:kinds.has('hwind50') || kinds.has('hwind64'), cone:trop.some(f => f.properties.k === 'cone'), storm:trop.some(f => f.properties.k === 'pt'),
@@ -2696,7 +2709,7 @@ function keyFromView(){
       'cat-fp-hail', 'cat-fp-tor', 'cat-fp-wind').map(p => p.k).filter(Boolean));
     for (const p of props('cat-evcounty-wline')) if (p.k) cls.add(p.k);
     const rp = props('cat-rep-dot'), kinds = new Set(props('cat-fp-line', 'cat-fp-hail', 'cat-fp-tor', 'cat-fp-wind').map(p => p.kind));
-    ONMAP = {view:true, cls, warn:any('cat-warn-fill', 'cat-warn-line', 'cat-evcounty-line'), watch:has('cat-evcounty-wline'), fcst:any('cat-fcst-fill', 'cat-fcst-line'),
+    ONMAP = {view:true, cls, hazards:hazardSet(props('cat-evcounty-fill','cat-evcounty-line','cat-evcounty-wline','cat-warn-fill','cat-warn-line')), warn:any('cat-warn-fill', 'cat-warn-line', 'cat-evcounty-line'), watch:has('cat-evcounty-wline'), fcst:any('cat-fcst-fill', 'cat-fcst-line'),
       obs:any('cat-obsfp-line', 'cat-obsfp-fill', 'cat-fp-tor'), rep:rp.length > 0, repDmg:rp.some(p => p.dmg === 1 || p.dmg === '1'), quake:has('cat-eq-dot'),
       mesh:any('cat-mesh-fill', 'cat-mesh-line'), hailEst:kinds.has('hail'), wind:has('cat-fp-wind') || kinds.has('hwind50') || kinds.has('hwind64'),
       cone:any('cat-trop-cone', 'cat-trop-coneline'), storm:has('cat-trop-pt'), fire:any('cat-fire-fill', 'cat-fire-line'), shake:any('cat-shake-fill', 'cat-shake-line'),
@@ -2724,9 +2737,10 @@ function renderLegend(){
       .map(k => item(rIco(k, !rSet.has(k) && rSet.has(k + '-p')), 'Closed: ' + ROAD_CAUSE[k].short.toLowerCase())),
     [...rSet].some(x => /-p$/.test(x)) && item(rIco('weather', true), 'Hollow / dashed: lanes closed')) : '';
   const rows = RO ? (roadRow || '') + (roadRow ? '' : '<div class="row"><span class="k-note">No current road closures in this view (check Roads feed status)</span></div>') : [
-    row(...pri.filter(([k]) => !O.view || O.cls.has(k) || (k === 'mon' && O.cls.has('na'))).map(([k, t]) => item(sw(PCOLOR[k]), t))),
+    row(...Object.entries(HAZARD_COLOR).filter(([h])=>on('warnings') && O.hazards?.has(h)).map(([h,c])=>item(sw(c),h))),
+    row(...pri.filter(([k]) => !O.view || O.cls.has(k) || (k === 'mon' && O.cls.has('na'))).map(([k, t]) => item(sw(PCOLOR[k]), t + ' priority'))),
     row(O.obs && on('surveys') && item('<span class="lg-ln"></span>', 'Surveyed / observed'), O.warn && on('warnings') && item('<span class="lg-ln dot"></span>', 'Warning area'),
-      O.watch && on('warnings') && item('<span class="lg-ln dash" style="border-color:#f9c74f"></span>', 'Watch'),
+      O.watch && on('warnings') && item('<span class="lg-ln dash" style="border-color:currentColor"></span>', 'Watch'),
       O.fcst && on('forecast') && item('<span class="lg-ln dash" style="border-color:#f8961e"></span>', 'Forecast risk')),
     row(O.rep && item('<span class="lg-dot" style="background:' + REPORT_BLUE.general + ';border-color:#0d1620"></span>', 'Storm report — no damage described'), O.repDmg && item('<span class="lg-dot" style="background:' + REPORT_BLUE.damage + '"></span>', 'Storm report — describes damage'),
       O.quake && on('quakes') && item('<span class="lg-dot" style="background:transparent;border-color:#e7edf3"></span>', 'Earthquake')),
@@ -2762,7 +2776,7 @@ function renderLayers(){
   const SWX = {mesh:`<span class="lg-ramp mini">${HAIL_RAMP.map(x => `<span style="background:${x[1]}"></span>`).join('')}</span>`,
     hailswath:`<span class="lg-ramp mini">${HAIL_RAMP.map(x => `<span style="background:${x[1]}"></span>`).join('')}</span>`,
     tropical:`<span class="lg-sw" style="background:${WIND50}"></span><span class="lg-sw" style="background:${WIND64}"></span>`, fires:'<span class="lg-sw hatch"></span>',
-    shake:[5, 6, 7].map(v => `<span class="lg-sw" style="background:${shakeColor(v)}"></span>`).join(''), warnings:'<span class="lg-ln dot"></span>',
+    shake:[5, 6, 7].map(v => `<span class="lg-sw" style="background:${shakeColor(v)}"></span>`).join(''), warnings:Object.values(HAZARD_COLOR).map(c=>`<span class="lg-sw" style="background:${c}"></span>`).join(''),
     forecast:'<span class="lg-ln dash" style="border-color:#f8961e"></span>', surveys:'<span class="lg-ln"></span>', dmgrep:'<span class="lg-dot"></span>',
     evac:'<span class="lg-sw ev-order"></span><span class="lg-sw ev-warning"></span><span class="lg-sw ev-shelter"></span>',
     roads:Object.values(ROAD_CAUSE).map(v => `<span class="lg-road" style="--c:${v.color}">${esc(v.letter)}</span>`).join('')};
@@ -3243,7 +3257,8 @@ function onMapClick(ev){
   if (C.roadsOnly) return;
   const layers = ['cat-rep-dot', 'cat-eq-dot', 'cat-trop-pt', 'cat-label', 'cat-label-elev', 'cat-label-mon', 'cat-obsfp-line', 'cat-obsfp-fill', 'cat-fp-tor', 'cat-fp-hail', 'cat-evac-fill', 'cat-mesh-fill', 'cat-fire-fill', 'cat-fp-wind', 'cat-shake-fill',
     'cat-warn-fill', 'cat-evcounty-fill', 'cat-trop-cone', 'cat-fcst-fill'].filter(id => m.getLayer(id) && m.getLayoutProperty(id, 'visibility') !== 'none');
-  const hit = m.queryRenderedFeatures(box, {layers}).find(f => f.properties.eid);
+  const at = point => m.queryRenderedFeatures(point, {layers}).find(f => f.properties.eid);
+  const hit = at(p) || at(box);
   if (hit && hit.properties.eid){ select(hit.properties.eid, false); return; }
   if (CO.ready){
     const c = countyAt(ev.lngLat.lng, ev.lngLat.lat);
