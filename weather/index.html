@@ -1966,8 +1966,14 @@ body:not(.cat) .modes{max-width:100%;overflow-x:auto}
 #frontPanel button{padding:.4em .65em}
 #frontStatus{display:block;font-size:.85em;margin-bottom:.4em}
 .cat #frontPanel,.cat #frontToggle,.cat .frontImage{display:none!important}
-.frontImage{position:absolute;top:0;left:0;pointer-events:none;filter:drop-shadow(0 0 1.5px white)}
+.frontImage{position:absolute;top:0;left:0;pointer-events:none;filter:drop-shadow(0 0 1.5px white);filter:url(#wallFrontWeight) drop-shadow(0 -1px 0 rgba(255,255,255,.85)) drop-shadow(0 2px 1.3px rgba(12,24,45,.58))}
 </style>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none">
+  <defs><filter id="wallFrontWeight" color-interpolation-filters="sRGB">
+    <feMorphology in="SourceGraphic" operator="dilate" radius="1" result="edge"/>
+    <feMerge><feMergeNode in="edge"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter></defs>
+</svg>
 <section id="frontPanel" class="panel" hidden aria-label="Fronts and pressure forecast">
 <span id="frontStatus" role="status"></span>
 <div><button id="frontPlay">▶ Play</button><button data-front="0">Day 1</button><button data-front="1">Day 2</button><button data-front="2">Day 3</button><button id="frontClose" aria-label="Close fronts">✕</button></div>
