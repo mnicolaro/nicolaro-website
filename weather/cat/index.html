@@ -1969,10 +1969,40 @@ body:not(.cat) .modes{max-width:100%;overflow-x:auto}
 #frontStatus{display:block;font-size:.85em;margin-bottom:.4em}
 .cat #frontPanel,.cat #frontToggle,.cat .frontImage{display:none!important}
 .frontImage{position:absolute;top:0;left:0;pointer-events:none;filter:drop-shadow(0 0 1.5px white)}
+
+#frontGuide{box-sizing:border-box;padding:0;margin:auto;width:26em;max-width:94vw;max-height:84vh;max-height:84dvh;overflow:auto;overscroll-behavior:contain;background:#131e2b;color:white;border:1px solid #54667a;border-radius:14px;box-shadow:0 12px 60px #0008;font-size:clamp(15px,1.1vw,36px)}
+#frontGuide:not([open]){display:none}
+#frontGuide::backdrop{background:#07121e70}
+#frontGuide header{position:sticky;top:0;background:#1c2d40;display:flex;align-items:center;justify-content:space-between;padding:.5em .9em;gap:.35em}
+#frontGuide strong{font-size:1.1em}
+#frontGuide button{min-height:44px}
+#frontGuide article{display:grid;grid-template-columns:5em 1fr;gap:.8em;padding:.7em .9em;border-top:1px solid #334255;align-items:center}
+#frontGuide svg{width:100%;background:#eff5fa;border-radius:5px;padding:.28em}
+#frontGuide text{font:bold 26px Arial;text-anchor:middle}
+#frontGuide p{margin:0;line-height:1.35;color:#c4d1df;font-size:.94em}
+#frontGuide b{display:block;color:white;font-size:1.07em}
+#frontGuide footer{padding:.8em 1em;color:#a5b7cb;font-size:.82em}
+#frontPanel #frontKey{background:#d7ebff;color:#122b44;font-weight:bold}
+@media(max-width:680px),(max-height:540px) and (max-width:1100px){
+ #frontPanel>div{display:grid;grid-template-columns:1.2fr repeat(3,1fr) .9fr 44px;gap:3px}
+ #frontPanel>div button{padding:0;min-width:0;min-height:44px;font-size:clamp(12px,3.55vw,14px)}
+ #frontPanel{padding:4px}
+}
 </style>
+<dialog id="frontGuide" aria-labelledby="frontGuideTitle">
+<header><strong id="frontGuideTitle">Fronts &amp; pressure</strong><button type="button" id="guideClose">Close</button></header>
+<article><svg aria-hidden="true" viewBox="0 0 80 28"><path fill="#8525bb" d="M1 17h78v3H1z M4 17l8-12 8 12 M24 17a9 9 0 0 1 18 0 M45 17l8-12 8 12 M62 17a8 8 0 0 1 16 0"/></svg><p><b>Occluded front</b>A cold front has caught up with a warm front, lifting warm air.</p></article>
+<article><svg aria-hidden="true" viewBox="0 0 80 28"><path stroke="#99511b" stroke-width="4" stroke-dasharray="11 6" d="M1 14h78"/></svg><p><b>Surface trough</b>A stretch of lower pressure where winds can shift and showers may form.</p></article>
+<article><svg aria-hidden="true" viewBox="0 0 80 28"><path fill="#145bd3" d="M1 18h78v3H1z M5 18l9-13 9 13 M31 18l9-13 9 13 M57 18l9-13 9 13"/></svg><p><b>Cold front</b>Colder air is advancing in the direction the triangles point.</p></article>
+<article><svg aria-hidden="true" viewBox="0 0 80 28"><path fill="#d32d38" d="M1 17h78v3H1z M5 17a9 9 0 0 1 18 0 M31 17a9 9 0 0 1 18 0 M57 17a9 9 0 0 1 18 0"/></svg><p><b>Warm front</b>Warmer air is advancing toward the rounded side.</p></article>
+<article><svg aria-hidden="true" viewBox="0 0 80 28"><path fill="#145bd3" d="M1 13h20v3H1z M3 13l8-11 8 11 M41 13h20v3H41z M43 13l8-11 8 11"/><path fill="#d32d38" d="M21 13h20v3H21z M23 16a8 8 0 0 0 16 0 M61 13h18v3H61z M62 16a8 8 0 0 0 16 0"/></svg><p><b>Stationary front</b>The boundary between two air masses is moving very little.</p></article>
+<article><svg aria-hidden="true" viewBox="0 0 80 28"><text x="40" y="24" fill="#145bd3">H</text></svg><p><b>High pressure</b>Sinking air often brings clearer skies.</p></article>
+<article><svg aria-hidden="true" viewBox="0 0 80 28"><text x="40" y="24" fill="#d32d38">L</text></svg><p><b>Low pressure</b>Rising air can produce clouds and precipitation.</p></article>
+<footer>NOAA · Weather Prediction Center</footer>
+</dialog>
 <section id="frontPanel" class="panel" hidden aria-label="Fronts and pressure forecast">
 <span id="frontStatus" role="status"></span>
-<div><button id="frontPlay">▶ Play</button><button data-front="0">Day 1</button><button data-front="1">Day 2</button><button data-front="2">Day 3</button><button id="frontClose" aria-label="Close fronts">✕</button></div>
+<div><button id="frontPlay">▶ Play</button><button data-front="0">Day 1</button><button data-front="1">Day 2</button><button data-front="2">Day 3</button><button id="frontKey" aria-haspopup="dialog" aria-controls="frontGuide">Key</button><button id="frontClose" aria-label="Close fronts">✕</button></div>
 </section>
 <script>
 (function(){
@@ -2066,7 +2096,24 @@ body:not(.cat) .modes{max-width:100%;overflow-x:auto}
       status.textContent='NOAA unavailable · Tap Day '+(i+1)+' to retry';
     });
   }
+  const guide=document.getElementById('frontGuide'), key=document.getElementById('frontKey');
+  function hideGuide(){
+    if(guide.open && guide.close)guide.close();
+    else guide.removeAttribute('open');
+  }
+  key.onclick=()=>{
+    if(guide.showModal)guide.showModal();
+    else { guide.setAttribute('open',''); guide.style.cssText='position:fixed;inset:0;z-index:50;height:fit-content'; }
+    guide.scrollTop=0;
+  };
+  document.getElementById('guideClose').onclick=hideGuide;
+  guide.onclick=e=>{
+    if(e.target!==guide)return;
+    const r=guide.getBoundingClientRect();
+    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)hideGuide();
+  };
   function close(){
+    hideGuide();
     clearInterval(refresh); clear();
     if(wall.map)wall.map.off('move',position);
     panel.hidden=true; toggle.classList.remove('on');toggle.setAttribute('aria-pressed','false');
