@@ -170,6 +170,7 @@ a{color:#7cc4ff}
 
 <div id="bar" class="panel">
   <div class="modes">
+    <button id="frontToggle" aria-pressed="false" title="Fronts &amp; Pressure">Fronts</button>
     <button data-mode="radar" class="on">Radar</button>
     <button data-mode="satellite">Satellite</button>
     <button data-mode="temperature">Temperature</button>
@@ -1943,5 +1944,99 @@ else init();
 </script>
 <script src="cat/cat-export.js?v=3.4.2"></script>
 <script src="cat/cat-dashboard.js?v=20261221c"></script>
+<style>
+body:not(.cat) #bar{flex-wrap:wrap}
+body:not(.cat) .modes{max-width:100%;overflow-x:auto}
+body:not(.cat) #playRow{min-width:min(100%,32em)}
+#frontPanel{bottom:calc(var(--barH,5em) + .6em);left:50%;transform:translateX(-50%);padding:.5em;max-width:96%;width:max-content;text-align:center}
+#frontPanel div{display:flex;gap:.3em;justify-content:center;flex-wrap:wrap}
+#frontPanel button{padding:.4em .65em}
+#frontStatus{display:block;font-size:.85em;margin-bottom:.4em}
+.cat #frontPanel,.cat #frontToggle,.cat .frontImage{display:none!important}
+.frontImage{position:absolute;top:0;left:0;pointer-events:none;filter:drop-shadow(0 0 1.5px white)}
+</style>
+<section id="frontPanel" class="panel" hidden aria-label="Fronts and pressure forecast">
+<span id="frontStatus" role="status"></span>
+<div><button id="frontPlay">▶ Play</button><button data-front="0">Day 1</button><button data-front="1">Day 2</button><button data-front="2">Day 3</button><button id="frontClose" aria-label="Close fronts">✕</button></div>
+</section>
+<script>
+(function(){
+  const wall=window.WW;
+  if(!wall)return;
+  const panel=document.getElementById('frontPanel'), status=document.getElementById('frontStatus');
+  const toggle=document.getElementById('frontToggle'), play=document.getElementById('frontPlay');
+  const days=panel.querySelectorAll('[data-front]');
+  const service='https://mapservices.weather.noaa.gov/vector/rest/services/outlooks/natl_fcst_wx_chart/MapServer';
+  let current=0, frames=[], timer, refresh, playing=false, generation=0, shown;
+  // NOAA exports a fixed 8:5 Web Mercator extent. The wall is north-up with zero pitch.
+  function position(){
+    if(!shown)return;
+    const lat=y=>Math.atan(Math.sinh(y/6378137))*180/Math.PI;
+    const nw=wall.map.project([-150,lat(8627260)]);
+    const se=wall.map.project([-50,lat(1669792)]);
+    shown.style.transform='translate('+nw.x+'px,'+nw.y+'px)';
+    shown.style.width=(se.x-nw.x)+'px';
+    shown.style.height=(se.y-nw.y)+'px';
+  }
+  function stop(){
+    clearTimeout(timer); playing=false; play.textContent='▶ Play';
+  }
+  function clear(){
+    generation++; stop(); frames=[];
+    if(shown)shown.remove();
+    shown=null;
+  }
+  function show(i){
+    clearTimeout(timer);
+    current=i;
+    const token=++generation;
+    days.forEach((b,k)=>b.classList.toggle('on',k===i));
+    if(shown)shown.remove();
+    shown=null;
+    status.textContent='Loading NOAA forecast · Day '+(i+1);
+    if(!frames[i]){
+      const layer=1+12*i;
+      const img=new Image();
+      img.className='frontImage'; img.alt='';
+      frames[i]=new Promise((resolve,reject)=>{
+        const limit=setTimeout(reject,18000);
+        img.onload=()=>{clearTimeout(limit);resolve(img)};
+        img.onerror=()=>{clearTimeout(limit);reject()};
+        img.src=service+'/export?bbox=-16697923,1669792,-5565974,8627260&bboxSR=3857&imageSR=3857&size=1600,1000&dpi=150&layers=show:'+layer+','+(layer+1)+'&format=png32&transparent=true&f=image';
+      });
+    }
+    frames[i].then(img=>{
+      if(token!==generation)return;
+      shown=img; position(); wall.map.getContainer().appendChild(img);
+      status.textContent='NOAA / WPC · Fronts & Pressure · Day '+(i+1)+' forecast';
+      if(playing)timer=setTimeout(()=>show((i+1)%3),2400);
+    }).catch(()=>{
+      if(token!==generation)return;
+      frames[i]=null; stop();
+      status.textContent='NOAA unavailable · Tap Day '+(i+1)+' to retry';
+    });
+  }
+  function close(){
+    clearInterval(refresh); clear();
+    if(wall.map)wall.map.off('move',position);
+    panel.hidden=true; toggle.classList.remove('on');toggle.setAttribute('aria-pressed','false');
+  }
+  toggle.onclick=()=>{
+    if(!panel.hidden)return close();
+    if(!wall.map || document.body.classList.contains('cat'))return;
+    panel.hidden=false;toggle.classList.add('on');toggle.setAttribute('aria-pressed','true');
+    wall.map.on('move',position);show(0);
+    refresh=setInterval(()=>{const resume=playing;clear();playing=resume;if(resume)play.textContent='Ⅱ Pause';show(current)},1800000);
+  };
+  play.onclick=()=>{
+    if(playing)return stop();
+    playing=true;play.textContent='Ⅱ Pause';show((current+1)%3);
+  };
+  days.forEach((b,i)=>b.onclick=()=>{stop();show(i)});
+  document.getElementById('frontClose').onclick=close;
+  new MutationObserver(()=>{if(!panel.hidden && document.body.classList.contains('cat'))close()})
+    .observe(document.body,{attributes:true,attributeFilter:['class']});
+})();
+</script>
 </body>
 </html>
