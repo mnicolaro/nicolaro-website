@@ -1966,7 +1966,8 @@ body:not(.cat) .modes{max-width:100%;overflow-x:auto}
 #frontPanel button{padding:.4em .65em}
 #frontStatus{display:block;font-size:.85em;margin-bottom:.4em}
 .cat #frontPanel,.cat #frontToggle,.cat .frontImage{display:none!important}
-.frontImage{position:absolute;top:0;left:0;pointer-events:none;filter:url(#wallFrontWeight) drop-shadow(0 1px 0 rgba(12,24,45,.42))}
+.frontImage{position:absolute;top:0;left:0;pointer-events:none}
+.frontImage>img:first-child{filter:url(#wallFrontWeight) drop-shadow(0 1px 0 rgba(12,24,45,.42))}
 </style>
 <svg width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none">
   <defs><filter id="wallFrontWeight" color-interpolation-filters="sRGB">
