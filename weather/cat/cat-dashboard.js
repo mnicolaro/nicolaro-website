@@ -1169,6 +1169,7 @@ function winterRegion(o){
   }
   return [...counts].sort((a,b)=>b[1]-a[1])[0]?.[0] || REGION_OF[o.r?.state] || '';
 }
+const floodWatch = o => o.src === 'alert' && o.family === 'flood' && o.kind === 'watch';
 function groupObservations(O){
   const winterRegions = O.map(winterRegion);
   const parent = O.map((_, i) => i);
@@ -1239,6 +1240,8 @@ function groupObservations(O){
   const evs = [...groups.values()].map(members => ({members}));
   // watches and forecast river crests attach to the strongest overlapping event of the same family; otherwise they stand alone
   for (const o of O.filter(watchLike)){
+    // Keep the full watch footprint separate from local warnings and gauges.
+    if (floodWatch(o)) continue;
     const set = new Set(o.counties || []);
     let best = null, bestN = 0;
     for (const e of evs){
@@ -1258,6 +1261,7 @@ function groupObservations(O){
     const host = evs.find((x, j) => j < i && x.members.every(m => m.src === 'rivfc') && x.members.some(m => bboxGap(m.bbox, e.members[0].bbox) <= 1.2));
     if (host){ host.members.push(e.members[0]); evs.splice(i, 1); }
   }
+  for (const o of O.filter(floodWatch)) evs.push({members:[o]});
   for (const o of O.filter(o => o.family === 'outlook')) evs.push({members:[o]});
   return evs;
 }
@@ -1272,6 +1276,10 @@ function mergeLookalikes(evs, outlooks){
     find: for (let i = 0; i < evs.length; i++) for (let j = i + 1; j < evs.length; j++){
       const a = evs[i], b = evs[j], gap = MERGE_GAP[a.family];
       if (gap == null || a.family !== b.family || a.name !== b.name || !!a.demo !== !!b.demo) continue;
+      if (a.isFloodWatch || b.isFloodWatch){
+        if (!a.isFloodWatch || !b.isFloodWatch || a.active !== b.active) continue;
+        if (!a.members.some(x => b.members.some(y => x.a.onset <= y.a.expires && y.a.onset <= x.a.expires && bboxGap(x.bbox,y.bbox) <= 0.65))) continue;
+      }
       const t = FAMILY[a.family].t*3600000;
       if (a.t0 > b.t1 + t || b.t0 > a.t1 + t || bboxGap(a.bbox, b.bbox) > gap) continue;
       const ka = a.members.filter(m => m.key).map(m => m.key), kb = b.members.filter(m => m.key).map(m => m.key);
@@ -1597,14 +1605,15 @@ function assess(ev, outlooks){
   }[ev.primary] || FAMILY[ev.family].label;
   const topFire = ev.fires.slice().sort((a, b) => b.fire.acres - a.fire.acres)[0];
   const fireName = topFire && (/\b(fire|complex)$/i.test(topFire.fire.name) ? topFire.fire.name : topFire.fire.name + ' Fire');
-  ev.name = storm ? `${storm.kind.replace('Major hurricane', 'Hurricane')} ${storm.name} — ${ev.region}`
+  ev.isFloodWatch = M.every(floodWatch);
+  ev.name = ev.isFloodWatch ? `${ev.region} — Flood watch` : storm ? `${storm.kind.replace('Major hurricane', 'Hurricane')} ${storm.name} — ${ev.region}`
     : topFire ? `${fireName}${ev.fires.length > 1 ? ' + ' + (ev.fires.length - 1) + ' more' : ''} — ${topFire.fire.state || ev.region}`
     : M.every(watchLike) && M.some(m => m.src === 'rivfc') ? `${ev.region} — River flooding forecast`
     : ev.family === 'outlook' ? `${ev.region} — Severe storm risk` : M.every(m => m.src === 'mesh') ? `${ev.region} — Radar-estimated hail`
     : ev.family === 'evac' ? `${ev.evacZones[0] && ev.evacZones[0].z.county ? ev.evacZones[0].z.county.replace(/ County$/i, '').replace(/\b\w+/g, w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()) + ' County, ' + ev.evacZones[0].z.state : ev.region} — ${ev.evacOrders ? 'Evacuation orders' : M.every(m => m.stale) ? 'Long-standing evacuation zones' : 'Evacuations'}`
     : ev.family === 'quake' && ev.quake
     ? `${ev.quake.place.replace(/^\d+ km [NSEW]+ of /, '')} — ${pname}` : `${ev.region} — ${pname}`;
-  ev.type = ev.family === 'outlook' ? 'Forecast threat · ' + S.outlook.v : DAMAGE[ev.primary] ? DAMAGE[ev.primary].label : FAMILY[ev.family].label;
+  ev.type = ev.isFloodWatch ? 'Flood watch' : ev.family === 'outlook' ? 'Forecast threat · ' + S.outlook.v : DAMAGE[ev.primary] ? DAMAGE[ev.primary].label : FAMILY[ev.family].label;
   if (ev.family === 'outlook') ev.forecastEscalation = ev.fcst[0].day === 1 ? 0.75 : 0.5;
   ev.inOutlook = outlooks.find(o => o.cat !== 'SLGT' && o.day === 1 && inGeom([(ev.bbox[0] + ev.bbox[2])/2, (ev.bbox[1] + ev.bbox[3])/2], o.geom));
   score(ev);
@@ -1779,6 +1788,15 @@ function rebuild(){
       // Phase 3: history register, escalation tracking and CAT alerts. Until every core feed has answered once in this
       // session the run only records a baseline, so partially loaded data is never reported as escalation or as an alert.
       trackEvents(evs, now, !trackReady);
+      // Feed updates can replace the first bulletin and change the event ID.
+      if (detailOpen && selId && !evs.some(e=>e.id === selId)){
+        const previous = EVENTS.find(e=>e.id === selId);
+        const next = previous && evs.filter(e=>e.family === previous.family &&
+          e.isFloodWatch === previous.isFloodWatch && e.region === previous.region &&
+          ((previous.recId && previous.recId === e.recId) || e.members.some(m=>previous.members.some(p=>p.uid === m.uid))));
+        if (next?.length === 1) selId = next[0].id;
+        else { clearEventSelection(); infoToast('Event updated. Select a current event.'); }
+      }
       EVENTS = evs; lastBuild = now;
       if (trackReady) evaluateAlerts(evs, now);
       if (ready) trackReady = true;
@@ -2030,8 +2048,18 @@ function wire(){
   $('#kPeriod').addEventListener('click', e => { const b = e.target.closest('[data-h]'); if (!b) return; setPeriod(+b.dataset.h); });
   $('#kList').addEventListener('click', e => { const b = e.target.closest('[data-ev]'); if (b) select(b.dataset.ev, true); const m = e.target.closest('.k-more'); if (m){ F.limit += 60; render(); } });
   $('#kBack').addEventListener('click', closeDetail);
-  $('#kZoom2').addEventListener('click', () => zoomToEvent(selId));
-  $('#kZoomEv').addEventListener('click', () => zoomToEvent(selId));
+  $('#kZoom2').addEventListener('click', () => {
+    if (getComputedStyle($('#kDetail')).position === 'fixed'){
+      $('#kDetail').hidden = true;
+      $('#kZoomEv span').textContent = 'Event details';
+      $('.k-mapwrap').scrollIntoView({block:'center'});
+    }
+    zoomToEvent(selId);
+  });
+  $('#kZoomEv').addEventListener('click', () => {
+    if ($('#kDetail').hidden && selId) select(selId, false);
+    else zoomToEvent(selId);
+  });
   $('#kAllEv').addEventListener('click', closeDetail);
   $('#kLayersBtn').addEventListener('click', () => { layersOpen = !layersOpen; if (layersOpen && roadsOpen){ roadsOpen = false; renderRoadsPanel(); } renderLayers(); });
   $('#kRoadsToggle').addEventListener('click', () => {
@@ -2905,6 +2933,7 @@ function exportRoads(kind, scope){
 // Event selection is temporary. All Events always returns to the national extent.
 function select(id, fromList){
   selId = id; detailOpen = true;
+  $('#kZoomEv span').textContent = 'Zoom to event';
   $('#kDetail').hidden = false; $('#kZoomEv').hidden = false; $('#kAllEv').hidden = false;
   render();
   zoomToEvent(id);
@@ -2924,7 +2953,7 @@ function zoomToEvent(id){
   viewVersion++;
   const e = EVENTS.find(x => x.id === id), m = W.map; if (!e || !m) return;
   const b = e.bbox, pad = Math.max(0.15, (b[2] - b[0])*.15);
-  m.fitBounds([[b[0] - pad, b[1] - pad], [b[2] + pad, b[3] + pad]], {padding:40, maxZoom:9, duration:1200});
+  m.fitBounds([[b[0] - pad, b[1] - pad], [b[2] + pad, b[3] + pad]], {padding:40, maxZoom:9, duration:1200, retainPadding:false});
 }
 function renderDetail(){
   const e = EVENTS.find(x => x.id === selId), B = $('#kDBody');
@@ -2950,7 +2979,8 @@ function renderDetail(){
     .map(([kk, n, w]) => `<tr><td>${n}</td><td class="n">${w}%</td><td class="n">${e.factors[kk] == null ? '<span class="k-note">missing</span>' : Math.round(e.factors[kk]*100)}</td><td class="k-note">${esc(e.why[kk] || '')}</td></tr>`).join('');
   const reps = e.reports.slice().sort((a, b) => b.t1 - a.t1).slice(0, 25).map(m => `<div class="k-rep" ${flyAttr(m)}><b>${esc(m.r.type)}${m.r.mag != null ? ' · ' + esc(m.r.mag) + ' ' + esc(String(m.r.unit).toLowerCase()) : ''}${m.damage ? ' · <span style="color:var(--m-teal)">describes damage</span>' : ''}</b>
     <span class="k-note">${esc(m.r.city)}${m.r.state ? ', ' + esc(m.r.state) : ''} · ${esc(when(m.t1))} · ${esc(m.r.source || '')} · ${evidenceOf(m.r)}</span>${m.r.remark ? `<div>${esc(W.clip(m.r.remark, 300))}</div>` : ''}</div>`).join('');
-  const warns = e.alerts.concat(e.related).sort((a, b) => b.a.sent - a.a.sent).slice(0, 20).map(m => `<li ${flyAttr(m)}>${esc(m.a.event)} — ${esc(m.a.sender)} · issued ${esc(when(m.a.sent))} · ${m.active ? 'in effect until ' + esc(when(m.a.expires)) : 'expired ' + esc(when(m.a.expires))} · <a href="#" data-alert="${esc(m.uid)}">Read alert</a></li>`).join('');
+  const relatedAlerts = e.related.filter(m => m.src === 'alert' && m.a);
+  const warns = e.alerts.concat(relatedAlerts).sort((a, b) => b.a.sent - a.a.sent).slice(0, 20).map(m => `<li ${flyAttr(m)}>${esc(m.a.event)} — ${esc(m.a.sender)} · issued ${esc(when(m.a.sent))} · ${m.active ? 'in effect until ' + esc(when(m.a.expires)) : 'expired ' + esc(when(m.a.expires))} · <a href="#" data-alert="${esc(m.uid)}">Read alert</a></li>`).join('');
   const surv = e.surveys.map(m => { const p = m.f.properties || {}; return `<li ${flyAttr(m)}>${esc(m.ef || p.efscale || 'Damage')} path · ${p.length ? (+p.length).toFixed(1) + ' mi long' : ''}${p.width ? ' · ' + Math.round(p.width) + ' yd wide' : ''}${+p.injuries ? ' · ' + p.injuries + ' injured' : ''}${+p.fatalities ? ' · ' + p.fatalities + ' killed' : ''} · ${esc(when(m.t0))}${p.comments ? '<br><span class="k-note">' + esc(W.clip(p.comments, 260)) + '</span>' : ''}</li>`; }).join('');
   const limits = eventLimits(e);
   const srcLinks = [
@@ -2970,6 +3000,7 @@ function renderDetail(){
   B.innerHTML = `
     ${e.demo ? '<div class="k-demo" style="margin-top:.6em">DEMONSTRATION EVENT — simulated, not live data</div>' : ''}
     <h2>${esc(e.name)}</h2>
+    ${e.isFloodWatch ? '<p><b>Watch area</b> · ' + esc(e.states.join(', ')) + ' · ' + e.counties.size + ' counties</p>' : ''}
     <div class="pc-${k}" style="display:flex;gap:.6em;align-items:center;flex-wrap:wrap;margin:.3em 0 .2em">
       <span class="k-badge">${glyph} ${label}${e.score != null ? ' — ' + e.score + '/100' : ''}</span>
       <span class="k-tag">${st[1]} ${esc(st[0])}</span><span class="k-tag">${esc(e.status)}</span><span class="k-tag">Confidence: ${esc(e.confidence)}</span>
@@ -3015,7 +3046,7 @@ function renderDetail(){
     ${e.alertHits && e.alertHits.length ? `<h3>CAT alert conditions met</h3><ul class="k-list2">${e.alertHits.map(h => `<li>${esc(h.text)}</li>`).join('')}</ul>` : ''}
     <h3>Supporting evidence</h3>
     ${warns ? `<p><b>Related warnings & watches (${e.alerts.length + e.related.length})</b></p><ul class="k-list2">${warns}</ul>` : ''}
-    ${e.related.length ? '<p class="k-note">Nearby watches are listed for context only; they do not enlarge this event\'s counties or footprint.</p>' : ''}
+    ${relatedAlerts.length ? '<p class="k-note">Nearby watches are listed for context only; they do not enlarge this event\'s counties or footprint.</p>' : ''}
     ${surv ? `<p><b>Official damage surveys</b></p><ul class="k-list2">${surv}</ul>` : ''}
     ${e.rivers.length ? `<p><b>River gauges in flood</b></p><ul class="k-list2">${e.rivers.map(m => `<li ${flyAttr(m)}>${esc(m.f.properties.location)} — ${esc(m.river)} flooding (${esc(m.f.properties.observed)} ${esc(m.f.properties.units || '')})</li>`).join('')}</ul>` : ''}
     ${e.storm ? `<p><b>Tropical cyclone (NHC advisory ${esc(e.storm.adv)})</b></p><ul class="k-list2"><li>${esc(e.storm.kind)} ${esc(e.storm.name)}${e.storm.kt ? ' · ' + Math.round(e.storm.kt*1.15078/5)*5 + ' mph sustained' : ''}${e.storm.mslp && e.storm.mslp < 1100 ? ' · ' + e.storm.mslp + ' mb' : ''} · center ${e.storm.lat.toFixed(1)}°N ${Math.abs(e.storm.lon).toFixed(1)}°W${e.storm.advDate ? ' · ' + esc(e.storm.advDate) : ''}</li>
@@ -3257,9 +3288,20 @@ function onMapClick(ev){
   if (C.roadsOnly) return;
   const layers = ['cat-rep-dot', 'cat-eq-dot', 'cat-trop-pt', 'cat-label', 'cat-label-elev', 'cat-label-mon', 'cat-obsfp-line', 'cat-obsfp-fill', 'cat-fp-tor', 'cat-fp-hail', 'cat-evac-fill', 'cat-mesh-fill', 'cat-fire-fill', 'cat-fp-wind', 'cat-shake-fill',
     'cat-warn-fill', 'cat-evcounty-fill', 'cat-trop-cone', 'cat-fcst-fill'].filter(id => m.getLayer(id) && m.getLayoutProperty(id, 'visibility') !== 'none');
-  const at = point => m.queryRenderedFeatures(point, {layers}).find(f => f.properties.eid);
-  const hit = at(p) || at(box);
-  if (hit && hit.properties.eid){ select(hit.properties.eid, false); return; }
+  const live = new Map(EVENTS.map(e => [e.id,e]));
+  const at = point => [...new Set(m.queryRenderedFeatures(point, {layers})
+    .map(f => f.properties.eid).filter(id => live.has(id)))];
+  const hits = at(p);
+  if (hits.length > 1 && hits.some(id => live.get(id).isFloodWatch)){
+    openModal('Events at this location', hits.map(id => {
+      const e = live.get(id);
+      return `<p><button style="white-space:normal;max-width:100%" data-location-event="${esc(id)}">${esc(e.name)} · ${esc(e.status)} · ${e.counties.size} counties</button></p>`;
+    }).join(''));
+    $$('#kMBody [data-location-event]').forEach(b => b.onclick = () => { closeModal(); select(b.dataset.locationEvent, false); });
+    return;
+  }
+  const id = hits[0] || at(box)[0];
+  if (id){ select(id, false); return; }
   if (CO.ready){
     const c = countyAt(ev.lngLat.lng, ev.lngLat.lat);
     if (c) openCounty(c);
@@ -3830,7 +3872,7 @@ const AREA_GROUP = [[/^(Winter storm|Blizzard|Ice storm)$/, 'Winter weather'], [
   [/^(Tornadoes & severe storms|Severe hail|Damaging winds|Radar-estimated hail|Severe storm risk)$/, 'Severe storms'], [/^(High winds)$/, 'High winds'], [/^(Extreme heat)$/, 'Extreme heat']];
 function alertArea(name){
   const m = /^(.+?) — (.+)$/.exec(name || '');
-  if (!m || !REGIONS.includes(m[1])) return name;
+  if (!m || !REGIONS.includes(m[1]) || m[2] === 'Flood watch') return name;
   for (const [re, g] of AREA_GROUP) if (re.test(m[2])) return m[1] + ' — ' + g;
   return name;
 }
