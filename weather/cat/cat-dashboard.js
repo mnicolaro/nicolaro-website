@@ -1953,8 +1953,27 @@ function demoPhase2(O, now, ell){
 
 // ---------------------------------------------------------------- filtering, metrics
 const F = {priority:'all', peril:'all', region:'all', state:'all', status:'all', sort:'priority', limit:60};
-function filtered(){
+let eventListMode = 'monitor';
+const listFilterKeys = ['priority','peril','region','state','status','sort','limit'];
+const savedListFilters = {};
+function developingThreat(e){
+  if (e.historical || e.status === 'Historical' || e.status === 'Ended') return false;
+  if (e.status === 'Forecast' || (e.family === 'outlook' && e.active)) return true;
+  if (e.storm && e.active) return true;
+  if ((e.rivfc || []).some(m => m.active !== false)) return true;
+  return [...(e.alerts||[]),...(e.related||[])].some(m => m.active && m.kind === 'watch');
+}
+function setEventListMode(mode){
+  if (!['monitor','developing'].includes(mode) || mode === eventListMode) return;
+  savedListFilters[eventListMode] = Object.fromEntries(listFilterKeys.map(k=>[k,F[k]]));
+  eventListMode=mode;
+  Object.assign(F,savedListFilters[mode] || {priority:'all',peril:'all',region:'all',state:'all',status:'all',sort:'priority',limit:60});
+  for(const [id,k] of [['#fPri','priority'],['#fPer','peril'],['#fReg','region'],['#fSt','state'],['#fStat','status'],['#kSort','sort']]) $(id).value=F[k];
+  closeDetail();
+}
+function filtered(ignoreMode=false){
   return EVENTS.filter(e => {
+    if (!ignoreMode && eventListMode === 'developing' && !developingThreat(e)) return false;
     if (F.priority === 'ch' && !(e.pclass === 'crit' || e.pclass === 'high')) return false;
     if (F.priority !== 'all' && F.priority !== 'ch' && e.pclass !== F.priority) return false;
     if (F.peril === 'hail' ? !(e.perils && e.perils.has('hail')) : F.peril !== 'all' && e.family !== F.peril && !(F.peril === 'forecast' && e.family === 'outlook')) return false;   // 3.2.2: hail
@@ -2054,6 +2073,7 @@ function build(){
         <div class="row1"><h2>National event monitoring</h2><button id="kClear" hidden>Reset filters ✕</button><button id="kExport" title="Export the listed events">Export</button><select id="kSort" aria-label="Sort events">
           <option value="priority">Priority</option><option value="recent">Most recent</option><option value="severity">Severity</option>
           <option value="extent">Geographic extent</option><option value="reports">Public reports</option><option value="type">Event type</option></select></div>
+        <div class="k-chips" id="kEventMode" role="group" aria-label="Event list mode"><button data-event-mode="monitor" aria-pressed="true" class="on" style="flex:1">Event Monitoring</button><button data-event-mode="developing" aria-pressed="false" style="flex:1">Developing Threats</button></div>
         <div class="k-fbar" id="kFBar" role="status" hidden><span class="t"></span><button id="kReset">Reset to default</button></div>
         <div class="k-chips" id="kPeriod" role="group" aria-label="Monitoring period">${PERIODS.map(([h, l]) => `<button data-h="${h}">${l}</button>`).join('')}</div>
         <div class="row2">
@@ -2100,6 +2120,7 @@ function wire(){
   $('#kFPill').addEventListener('click', resetFilters);
   for (const [id, k] of [['#fPri', 'priority'], ['#fPer', 'peril'], ['#fReg', 'region'], ['#fSt', 'state'], ['#fStat', 'status']])
     $(id).addEventListener('change', e => { F[k] = e.target.value; F.limit = 60; render(); });
+  $('#kEventMode').addEventListener('click',e=>{const b=e.target.closest('[data-event-mode]'); if(b) setEventListMode(b.dataset.eventMode);});
   $('#kPeriod').addEventListener('click', e => { const b = e.target.closest('[data-h]'); if (!b) return; setPeriod(+b.dataset.h); });
   $('#kList').addEventListener('click', e => { const b = e.target.closest('[data-ev]'); if (b) select(b.dataset.ev, true); const m = e.target.closest('.k-more'); if (m){ F.limit += 60; render(); } });
   $('#kBack').addEventListener('click', closeDetail);
@@ -2196,7 +2217,7 @@ function resetFilters(){
   for (const [id, k] of [['#fPri', 'priority'], ['#fPer', 'peril'], ['#fReg', 'region'], ['#fSt', 'state'], ['#fStat', 'status']]){ F[k] = 'all'; $(id).value = 'all'; }
   F.sort = 'priority'; $('#kSort').value = 'priority'; F.limit = 60;
   // The monitoring period is a remembered setting and is deliberately left alone here.
-  infoToast(`Filters reset · still showing ${periodLabel(C.period).toLowerCase()}`);
+  infoToast(`Filters reset · ${eventListMode==='developing'?'developing threats':'all events'} · ${periodLabel(C.period).toLowerCase()}`);
   if (detailOpen || selId) closeDetail(); else render();
 }
 let infoTimer = null;
@@ -2211,6 +2232,7 @@ function render(){
   if (!built || !CAT.active) return;
   renderHeader();
   const list = filtered();
+  $('#kEventMode [data-event-mode]').forEach(b=>{const on=b.dataset.eventMode===eventListMode;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));});
   // state filter options follow the data
   const sts = [...new Set(EVENTS.flatMap(e => e.states))].sort();
   const fs = $('#fSt'), cur = fs.value;
@@ -2230,10 +2252,10 @@ function render(){
   if (C.demo && !banner){ banner = document.createElement('div'); banner.id = 'kDemoBanner'; banner.className = 'k-demo';
     banner.textContent = 'DEMONSTRATION DATA — simulated events for testing the display. Not live. Turn off in Settings.'; $('#cat .k-cards').before(banner); }
   if (!C.demo && banner) banner.remove();
-  renderCards(list);
+  renderCards(eventListMode==='developing' ? filtered(true) : list);
   renderBadges();
   renderList(list);
-  renderMap(list);
+  renderMap(eventListMode==='developing' ? filtered(true) : list);
   if (detailOpen) renderDetail();
 }
 
@@ -2268,6 +2290,7 @@ function rowHtml(e){
   const [k, label, glyph] = e.pclass ? classInfo(e.pclass) : ['na', 'Unscored', '◌'];
   const st = STAGES[e.historical ? 6 : e.stage];
   const tags = [`<span class="k-tag">${st[1]} ${esc(st[0])}</span>`, `<span class="k-tag">${esc(e.status)}</span>`];
+  if (eventListMode==='developing' && developingThreat(e) && e.status!=='Forecast') tags.push('<span class="k-tag">◌ Developing threat</span>');
   if (e.demo) tags.unshift('<span class="k-tag demo">DEMO</span>');
   if (e.isNew) tags.push('<span class="k-tag new">NEW</span>');
   if (e.escalated) tags.push(`<span class="k-tag up" title="${esc(e.escWhy.join('; '))}">▲ Escalating: ${esc(W.clip(e.escWhy[0] || '', 48))}</span>`);
@@ -2292,7 +2315,7 @@ function renderList(list){
   if (!sorted.length){
     const src = W.SRC.alerts;
     L.innerHTML = `<div class="k-empty">${!C.demo && (!src || !src.everOk) ? 'Waiting for data sources…' :
-      EVENTS.length ? `No events match these filters (${EVENTS.length} events hidden). Tap “Clear filters” to show everything.` : `No qualifying events in the ${periodLabel(C.period).toLowerCase()}. Data sources are being monitored.`}</div>`;
+      eventListMode==='developing' ? 'No developing threats match the available forecast products, active watches and filters.' : EVENTS.length ? `No events match these filters (${EVENTS.length} events hidden). Tap “Clear filters” to show everything.` : `No qualifying events in the ${periodLabel(C.period).toLowerCase()}. Data sources are being monitored.`}</div>`;
     return;
   }
   L.innerHTML = sorted.slice(0, F.limit).map(rowHtml).join('') +
