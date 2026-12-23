@@ -2109,10 +2109,18 @@ function threatPeriodLines(t,a,b){
   if(!parts.length&&!t.event)return [];
   if(t.event&&!(t.start<b&&t.end>a))return [];
   const label=parts.length?threatLabel({...t,parts}):t.label;
-  const states=parts.length?threatLocation({...t,parts,bbox:parts.map(p=>p.bbox).reduce(bboxUnion)}).states:t.states;
+  const peak=parts.length?parts.filter(p=>p.rank===Math.max(...parts.map(q=>q.rank))):[];
+  const states=peak.length?[...new Set(peak.flatMap(p=>outlookStates(p.geom)))]:t.states;
+  const cities=peak.length&&Array.isArray(W.CITIES)?[...new Set(W.CITIES.filter(([n,lat,lon])=>peak.some(p=>inGeom([lon,lat],p.geom))).map(([n,lat,lon])=>{
+    const st=CO.ready?countyAt(lon,lat)?.st:null;
+    return st?n+', '+st:n;
+  }))]:[];
+  const bounds=peak.length?peak.map(p=>p.bbox).reduce(bboxUnion):null;
+  const localized=bounds&&bounds[2]-bounds[0]<=4&&bounds[3]-bounds[1]<=3;
+  const location=localized&&cities.length&&cities.length<=4?'forecast near '+cities.join(' / '):states.length?'forecast in '+states.join(', ')+(cities.length?' (including '+cities.slice(0,4).join(' / ')+')':''):'see mapped footprint';
   const start=Math.max(a,parts.length?Math.min(...parts.map(p=>p.start)):t.start);
   const end=Math.min(b,parts.length?Math.max(...parts.map(p=>p.end)):t.end);
-  return [t.region+' — '+t.title+': '+label+'; '+(states.length?'forecast areas in '+states.join(', '):'see mapped footprint')+'. '+when(start)+' – '+when(end)+'.'];
+  return [t.region+' — '+t.title+': '+label+'; '+location+'. '+when(start)+' – '+when(end)+'.'];
 }
 function threatOutlookSection(threats,now){
   return {h:'Developing threats',sub:['Next 24 hours','24 to 48 hours','48 to 72 hours'].map((name,i)=>{
