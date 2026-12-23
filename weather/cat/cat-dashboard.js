@@ -16,7 +16,7 @@
 'use strict';
 const W = window.WW;
 if (!W) return;
-const BUILD = '3.4.5';
+const BUILD = '3.4.6';
 // Shared files are resolved from this script's own address, never from the page address: switching views changes the
 // address to /weather/cat/, which would otherwise send data/… requests to /weather/cat/data/… (the board opens /weather/ first).
 const SELF = (document.currentScript && document.currentScript.src) || '';
@@ -1956,19 +1956,157 @@ const F = {priority:'all', peril:'all', region:'all', state:'all', status:'all',
 let eventListMode = 'monitor';
 const listFilterKeys = ['priority','peril','region','state','status','sort','limit'];
 const savedListFilters = {};
-function developingThreat(e){
-  if (e.historical || e.status === 'Historical' || e.status === 'Ended') return false;
-  if (e.status === 'Forecast' || (e.family === 'outlook' && e.active)) return true;
-  if (e.storm && e.active) return true;
-  if ((e.rivfc || []).some(m => m.active !== false)) return true;
-  return [...(e.alerts||[]),...(e.related||[])].some(m => m.active && m.kind === 'watch');
+
+/* Independent three-day forecast shortlist. Forecast impact categories are not observed CAT scores. */
+const THREAT_MAX = 4, THREAT_HOUR = 3600000;
+const threatFeed = {winter:null,flood:null};
+let threatLoading = null, threatAttempt = 0, shownThreats = [];
+const threatConfig = {
+  winter:{base:'outlooks/wpc_wssi', offset:0, where:"impact IN ('MODERATE','MAJOR','EXTREME')", title:'Winter storm impacts', source:'NOAA WPC Winter Storm Severity Index', url:'https://www.wpc.ncep.noaa.gov/wwd/wssi/wssi.php',
+    ranks:{MODERATE:2,MAJOR:3,EXTREME:4}},
+  flood:{base:'hazards/wpc_precip_hazards', offset:-1, where:'dn >= 2', title:'Excessive rainfall / flash flooding', source:'NOAA WPC Excessive Rainfall Outlook', url:'https://www.wpc.ncep.noaa.gov/qpf/excessive_rainfall_outlook_ero.php',
+    ranks:{2:2,3:3,4:4}}
+};
+function threatDate(v){
+  if (v == null || v === '') return NaN;
+  if (typeof v === 'number') return v > 1e11 ? v : NaN;
+  const str=String(v).trim(), m=str.match(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)?$/);
+  if(m) return Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+(m[5]||0));
+  return Date.parse(str.replace(/ UTC$/i,'Z').replace(/^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d(?::\d\d)?)$/,'$1T$2Z'));
 }
+function threatWindow(start,end,now){
+  return Number.isFinite(start)&&Number.isFinite(end)&&end>start&&end>now&&start<now+72*THREAT_HOUR;
+}
+function forecastParts(features,kind,day,now){
+  const c=threatConfig[kind], out=[];
+  for(const f of features||[]){
+    const p=f.properties||{}, start=threatDate(p.start_time), end=threatDate(p.end_time), issued=threatDate(p.issue_time);
+    const category=kind==='winter'?String(p.impact||'').toUpperCase():String(p.dn);
+    const rank=c.ranks[category];
+    if(!rank||!threatWindow(start,end,now)||!Number.isFinite(issued)||issued>now+THREAT_HOUR||issued<now-36*THREAT_HOUR) continue;
+    for(const poly of polysOf(f.geometry)){
+      const geom={type:'Polygon',coordinates:poly}, area=geomArea(geom);
+      // Exclude tiny isolated pockets of moderate winter weather, but retain major/extreme areas.
+      if(!Number.isFinite(area)||area<(kind==='winter'&&rank===2?100:5)) continue;
+      out.push({kind,day,start,end,issued,rank,category,geom,bbox:bboxOf(geom),area,source:c.source,url:c.url,title:c.title});
+    }
+  }
+  return out;
+}
+function loadThreatForecasts(force=false){
+  if(C.demo||threatLoading||(!force&&Date.now()-threatAttempt<15*60000)) return threatLoading||Promise.resolve();
+  threatAttempt=Date.now();
+  threatLoading=Promise.all(Object.entries(threatConfig).map(async ([kind,c])=>{
+    const outcome=await Promise.allSettled([1,2,3].map(async day=>{
+      const url='https://mapservices.weather.noaa.gov/vector/rest/services/'+c.base+'/MapServer/'+(day+c.offset)+'/query?'+new URLSearchParams({where:c.where,outFields:'impact,dn,start_time,end_time,issue_time'.split(',').filter(x=>kind==='winter'?x!=='dn':x!=='impact').join(','),returnGeometry:'true',outSR:'4326',maxAllowableOffset:'0.025',geometryPrecision:'3',f:'geojson'});
+      const j=await getJSON(url);
+      if(!fcOK(j)||j.exceededTransferLimit||j.properties?.exceededTransferLimit) throw Error('Incomplete forecast response');
+      const pieces=forecastParts(j.features,kind,day,Date.now());
+      // Nonempty data with wholly unparseable validity fields is a feed failure, not a quiet forecast.
+      if(j.features.length&&!j.features.some(f=>Number.isFinite(threatDate(f.properties?.start_time))&&Number.isFinite(threatDate(f.properties?.end_time))&&Number.isFinite(threatDate(f.properties?.issue_time)))) throw Error('Unrecognized forecast dates');
+      return pieces;
+    }));
+    const parts=outcome.flatMap(r=>r.status==='fulfilled'?r.value:[]);
+    const complete=outcome.every(r=>r.status==='fulfilled');
+    threatFeed[kind]={parts,time:Date.now(),complete};
+    W.srcMark(kind==='winter'?'wpcwinter':'wpcflood',complete,complete?null:Error('One or more forecast days unavailable'),complete?Date.now():undefined);
+  })).finally(()=>{threatLoading=null; if(CAT.active&&eventListMode==='developing') render();});
+  return threatLoading;
+}
+function spcForecastParts(now){
+  const result=[];
+  for(const day of [1,2,3]){
+    if(W.SRC['spc'+day]?.ok===false) continue;
+    const j=W.spc[day];
+    for(const f of j?.features||[]){
+      const p=f.properties||{}, rank={SLGT:2,ENH:3,MDT:4,HIGH:5}[p.LABEL];
+      const start=threatDate(p.VALID),end=threatDate(p.EXPIRE),issued=threatDate(p.ISSUE);
+      if(!rank||!threatWindow(start,end,now)||!Number.isFinite(issued)||issued<now-36*THREAT_HOUR||issued>now+THREAT_HOUR) continue;
+      for(const poly of polysOf(f.geometry)){
+        const geom={type:'Polygon',coordinates:poly},area=geomArea(geom);
+        if(area>=5)result.push({kind:'severe',day,start,end,issued,rank,category:p.LABEL,geom,bbox:bboxOf(geom),area,source:'NOAA Storm Prediction Center',url:'https://www.spc.noaa.gov/products/outlook/',title:'Severe thunderstorm risk'});
+      }
+    }
+  }
+  return result;
+}
+function threatGroups(parts){
+  const groups=[];
+  for(const p of parts.slice().sort((a,b)=>b.area-a.area)){
+    const g=groups.find(g=>g.kind===p.kind&&g.parts.some(q=>bboxGap(q.bbox,p.bbox)<=1.0&&p.start<=q.end+THREAT_HOUR&&q.start<=p.end+THREAT_HOUR)&&(()=>{
+      const b=bboxUnion(g.bbox,p.bbox);return b[2]-b[0]<=17&&b[3]-b[1]<=12;
+    })());
+    if(g){g.parts.push(p);g.bbox=bboxUnion(g.bbox,p.bbox);g.rank=Math.max(g.rank,p.rank);g.start=Math.min(g.start,p.start);g.end=Math.max(g.end,p.end);g.area+=p.area;}
+    else groups.push({...p,parts:[p]});
+  }
+  return groups;
+}
+function threatLabel(t){
+  const top=t.parts.reduce((a,b)=>a.rank>=b.rank?a:b);
+  return t.kind==='winter'?top.category.charAt(0)+top.category.slice(1).toLowerCase()+' impacts':
+    t.kind==='flood'?({2:'Slight',3:'Moderate',4:'High'}[top.category]+' flash flood risk'):
+    ({SLGT:'Slight',ENH:'Enhanced',MDT:'Moderate',HIGH:'High'}[top.category]+' severe risk');
+}
+function threatLocation(t){
+  const states=[...new Set(t.parts.flatMap(p=>outlookStates(p.geom)))];
+  const regions=[...new Set(states.map(st=>REGION_OF[st]).filter(Boolean))];
+  if(regions.length) return {region:regions.slice(0,2).join(' / '),states};
+  const x=(t.bbox[0]+t.bbox[2])/2,y=(t.bbox[1]+t.bbox[3])/2;
+  return {region:x>-80?(y>=39?'Northeast':'East Coast'):x>-95?(y>=38?'Midwest':'South'):x>-110?'Central U.S.':'Western U.S.',states};
+}
+function threatShortlist(now=Date.now()){
+  const parts=C.demo?[]:[...Object.values(threatFeed).flatMap(f=>f&&now-f.time<3*THREAT_HOUR?f.parts:[]),...spcForecastParts(now)].filter(p=>threatWindow(p.start,p.end,now));
+  const groups=threatGroups(parts).map(t=>({...t,...threatLocation(t),label:threatLabel(t)}));
+  // Only significant real future-onset watches/warnings; do not recycle an ongoing event or an un-timed river forecast.
+  const upcoming=EVENTS.filter(e=>!e.historical&&e.score>=40).flatMap(e=>{
+    const alerts=[...(e.alerts||[]),...(e.related||[])].filter(m=>m.active&&m.a&&m.a.onset>now&&threatWindow(m.a.onset,m.a.expires,now)&& /Watch|Warning/.test(m.a.event));
+    if(!alerts.length) return [];
+    const bb=alerts.map(m=>m.bbox).reduce(bboxUnion);
+    if(groups.some(g=>g.kind===(e.family==='outlook'?'severe':e.family)&&bboxGap(g.bbox,bb)<1.5))return [];
+    return [{kind:e.family,event:e,region:e.region,states:e.states,title:alerts[0].a.event,source:'National Weather Service',rank:e.score>=80?4:e.score>=65?3:2,area:0,bbox:bb,start:Math.min(...alerts.map(m=>m.a.onset)),end:Math.max(...alerts.map(m=>m.a.expires)),label:'Upcoming official alert',alerts}];
+  });
+  const sorted=groups.concat(upcoming).sort((a,b)=>b.rank-a.rank||b.area-a.area||a.start-b.start);
+  const result=[];
+  for(const t of sorted){
+    if(result.some(g=>g.kind===t.kind&&bboxGap(g.bbox,t.bbox)<1.0&&t.start<=g.end&&g.start<=t.end))continue;
+    result.push(t);if(result.length===THREAT_MAX)break;
+  }
+  return result;
+}
+function renderThreatList(){
+  shownThreats=threatShortlist();
+  const L=$('#kList'), now=Date.now();
+  const unavailable=Object.entries(threatFeed).filter(([k,f])=>!f||!f.complete||now-f.time>=3*THREAT_HOUR).map(([k])=>k==='winter'?'winter impact':'rainfall');
+  const spcMissing=[1,2,3].some(d=>!W.SRC['spc'+d]?.everOk||W.SRC['spc'+d]?.ok===false);
+  if(spcMissing)unavailable.push('severe weather');
+  const gap=unavailable.length?'<div class="k-empty" style="font-size:.85em">'+esc((threatLoading?'Updating forecast feeds: ':'Forecast coverage incomplete: ')+unavailable.join(', ')+'.')+'</div>':'';
+  L.innerHTML='<div class="k-empty" style="padding:.6em">Next 72 hours · up to '+THREAT_MAX+' significant threats · forecast risks, not observed damage</div>'+shownThreats.map((t,i)=>{
+    const k=t.rank>=4?'crit':t.rank===3?'high':'elev', early=Math.max(now,t.start);
+    const timing=when(early)+' – '+when(Math.min(t.end,now+72*THREAT_HOUR));
+    return '<button class="k-ev pc-'+k+'" data-threat="'+i+'" role="listitem"><span class="bar"></span><span class="nm">'+esc(t.region+' — '+t.title)+'</span><span class="sc"><span>'+esc(t.label)+'</span></span><span class="sub">'+esc(t.states.join(', ')||t.region)+'</span><span class="sub">'+esc(timing)+'</span><span class="k-tags" style="grid-column:2/4"><span class="k-tag">'+esc(t.source)+'</span></span></button>';
+  }).join('')+(!shownThreats.length?'<div class="k-empty">'+(threatLoading?'Checking forecast outlooks…':unavailable.length?'No significant threats found in available forecast data. Missing feeds prevent a complete assessment.':'No significant threats identified in the next 72 hours.')+'</div>':'')+gap;
+}
+function openThreat(i){
+  const t=shownThreats[i];if(!t)return;
+  if(t.event){select(t.event.id,true);return;}
+  const m=W.map,b=t.bbox;
+  if(m){
+    const source=m.getSource('cat-focus');
+    if(source)source.setData({type:'FeatureCollection',features:t.parts.map(p=>({type:'Feature',geometry:p.geom,properties:{}}))});
+    m.fitBounds([[b[0]-.2,b[1]-.2],[b[2]+.2,b[3]+.2]],{padding:40,maxZoom:8,duration:900,retainPadding:false});
+    $('#kAllEv').hidden=false;
+  }
+  openModal(t.region+' — '+t.title,'<h3>'+esc(t.label)+'</h3><p>'+esc(t.states.join(', ')||t.region)+'</p><p><b>Forecast window:</b> '+esc(when(Math.max(Date.now(),t.start))+' – '+when(t.end))+'</p><p><b>Source:</b> <a target="_blank" rel="noopener" href="'+esc(t.url)+'">'+esc(t.source)+'</a></p><p class="k-note">Forecast category, not a CAT event score or verified damage. Close this detail to view the forecast footprint outlined on the map.</p>');
+}
+
+function developingThreat(e){return shownThreats.some(t=>t.event?.id===e.id);}
 function setEventListMode(mode){
   if (!['monitor','developing'].includes(mode) || mode === eventListMode) return;
   savedListFilters[eventListMode] = Object.fromEntries(listFilterKeys.map(k=>[k,F[k]]));
   eventListMode=mode;
   Object.assign(F,savedListFilters[mode] || {priority:'all',peril:'all',region:'all',state:'all',status:'all',sort:'priority',limit:60});
   for(const [id,k] of [['#fPri','priority'],['#fPer','peril'],['#fReg','region'],['#fSt','state'],['#fStat','status'],['#kSort','sort']]) $(id).value=F[k];
+  if(mode==='developing') loadThreatForecasts();
   closeDetail();
 }
 function filtered(ignoreMode=false){
@@ -2122,7 +2260,7 @@ function wire(){
     $(id).addEventListener('change', e => { F[k] = e.target.value; F.limit = 60; render(); });
   $('#kEventMode').addEventListener('click',e=>{const b=e.target.closest('[data-event-mode]'); if(b) setEventListMode(b.dataset.eventMode);});
   $('#kPeriod').addEventListener('click', e => { const b = e.target.closest('[data-h]'); if (!b) return; setPeriod(+b.dataset.h); });
-  $('#kList').addEventListener('click', e => { const b = e.target.closest('[data-ev]'); if (b) select(b.dataset.ev, true); const m = e.target.closest('.k-more'); if (m){ F.limit += 60; render(); } });
+  $('#kList').addEventListener('click', e => { const t=e.target.closest('[data-threat]'); if(t){openThreat(+t.dataset.threat);return;} const b = e.target.closest('[data-ev]'); if (b) select(b.dataset.ev, true); const m = e.target.closest('.k-more'); if (m){ F.limit += 60; render(); } });
   $('#kBack').addEventListener('click', closeDetail);
   $('#kZoom2').addEventListener('click', () => {
     if (getComputedStyle($('#kDetail')).position === 'fixed'){
@@ -2239,7 +2377,10 @@ function render(){
   fs.innerHTML = '<option value="all">All states</option>' + sts.map(s => `<option>${s}</option>`).join('');
   fs.value = sts.includes(cur) ? cur : 'all';
   $$('#kPeriod [data-h]').forEach(b => b.classList.toggle('on', +b.dataset.h === C.period));
-  const active = activeFilters();
+  const forecastMode=eventListMode==='developing';
+  $('.k-reghead h2').textContent=forecastMode?'Developing threats':'National event monitoring';
+  for(const el of [$('#kPeriod'),$('.k-reghead .row2'),$('#kSort'),$('#kExport')]) el.style.display=forecastMode?'none':'';
+  const active = forecastMode?[]:activeFilters();
   $('#kClear').hidden = true;   // superseded by the amber filter bar below the heading
   const fb = $('#kFBar'), pill = $('#kFPill');
   fb.hidden = pill.hidden = !active.length;
@@ -2254,7 +2395,7 @@ function render(){
   if (!C.demo && banner) banner.remove();
   renderCards(eventListMode==='developing' ? filtered(true) : list);
   renderBadges();
-  renderList(list);
+  if(forecastMode)renderThreatList();else renderList(list);
   renderMap(eventListMode==='developing' ? filtered(true) : list);
   if (detailOpen) renderDetail();
 }
@@ -2328,6 +2469,7 @@ const SOURCES = [
   ['alerts', 'NWS watches & warnings', 'api.weather.gov', 2], ['lsr', 'NWS storm reports (via Iowa Environmental Mesonet)', 'mesonet.agron.iastate.edu', 6],
   ['dat', 'NWS Damage Assessment Toolkit surveys', 'services.dat.noaa.gov', 15], ['rivers', 'NWS river gauges', 'mapservices.weather.noaa.gov', 15],
   ['quakes', 'USGS earthquakes', 'earthquake.usgs.gov', 10], ['spc1', 'SPC Day 1 outlook', 'spc.noaa.gov', 60], ['spc2', 'SPC Day 2 outlook', 'spc.noaa.gov', 120],
+  ['wpcwinter','WPC winter storm impacts (Days 1–3)','mapservices.weather.noaa.gov',120], ['wpcflood','WPC excessive rainfall (Days 1–3)','mapservices.weather.noaa.gov',120], ['spc3','SPC Day 3 outlook','spc.noaa.gov',120],
   ['radar', 'NEXRAD radar mosaic (IEM)', 'mesonet.agron.iastate.edu', 15], ['obs', 'NWS surface observations', 'mapservices.weather.noaa.gov', 30],
   ['nhc', 'NHC tropical cyclones (cone, track, wind swath)', 'mapservices.weather.noaa.gov', 30], ['fires', 'Wildfire perimeters (NIFC WFIGS)', 'services3.arcgis.com', 60],
   ['rivfc', 'NWS river flood forecasts', 'mapservices.weather.noaa.gov', 60], ['shakemap', 'USGS ShakeMap intensity', 'earthquake.usgs.gov', 0],
@@ -4823,6 +4965,7 @@ async function refreshAll(quiet){
   if (!quiet || stale(P2.power && P2.power.time, 5) || (W.SRC.power && W.SRC.power.ok === false && stale(W.SRC.power.lastAttempt, 5))) jobs.push(loadPower().then(() => { setCountySource(); renderQuickLayers(); if (detailOpen) renderDetail(); if (layersOpen) renderLayers(); renderLegend(); keyFromView(); }));
   if (!C.demo && !quiet) jobs.push(loadNoaaImagery().then(() => { if (detailOpen) renderDetail(); }));   // 3.3.3: decides the imagery button's label
   if (!quiet || !W.spcTime[3] || Date.now() - W.spcTime[3] > 60*60000) jobs.push(W.loadSpc(3));   // day 3 is used by the daily briefing
+  if(eventListMode==='developing')jobs.push(loadThreatForecasts(!quiet));
   if (quiet || refreshing) return;
   // manual refresh: show progress until every source has answered, then rebuild and confirm
   refreshing = true;
