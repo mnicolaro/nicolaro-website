@@ -2148,7 +2148,7 @@ function buildThreatBriefing(threats=threatShortlist(),single=false){
     sections.push({h:'Forecast sources and validity',b:threats.map(t=>t.region+' — '+t.source+'. '+(t.parts?'Latest selected outlook issued '+when(Math.max(...t.parts.map(p=>p.issued)))+'. ':'')+(t.url||'https://www.weather.gov/'))});
   }
   sections.push({h:'Recommended CAT actions',b:['Monitor forecast changes, local watch and warning issuance, and utility and road access data. Review staffing and exposure in the actual forecast footprint as warranted.']});
-  return {title:single?threats[0].region+' — '+threats[0].title+' Forecast Briefing':'72-Hour Developing Threats Briefing',when:now,demo:C.demo,period:'next 72 hours',forecast:true,forecastSources:[...new Map(threats.filter(t=>t.url).map(t=>[t.url,t.source])).entries()],sections,limits:[NOTICE,'Forecast risk does not establish actual damage, insured losses or coverage.',threatCoverage(now)]};
+  return {title:single?threats[0].region+' — '+threats[0].title+' Forecast Briefing':'72-Hour Developing Threats Briefing',when:now,demo:C.demo,period:'next 72 hours',forecast:true,mapBounds:single&&threats.length?threatViewBounds(threats[0]):null,forecastSources:[...new Map(threats.filter(t=>t.url).map(t=>[t.url,t.source])).entries()],sections,limits:[NOTICE,'Forecast risk does not establish actual damage, insured losses or coverage.',threatCoverage(now)]};
 }
 function openThreatReport(){
   openBriefing(buildThreatBriefing());
@@ -4808,8 +4808,8 @@ function briefingPdf(B,image){
     P.map([b[0] - px, b[1] - py, b[2] + px, b[3] + py], pdfMapLayers(e), {height:270,
       caption:'Yellow: counties of concern. Red dotted: warning areas (not impact). Fills: estimated or surveyed footprints. Rose/yellow outlines: evacuation zones. Light blue dots: storm reports with no damage described. Royal blue dots: reports describing damage.'});
   } else {
-    if (!image) throw Error('Lower 48 map capture required.');
-    P.jpeg(image,{caption:'Lower 48 CAT Assessment Wall · Natural Earth · Mapzen / AWS · OpenFreeMap · OpenMapTiles · OpenStreetMap contributors · NOAA / NWS · IEM · USGS'});
+    if (!image) throw Error('Briefing map capture required.');
+    P.jpeg(image,{caption:(B.mapBounds?'Regional':'Lower 48')+' CAT Assessment Wall · Natural Earth · Mapzen / AWS · OpenFreeMap · OpenMapTiles · OpenStreetMap contributors · NOAA / NWS · IEM · USGS'});
   }
   for (const s2 of B.sections){
     P.h2(s2.h);
@@ -4822,7 +4822,8 @@ function briefingPdf(B,image){
   return P.output();
 }
 // Capture the live MapLibre frame, including the CAT layers and basemap labels.
-async function nationalImage(){
+async function nationalImage(B){
+  const bounds=B?.mapBounds||[-124.9,24.3,-66.9,49.4];
   const m=W.map;
   if(!m || !CAT.active || !m.getLayer('cat-rep-dot')) throw Error('Wait for the CAT map to load and try again.');
   const captureVersion = viewVersion;
@@ -4831,7 +4832,7 @@ async function nationalImage(){
     .map(id=>[id,m.getLayoutProperty(id,'visibility') || 'visible']);
   try {
     for(const [id] of hidden)m.setLayoutProperty(id,'visibility','none');
-    m.fitBounds(AREAS.us,{duration:0,padding:24,bearing:0,pitch:0,retainPadding:false});
+    m.fitBounds([[bounds[0],bounds[1]],[bounds[2],bounds[3]]],{duration:0,padding:24,bearing:0,pitch:0,retainPadding:false});
     return await new Promise((resolve,reject)=>{
       let done=false;
       function finish(error,value){
@@ -4847,9 +4848,9 @@ async function nationalImage(){
           if(!CAT.active || hidden.some(([id])=>m.getLayoutProperty(id,'visibility')!=='none'))
             throw Error('Map changed. Reopen the daily briefing.');
           const src=m.getCanvas(), scale=src.width/src.clientWidth;
-          const nw=m.project([-124.9,49.4]),se=m.project([-66.9,24.3]);
+          const nw=m.project([bounds[0],bounds[3]]),se=m.project([bounds[2],bounds[1]]);
           if(nw.x<0 || nw.y<0 || se.x>src.clientWidth || se.y>src.clientHeight)
-            throw Error('Select Lower 48 and try again.');
+            throw Error('Briefing map bounds are not visible. Try again.');
           const w=Math.min(src.width,Math.round((se.x-nw.x+46)*scale));
           const h=Math.min(src.height,Math.round((se.y-nw.y+46)*scale));
           const canvas=document.createElement('canvas');
@@ -4869,7 +4870,7 @@ async function nationalImage(){
   }
 }
 async function briefingDraft(B,fname){
-  const image=await nationalImage();
+  const image=await nationalImage(B);
   const outlook=B.sections.find(s=>s.h==='Developing threats');
   const body=[(B.demo?'DEMO — ':'')+B.title+' · '+new Date(B.when).toLocaleString(),
     ...outlook.sub.map(([label,lines])=>label+'\r\n'+lines.join('\r\n')),
@@ -4887,7 +4888,7 @@ async function briefingDraft(B,fname){
     <h2>Developing threats</h2>
     ${outlook.sub.map(([label,lines])=>`<p style="font-size:17px;color:#075981;margin:18px 0 4px"><strong>${esc(label)}</strong></p>${lines.map(line=>`<p style="margin:4px 0">${esc(line)}</p>`).join('')}`).join('')}
     <p style="font-size:13px">${esc(outlook.note||'')}</p><p style="font-size:13px">${esc(B.limits.at(-1)||'')}</p>
-    <img width="720" style="display:block;width:100%;max-width:720px;height:auto" src="cid:${cid}" alt="Lower 48 CAT Assessment Wall">
+    <img width="720" style="display:block;width:100%;max-width:720px;height:auto" src="cid:${cid}" alt="${B.mapBounds?'Regional':'Lower 48'} CAT Assessment Wall">
     <div style="font-size:11px;color:#536576">Natural Earth · Mapzen / AWS · © OpenFreeMap © OpenMapTiles © OpenStreetMap contributors · NOAA / NWS · IEM · USGS</div>
     </div></body></html>`;
   const encode=text=>base64(new TextEncoder().encode(text));
@@ -4909,13 +4910,13 @@ async function briefingDraft(B,fname){
 function openBriefing(B){
   B = B && B.sections ? B : buildBriefing();
   const fname = B.event ? `cat-event-briefing-${B.event.id}-${stamp()}.pdf` : B.forecast ? `cat-forecast-briefing-${stamp()}.pdf` : `cat-briefing-${tagName()}.pdf`;
-  openModal(B.title, (B.forecast?'<div class="k-exp"><button data-b="map">View map</button></div>':'') + briefingHtml(B) + (B.forecastSources||[]).map(([url,name])=>'<p><a target="_blank" rel="noopener" href="'+esc(url)+'">'+esc(name)+'</a></p>').join('') + (B.event?'':'<p><button data-b="email">Download email draft (.eml)</button> Includes the Lower 48 map and outlook in the message, with the full PDF attached. Open in a compatible mail app to address and send.</p>') + `<div class="k-exp" style="justify-content:flex-end"><button data-b="copy">Copy text</button><button data-b="print">Print</button><button data-b="pdf" class="on">Download PDF</button></div>`);
+  openModal(B.title, (B.forecast?'<div class="k-exp"><button data-b="map">View map</button></div>':'') + briefingHtml(B) + (B.forecastSources||[]).map(([url,name])=>'<p><a target="_blank" rel="noopener" href="'+esc(url)+'">'+esc(name)+'</a></p>').join('') + (B.event?'':'<p><button data-b="email">Download email draft (.eml)</button> Includes the briefing map and outlook in the message, with the full PDF attached. Open in a compatible mail app to address and send.</p>') + `<div class="k-exp" style="justify-content:flex-end"><button data-b="copy">Copy text</button><button data-b="print">Print</button><button data-b="pdf" class="on">Download PDF</button></div>`);
   $$('#kMBody [data-b]').forEach(b => b.addEventListener('click', async () => {
     const k = b.dataset.b;
     if(k==='map'){closeModal();return;}
     if(k==='email'){
       const label=b.textContent;
-      b.disabled=true;b.textContent='Preparing Lower 48 map…';
+      b.disabled=true;b.textContent='Preparing briefing map…';
       try{await briefingDraft(B,fname)}catch(err){infoToast('Could not create draft: '+err.message)}
       finally{b.disabled=false;b.textContent=label}
       return;
@@ -4931,7 +4932,7 @@ function openBriefing(B){
     } else {
       const label=b.textContent;
       b.disabled=true; b.textContent='Preparing map…';
-      try { download(fname, briefingPdf(B,B.event?null:await nationalImage()), 'application/pdf'); }
+      try { download(fname, briefingPdf(B,B.event?null:await nationalImage(B)), 'application/pdf'); }
       catch(err){infoToast('Could not create PDF: '+err.message)}
       finally{b.disabled=false;b.textContent=label}
     }
