@@ -438,7 +438,9 @@ function roadsInView(list){
 // in counties no reporting utility serves, the answer is "no outage data".
 const POWER_URL = 'https://raw.githubusercontent.com/mnicolaro/nicolaro-website/data-power/power-outages.json';
 const POWER_DIRECT_URL = 'https://poweroutmap.com/api/v1/outages/counties';
-const POWER_MAX_AGE = 45*60000;
+const POWER_MAX_AGE = 120*60000;
+const POWER_DELAY_AGE = 30*60000;
+const powerDelayed = t => Number.isFinite(t) && Date.now()-t > POWER_DELAY_AGE;
 const powerFresh = t => Number.isFinite(t) && Date.now()-t >= -5*60000 && Date.now()-t <= POWER_MAX_AGE;
 function powerRemember(t){
   if (Number.isFinite(t) && t <= Date.now()+5*60000) P2.powerLast = Math.max(P2.powerLast || 0,t);
@@ -529,7 +531,7 @@ function powerText(e, always){
   const p = powerFor(e);
   if (!p.n) return null;
   if (!p.ok) return always ? 'Power outages: outage data unavailable right now (the outage feed did not load).' : null;
-  const asOf = p.gen ? ` as of ${when(p.gen)}` : '', rest = p.n - p.covered;
+  const asOf = p.gen ? ` as of ${when(p.gen)}${powerDelayed(p.gen) ? ' (delayed snapshot, not a live count)' : ''}` : '', rest = p.n - p.covered;
   const gap = rest > 0 && p.covered > 0 ? ` The other ${rest} count${rest === 1 ? 'y has' : 'ies have'} no outage data.` : '';
   if (p.total > 0){
     const top = p.outs.slice(0, 3).map(x => `${x.c.name} ${x.c.st} (${fmtN(x.o.out)})`).join(', ');
@@ -546,9 +548,9 @@ function powerText(e, always){
 const OUT_RAMP = [['<1', '#fde68a'], ['1', '#fbbf24'], ['5', '#f97316'], ['15', '#dc2626'], ['35+', '#7f1d1d']];
 function outageNote(){
   if (C.demo) return 'Not shown in demonstration mode.';
-  const P = P2.power; if (!P) return P2.powerLast ? 'Outage feed delayed · last snapshot ' + when(P2.powerLast) + ' · no current data.' : W.SRC.power?.ok === false ? 'Outage feed unavailable · no current data.' : 'Outage data not loaded yet.';
+  const P = P2.power; if (!P || !powerFresh(P.generated)) return P2.powerLast ? 'Outage feed delayed · last snapshot ' + when(P2.powerLast) + ' · older than the two-hour limit or unavailable.' : W.SRC.power?.ok === false ? 'Outage feed unavailable · no current data.' : 'Outage data not loaded yet.';
   const n = Object.values(P.counties).filter(o => o.out > 0).length;
-  return `${n} count${n === 1 ? 'y' : 'ies'} with outages${P.generated ? ', as of ' + when(P.generated) : ''}. ${P.backup ? 'Source: Power Out Map' + (P.countySource === 'direct' ? ' (direct)' : '') + '; unshaded counties have unknown status.' : 'Counties not shaded have no reported outages or no utility sharing data.'}`;
+  return `${powerDelayed(P.generated) ? 'Delayed snapshot · ' : ''}${n} count${n === 1 ? 'y' : 'ies'} with outages${P.generated ? ', as of ' + when(P.generated) : ''}. ${P.backup ? 'Source: Power Out Map' + (P.countySource === 'direct' ? ' (direct)' : '') + '; unshaded counties have unknown status.' : 'Counties not shaded have no reported outages or no utility sharing data.'}`;
 }
 const backupCredit = '<a href="https://poweroutmap.com/" target="_blank" rel="noopener" style="color:inherit">Power Out Map</a>';
 function powerRow(e){
@@ -556,8 +558,9 @@ function powerRow(e){
   if (!p.n) return '<span class="k-note">No counties of concern</span>';
   if (!p.ok) return '<span class="k-note">Outage data unavailable</span>';
   const tag = p.backup ? ' · '+backupCredit : tagEv(p.demo ? 'DEMO' : 'ODIN · utility-reported');
-  if (p.total > 0) return `${fmtN(p.total)} customers out · ${p.outs.length} of ${p.n} counties${tag}` + (p.covered < p.n ? `<div class="k-note">${p.n - p.covered} count${p.n - p.covered === 1 ? 'y' : 'ies'} without outage data</div>` : '');
-  if (p.covered > 0) return `None reported${tag}<div class="k-note">${p.covered} of ${p.n} counties covered by reporting utilities</div>`;
+  const updated = p.gen ? `<div class="k-note">${powerDelayed(p.gen) ? 'Delayed · ' : ''}As of ${esc(when(p.gen))}</div>` : '';
+  if (p.total > 0) return `${fmtN(p.total)} customers out · ${p.outs.length} of ${p.n} counties${tag}${updated}` + (p.covered < p.n ? `<div class="k-note">${p.n - p.covered} count${p.n - p.covered === 1 ? 'y' : 'ies'} without outage data</div>` : '');
+  if (p.covered > 0) return `None reported${tag}${updated}<div class="k-note">${p.covered} of ${p.n} counties covered by reporting utilities</div>`;
   return '<span class="k-note">No outage data for this area</span>';
 }
 // ---------------------------------------------------------------- 3.3.0: before / after imagery (Phase 4)
@@ -2307,7 +2310,7 @@ const SOURCES = [
   ['rivfc', 'NWS river flood forecasts', 'mapservices.weather.noaa.gov', 60], ['shakemap', 'USGS ShakeMap intensity', 'earthquake.usgs.gov', 0],
   ['evac', 'California active evacuation zones (Cal OES)', 'services.arcgis.com (Cal OES)', 10],
   ['mesh', 'MRMS radar hail swaths (MESH 24-h max, converted by the nicolaro.com GitHub Action)', 'nicolaro.com/weather/mesh', 45, 120],
-  ['power', 'Power outages (published feed or direct Power Out Map fallback)', 'GitHub data-power / poweroutmap.com', 30, 45],
+  ['power', 'Power outages (published feed or direct Power Out Map fallback)', 'GitHub data-power / poweroutmap.com', 30, 30],
   ['roads', 'Road closures (state DOT feeds, collected by the nicolaro.com GitHub Action)', 'raw.githubusercontent.com (data-roads)', 30, 45],
   ['noaaimg', 'NOAA aerial imagery catalog (NGS emergency response flights; collected by the nicolaro.com GitHub Action; loaded when imagery is opened)', 'raw.githubusercontent.com (data-imagery)', 0],
   ['rain', 'MRMS rainfall tiles (when the layer is on)', 'mesonet.agron.iastate.edu', 0],
@@ -2611,7 +2614,7 @@ function renderQuickLayers(){
   const road = $('#kRoadsToggle'), power = $('#kPowerToggle');
   const R = roadSrc(), P = P2.power;
   const roadOK = !!(R && (C.demo || (R.generated && Date.now()-R.generated<=45*60000)));
-  const powerOK = !!(!C.demo && P && P.generated && Date.now()-P.generated<=45*60000);
+  const powerOK = !!(!C.demo && P && powerFresh(P.generated));
   if (road) {
     const on = roadOK && roadsShown();
     road.disabled = !roadOK; road.classList.toggle('on', on); road.setAttribute('aria-pressed', String(on));
@@ -2831,7 +2834,7 @@ function renderLegend(){
       on('shake') && O.shake && item(sw(shakeColor(5)) + sw(shakeColor(6)) + sw(shakeColor(7)), 'Shaking V · VI · VII+')),
     row(on('rain') && item(sw('linear-gradient(90deg,#7fcdff,#1e6eff,#ffd43b,#ff6b6b)'), `Rainfall, last ${C.rainH} h (radar)`),
       on('density') && item(sw('linear-gradient(90deg,#14232f,#3b8bc2,#cde9ff)'), 'People per mi²')),
-    on('outage') ? `<div class="row">${ramp(['#94a3b8', ...OUT_RAMP.map(x => x[1])], ['?%', ...OUT_RAMP.map(x => x[0])])}<span class="it"><span>${P2.power ? 'Customers without power, % (' + (P2.power.backup ? backupCredit : 'ODIN') + '; ?% = count known, denominator unknown)' : esc(outageNote())}</span></span></div>` : '',
+    on('outage') ? `<div class="row">${ramp(['#94a3b8', ...OUT_RAMP.map(x => x[1])], ['?%', ...OUT_RAMP.map(x => x[0])])}<span class="it"><span>${P2.power ? 'Customers without power, % (' + (P2.power.backup ? backupCredit : 'ODIN') + '; ?% = count known, denominator unknown) · ' + esc((powerDelayed(P2.power.generated) ? 'Delayed · ' : '') + 'As of ' + when(P2.power.generated)) : esc(outageNote())}</span></span></div>` : '',
     roadRow
   ].join('');
   L.classList.toggle('min', !!C.legendMin);
