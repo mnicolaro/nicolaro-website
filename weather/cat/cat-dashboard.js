@@ -2067,7 +2067,20 @@ function threatShortlist(now=Date.now()){
     if(groups.some(g=>g.kind===(e.family==='outlook'?'severe':e.family)&&bboxGap(g.bbox,bb)<1.5))return [];
     return [{kind:e.family,event:e,region:e.region,states:e.states,title:alerts[0].a.event,source:'National Weather Service',rank:e.score>=80?4:e.score>=65?3:2,area:0,bbox:bb,start:Math.min(...alerts.map(m=>m.a.onset)),end:Math.max(...alerts.map(m=>m.a.expires)),label:'Upcoming official alert',alerts}];
   });
-  const sorted=groups.concat(upcoming).sort((a,b)=>b.rank-a.rank||b.area-a.area||a.start-b.start);
+  const regional=[];
+  for(const t of groups){
+    const g=regional.find(g=>g.kind===t.kind&&g.region===t.region&&g.start<=t.end+24*THREAT_HOUR&&t.start<=g.end+24*THREAT_HOUR);
+    if(!g){regional.push({...t,parts:t.parts.slice(),states:t.states.slice()});continue;}
+    g.parts.push(...t.parts);
+    g.states=[...new Set([...g.states,...t.states])];
+    g.bbox=bboxUnion(g.bbox,t.bbox);
+    g.rank=Math.max(g.rank,t.rank);
+    g.start=Math.min(g.start,t.start);
+    g.end=Math.max(g.end,t.end);
+    g.area+=t.area;
+    g.label=threatLabel(g);
+  }
+  const sorted=regional.concat(upcoming).sort((a,b)=>b.rank-a.rank||Math.max(now,a.start)-Math.max(now,b.start)||b.area-a.area);
   const result=[];
   for(const t of sorted){
     if(result.some(g=>g.kind===t.kind&&bboxGap(g.bbox,t.bbox)<1.0&&t.start<=g.end&&g.start<=t.end))continue;
