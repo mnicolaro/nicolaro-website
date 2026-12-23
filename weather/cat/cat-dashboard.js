@@ -1970,7 +1970,9 @@ const threatConfig = {
 function threatDate(v){
   if (v == null || v === '') return NaN;
   if (typeof v === 'number') return v > 1e11 ? v : NaN;
-  const str=String(v).trim(), m=str.match(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)?$/);
+  const str=String(v).trim(), z=str.match(/^(\d{1,2})(?::?(\d\d))?Z\s+(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/i);
+  if(z) return Date.UTC(+z[3],+z[4]-1,+z[5],+z[1],+(z[2]||0));
+  const m=str.match(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)?$/);
   if(m) return Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+(m[5]||0));
   return Date.parse(str.replace(/ UTC$/i,'Z').replace(/^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d(?::\d\d)?)$/,'$1T$2Z'));
 }
