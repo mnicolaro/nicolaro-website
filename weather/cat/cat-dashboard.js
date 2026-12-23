@@ -2088,17 +2088,78 @@ function renderThreatList(){
     return '<button class="k-ev pc-'+k+'" data-threat="'+i+'" role="listitem"><span class="bar"></span><span class="nm">'+esc(t.region+' — '+t.title)+'</span><span class="sc"><span>'+esc(t.label)+'</span></span><span class="sub">'+esc(t.states.join(', ')||t.region)+'</span><span class="sub">'+esc(timing)+'</span><span class="k-tags" style="grid-column:2/4"><span class="k-tag">'+esc(t.source)+'</span></span></button>';
   }).join('')+(!shownThreats.length?'<div class="k-empty">'+(threatLoading?'Checking forecast outlooks…':unavailable.length?'No significant threats found in available forecast data. Missing feeds prevent a complete assessment.':'No significant threats identified in the next 72 hours.')+'</div>':'')+gap;
 }
+// Map framing is regional; the outlined polygons remain the actual forecast footprint.
+const THREAT_REGION_BOUNDS={'Northeast':[-80.6,38.7,-66.8,47.6],'Mid-Atlantic':[-83.8,36.4,-74.5,40.2],'Great Lakes':[-92.9,36.8,-80.4,49.1],'Southeast':[-92,24.3,-75,39.3],'Central Plains':[-104.2,36.8,-89,43.7],'Northern Plains':[-104.2,42.4,-89.2,49.1],'South Central':[-106.7,25.7,-88.7,37.2],'Rockies':[-117.3,36.8,-102,49.1],'Southwest':[-120.1,31.2,-102.9,42.1],'West Coast':[-125,32.4,-114,49.1]};
+function threatViewBounds(t){
+  return t.region.split(' / ').map(r=>THREAT_REGION_BOUNDS[r]).filter(Boolean).reduce(bboxUnion,t.bbox);
+}
+function threatCoverage(now){
+  const gaps=Object.entries(threatFeed).filter(([k,f])=>!f||!f.complete||now-f.time>=3*THREAT_HOUR).map(([k])=>k==='winter'?'WPC winter impacts':'WPC excessive rainfall');
+  if([1,2,3].some(d=>!W.SRC['spc'+d]?.everOk||W.SRC['spc'+d]?.ok===false))gaps.push('SPC severe weather');
+  return gaps.length?'Forecast coverage incomplete: '+gaps.join(', ')+'. Other threats may be present.':'Winter, excessive rainfall and severe weather outlook feeds available; only the significant forecast shortlist is shown.';
+}
+function threatImpactText(t){
+  if(t.kind==='winter')return 'Possible CAT concerns: hazardous travel and access restrictions; depending on the mix of snow, ice, wind and cold, outages, frozen pipes or snow/ice loading may occur. WSSI is a forecast impact index, not a snowfall or ice accumulation forecast.';
+  if(t.kind==='flood')return 'Possible CAT concerns: flash flooding, water intrusion, road closures and delayed access to affected properties. An outlook is not a prediction of flooding at a specific property.';
+  if(t.kind==='severe'||t.kind==='outlook')return 'Possible CAT concerns: damaging winds, hail or tornadoes where supported by local forecasts, with potential roof, siding, tree and utility damage.';
+  return 'Monitor official local forecasts for expected conditions, access restrictions and potential property impacts.';
+}
+function threatPeriodLines(t,a,b){
+  const parts=(t.parts||[]).filter(p=>p.start<b&&p.end>a);
+  if(!parts.length&&!t.event)return [];
+  if(t.event&&!(t.start<b&&t.end>a))return [];
+  const label=parts.length?threatLabel({...t,parts}):t.label;
+  const states=parts.length?threatLocation({...t,parts,bbox:parts.map(p=>p.bbox).reduce(bboxUnion)}).states:t.states;
+  const start=Math.max(a,parts.length?Math.min(...parts.map(p=>p.start)):t.start);
+  const end=Math.min(b,parts.length?Math.max(...parts.map(p=>p.end)):t.end);
+  return [t.region+' — '+t.title+': '+label+'; '+(states.length?'forecast areas in '+states.join(', '):'see mapped footprint')+'. '+when(start)+' – '+when(end)+'.'];
+}
+function threatOutlookSection(threats,now){
+  return {h:'Developing threats',sub:['Next 24 hours','24 to 48 hours','48 to 72 hours'].map((name,i)=>{
+    const lines=threats.flatMap(t=>threatPeriodLines(t,now+i*24*THREAT_HOUR,now+(i+1)*24*THREAT_HOUR));
+    return [name,lines.length?lines:['No shortlisted threat identified in available forecast data for this period.']];
+  }),note:threatCoverage(now)+' Forecast categories indicate possible impacts, not verified damage or CAT event scores.'};
+}
+function threatRelatedAlerts(t,now){
+  const family=t.kind==='outlook'?'severe':t.kind;
+  const candidates=t.event?t.alerts:EVENTS.filter(e=>e.family===family).flatMap(e=>[...(e.alerts||[]),...(e.related||[])]);
+  const match=[...new Map((candidates||[]).filter(m=>m.active&&m.a&&m.bbox&&m.a.family===family&&m.a.expires>Math.max(now,t.start)&&m.a.onset<t.end&&bboxGap(m.bbox,t.bbox)===0).map(m=>[m.a.id,m])).values()];
+  return match.sort((a,b)=>b.a.sent-a.a.sent).slice(0,5).map(m=>{
+    const a=m.a, p=(W.alerts||[]).find(f=>(f.properties?.id||f.id||f.properties?.['@id'])===a.id)?.properties;
+    const description=String(p?.description||'').replace(/\s+/g,' ').trim();
+    const detail=description?description.slice(0,1400)+(description.length>1400?'…':''):(a.headline||'');
+    return a.event+' — '+(a.area||a.sender)+'. '+when(a.onset)+' – '+when(a.expires)+'. '+detail;
+  });
+}
+function buildThreatBriefing(threats=threatShortlist(),single=false){
+  const now=Date.now(), sections=[threatOutlookSection(threats,now)];
+  if(threats.length){
+    sections.push({h:'Forecast impact and claims readiness',b:threats.map(t=>t.region+' — '+t.title+': '+threatImpactText(t))});
+    const alerts=[...new Set(threats.flatMap(t=>threatRelatedAlerts(t,now).map(line=>t.region+': '+line)))];
+    sections.push({h:'Related official local forecasts and alerts',b:alerts.length?alerts:['No overlapping matching active NWS alerts with available geometry and timing were found. Local details may not yet be issued.'],note:'Alert geography is matched using overlapping bounds and valid times; each alert applies only to its named local areas.'});
+    sections.push({h:'Forecast sources and validity',b:threats.map(t=>t.region+' — '+t.source+'. '+(t.parts?'Latest selected outlook issued '+when(Math.max(...t.parts.map(p=>p.issued)))+'. ':'')+(t.url||'https://www.weather.gov/'))});
+  }
+  sections.push({h:'Recommended CAT actions',b:['Monitor forecast changes, local watch and warning issuance, and utility and road access data. Review staffing and exposure in the actual forecast footprint as warranted.']});
+  return {title:single?threats[0].region+' — '+threats[0].title+' Forecast Briefing':'72-Hour Developing Threats Briefing',when:now,demo:C.demo,period:'next 72 hours',forecast:true,forecastSources:[...new Map(threats.filter(t=>t.url).map(t=>[t.url,t.source])).entries()],sections,limits:[NOTICE,'Forecast risk does not establish actual damage, insured losses or coverage.',threatCoverage(now)]};
+}
+function openThreatReport(){
+  openBriefing(buildThreatBriefing());
+}
 function openThreat(i){
   const t=shownThreats[i];if(!t)return;
-  if(t.event){select(t.event.id,true);return;}
-  const m=W.map,b=t.bbox;
+  clearEventSelection();
+  renderMap(filtered(true));
+  const m=W.map,b=threatViewBounds(t);
   if(m){
+    viewVersion++;
+    m.stop();
     const source=m.getSource('cat-focus');
-    if(source)source.setData({type:'FeatureCollection',features:t.parts.map(p=>({type:'Feature',geometry:p.geom,properties:{}}))});
-    m.fitBounds([[b[0]-.2,b[1]-.2],[b[2]+.2,b[3]+.2]],{padding:40,maxZoom:8,duration:900,retainPadding:false});
+    const features=(t.parts||t.alerts||[]).filter(p=>p.geom).map(p=>({type:'Feature',geometry:p.geom,properties:{}}));
+    if(source)source.setData({type:'FeatureCollection',features});
+    m.fitBounds([[b[0]-.2,b[1]-.2],[b[2]+.2,b[3]+.2]],{padding:40,maxZoom:7,duration:900,retainPadding:false});
     $('#kAllEv').hidden=false;
   }
-  openModal(t.region+' — '+t.title,'<h3>'+esc(t.label)+'</h3><p>'+esc(t.states.join(', ')||t.region)+'</p><p><b>Forecast window:</b> '+esc(when(Math.max(Date.now(),t.start))+' – '+when(t.end))+'</p><p><b>Source:</b> <a target="_blank" rel="noopener" href="'+esc(t.url)+'">'+esc(t.source)+'</a></p><p class="k-note">Forecast category, not a CAT event score or verified damage. Close this detail to view the forecast footprint outlined on the map.</p>');
+  openBriefing(buildThreatBriefing([t],true));
 }
 
 function developingThreat(e){return shownThreats.some(t=>t.event?.id===e.id);}
@@ -2214,6 +2275,7 @@ function build(){
           <option value="priority">Priority</option><option value="recent">Most recent</option><option value="severity">Severity</option>
           <option value="extent">Geographic extent</option><option value="reports">Public reports</option><option value="type">Event type</option></select></div>
         <div class="k-chips" id="kEventMode" role="group" aria-label="Event list mode"><button data-event-mode="monitor" aria-pressed="true" class="on" style="flex:1">Event Monitoring</button><button data-event-mode="developing" aria-pressed="false" style="flex:1">Developing Threats</button></div>
+        <div class="k-chips" id="kThreatReportRow" style="display:none"><button id="kThreatReport" style="flex:1">72-Hour Forecast Briefing</button></div>
         <div class="k-fbar" id="kFBar" role="status" hidden><span class="t"></span><button id="kReset">Reset to default</button></div>
         <div class="k-chips" id="kPeriod" role="group" aria-label="Monitoring period">${PERIODS.map(([h, l]) => `<button data-h="${h}">${l}</button>`).join('')}</div>
         <div class="row2">
@@ -2297,7 +2359,8 @@ function wire(){
   $('#kMore').addEventListener('click', openMore);
   $('#kChanges').addEventListener('click', openChanges);
   $('#kAlerts').addEventListener('click', openAlerts);
-  $('#kBrief').addEventListener('click', openBriefing);
+  $('#kBrief').addEventListener('click', () => eventListMode==='developing'?openThreatReport():openBriefing());
+  $('#kThreatReport').addEventListener('click', openThreatReport);
   $('#kHist').addEventListener('click', openHistory);
   $('#kMClose').addEventListener('click', closeModal);
   $('#kModal').addEventListener('click', e => { if (e.target.id === 'kModal') closeModal(); });
@@ -2381,6 +2444,7 @@ function render(){
   $$('#kPeriod [data-h]').forEach(b => b.classList.toggle('on', +b.dataset.h === C.period));
   const forecastMode=eventListMode==='developing';
   $('.k-reghead h2').textContent=forecastMode?'Developing threats':'National event monitoring';
+  $('#kThreatReportRow').style.display=forecastMode?'':'none';
   for(const el of [$('#kPeriod'),$('.k-reghead .row2'),$('#kSort'),$('#kExport')]) el.style.display=forecastMode?'none':'';
   const active = forecastMode?[]:activeFilters();
   $('#kClear').hidden = true;   // superseded by the amber filter bar below the heading
@@ -4612,20 +4676,8 @@ function buildBriefing(){
     `Metropolitan areas within counties of concern: ${[...metros].join(', ') || 'none of the tracked major cities'}.`]
     .concat(evs.filter(e => e.evacOrders).length ? [`Evacuation orders in effect: ${evs.filter(e => e.evacOrders).map(e => `${e.name} (${e.evacOrders})`).join('; ')}.`] : []) : ['No Elevated or higher events.'],
     note:'Geographic intersection only. It does not mean property was damaged.'});
-  // developing threats 24/48/72 h
-  const watches = [...new Map(evs.flatMap(e => e.alerts.concat(e.related)).filter(m => m.kind === 'watch' && m.active).map(m => [m.a.id, m])).values()];
-  const wTxt = [...new Set(watches.map(m => m.a.event))].map(t => { const ws = watches.filter(m => m.a.event === t);
-    const sts = [...new Set(ws.flatMap(m => m.counties.map(f => (CO.byFips.get(f) || {}).st)).filter(Boolean))];
-    return `${ws.length} ${t}${ws.length > 1 ? 'es' : ''}${sts.length ? ' (' + sts.slice(0, 8).join(', ') + ')' : ''}, latest expiry ${when(Math.max(...ws.map(m => m.a.expires)))}`; });
-  const storms = evs.filter(e => e.storm);
-  const rivfc = evs.filter(e => e.rivfc && e.rivfc.length);
-  const d2 = spcThreat(2), d3 = spcThreat(3);
-  S.push({h:'Developing threats', sub:[
-    ['Next 24 hours', [d1.txt].concat(wTxt.length ? ['Active watches: ' + wTxt.join('; ') + '.'] : ['No active watches.'],
-      storms.map(e => `${e.storm.kind} ${e.storm.name}: ${e.storm.kt ? Math.round(e.storm.kt*1.15078/5)*5 + ' mph sustained' : 'intensity unavailable'}; follow each NHC advisory.`),
-      rivfc.length ? [`River flooding forecast at ${rivfc.reduce((a, e) => a + e.rivfc.length, 0)} gauge(s) (${[...new Set(rivfc.flatMap(e => e.states))].join(', ') || 'see events'}).`] : [])],
-    ['24 to 48 hours', [d2.txt]], ['48 to 72 hours', [d3.txt]]],
-    note:'Forecasts from the Storm Prediction Center (severe storms only), NWS watches, NHC and NWS river forecasts. Winter, flood and heat forecasts beyond active watches are not included.'});
+  // Match the forecast cards, rather than repeating the current-event list.
+  S.push(threatOutlookSection(threatShortlist(now),now));
   // recommended actions
   const ra = [];
   for (const e of att.slice(0, 8)) ra.push(`${e.name}: ${recommend(e).slice(0, 2).join(' ')}`);
@@ -4848,10 +4900,11 @@ async function briefingDraft(B,fname){
 }
 function openBriefing(B){
   B = B && B.sections ? B : buildBriefing();
-  const fname = B.event ? `cat-event-briefing-${B.event.id}-${stamp()}.pdf` : `cat-briefing-${tagName()}.pdf`;
-  openModal(B.title, briefingHtml(B) + (B.event?'':'<p><button data-b="email">Download email draft (.eml)</button> Includes the Lower 48 map and outlook in the message, with the full PDF attached. Open in a compatible mail app to address and send.</p>') + `<div class="k-exp" style="justify-content:flex-end"><button data-b="copy">Copy text</button><button data-b="print">Print</button><button data-b="pdf" class="on">Download PDF</button></div>`);
+  const fname = B.event ? `cat-event-briefing-${B.event.id}-${stamp()}.pdf` : B.forecast ? `cat-forecast-briefing-${stamp()}.pdf` : `cat-briefing-${tagName()}.pdf`;
+  openModal(B.title, (B.forecast?'<div class="k-exp"><button data-b="map">View map</button></div>':'') + briefingHtml(B) + (B.forecastSources||[]).map(([url,name])=>'<p><a target="_blank" rel="noopener" href="'+esc(url)+'">'+esc(name)+'</a></p>').join('') + (B.event?'':'<p><button data-b="email">Download email draft (.eml)</button> Includes the Lower 48 map and outlook in the message, with the full PDF attached. Open in a compatible mail app to address and send.</p>') + `<div class="k-exp" style="justify-content:flex-end"><button data-b="copy">Copy text</button><button data-b="print">Print</button><button data-b="pdf" class="on">Download PDF</button></div>`);
   $$('#kMBody [data-b]').forEach(b => b.addEventListener('click', async () => {
     const k = b.dataset.b;
+    if(k==='map'){closeModal();return;}
     if(k==='email'){
       const label=b.textContent;
       b.disabled=true;b.textContent='Preparing Lower 48 map…';
@@ -4967,7 +5020,7 @@ async function refreshAll(quiet){
   if (!quiet || stale(P2.power && P2.power.time, 5) || (W.SRC.power && W.SRC.power.ok === false && stale(W.SRC.power.lastAttempt, 5))) jobs.push(loadPower().then(() => { setCountySource(); renderQuickLayers(); if (detailOpen) renderDetail(); if (layersOpen) renderLayers(); renderLegend(); keyFromView(); }));
   if (!C.demo && !quiet) jobs.push(loadNoaaImagery().then(() => { if (detailOpen) renderDetail(); }));   // 3.3.3: decides the imagery button's label
   if (!quiet || !W.spcTime[3] || Date.now() - W.spcTime[3] > 60*60000) jobs.push(W.loadSpc(3));   // day 3 is used by the daily briefing
-  if(eventListMode==='developing')jobs.push(loadThreatForecasts(!quiet));
+  jobs.push(loadThreatForecasts(!quiet));
   if (quiet || refreshing) return;
   // manual refresh: show progress until every source has answered, then rebuild and confirm
   refreshing = true;
