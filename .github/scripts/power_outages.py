@@ -198,7 +198,7 @@ def backup_counts(a):
         if offset == 0:
             stamp = meta['updated']
             count = int(page.get('count', meta.get('count', -1)))
-            if not 0 < count <= 5000 or not -300 <= NOW - (epoch(stamp) or 0) <= 2700:
+            if not 0 < count <= 5000 or not -300 <= NOW - (epoch(stamp) or 0) <= 7200:
                 raise ValueError('Empty, invalid or stale backup outage data')
         if meta['updated'] != stamp or len(page['data']) != min(500, count-offset):
             raise ValueError('Incomplete or mixed outage snapshots')
