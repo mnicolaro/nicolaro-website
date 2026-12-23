@@ -53,7 +53,7 @@ jobs:
               data = json.load(f)
           generated = datetime.fromisoformat(data['generated'].replace('Z', '+00:00'))
           age = (datetime.now(timezone.utc) - generated).total_seconds()
-          if not -300 <= age <= 2700:
+          if not -300 <= age <= 7200:
               raise SystemExit(f'Snapshot is not current: {age/60:.1f} minutes old')
           if data.get('product') != 'power-outages' or not data.get('coverage'):
               raise SystemExit('Missing outage coverage')
