@@ -15,7 +15,7 @@ Writes one JSON file:
   counties   {FIPS: {out, served, utils}}     counties with customers out now (from ODIN)
   coverage   {FIPS: [eia, ...]}               counties served by a utility that reported to ODIN in the last 24 hours
 """
-import argparse, csv, io, json, os, re, sys, time, urllib.request, zipfile
+import argparse, csv, io, json, os, re, signal, sys, time, urllib.request, zipfile
 from datetime import datetime, timezone
 
 UA = 'nicolaro.com CAT Assessment Wall power-outage collector (+https://www.nicolaro.com/weather/cat/)'
@@ -220,13 +220,40 @@ def backup_counts(a):
     print(f'Power Out Map: {len(rows)} counties at {stamp}')
 
 
+class PrimaryTimeout(BaseException):
+    pass
+
+
+def primary_timeout(signum, frame):
+    raise PrimaryTimeout('ODIN collection time budget exceeded')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', required=True)
     ap.add_argument('--territory', help='cached utility→counties file (rebuilt when missing or older than 45 days)')
     ap.add_argument('--samples', help='write a few raw records here')
     a = ap.parse_args()
+    # Bound the entire primary path, including service areas, so it cannot exhaust
+    # the Actions job before the independent backup gets a chance.
+    old_handler = signal.signal(signal.SIGALRM, primary_timeout)
+    signal.alarm(240)
+    try:
+        collect_primary(a)
+        return
+    except (Exception, PrimaryTimeout) as err:
+        print(f'::warning::ODIN unavailable ({type(err).__name__}: {err}), trying Power Out Map', flush=True)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old_handler)
+    backup_counts(a)
 
+
+def collect_primary(a):
+    # Check the source before downloading expensive territory metadata.
+    utils = odin_status()
+    if not utils or not any(u['active'] for u in utils):
+        raise ValueError('No active ODIN utilities')
     idx, by_fips = county_index()
     terr, terr_year, eia_names, learned, t = None, None, {}, {}, {}
     if a.territory and os.path.exists(a.territory):
@@ -242,14 +269,9 @@ def main():
         print(f'EIA-861 {terr_year}: {len(terr)} utilities, {miss} county names not matched')
         t = {'built': NOW}
 
-    try:
-        utils = odin_status()
-        counties, unmatched, sample_areas = odin_counties(idx, by_fips)
-        if not utils or not counties:
-            raise ValueError('Missing ODIN records')
-    except (RuntimeError, ValueError) as err:
-        print(f'::warning::ODIN unavailable ({err}), trying Power Out Map')
-        return backup_counts(a)
+    counties, unmatched, sample_areas = odin_counties(idx, by_fips)
+    if not counties:
+        raise ValueError('Missing ODIN records')
     coverage, no_terr = {}, []
     # counties each utility has reported outages in, kept between runs: a fallback service area
     for f, c in counties.items():
