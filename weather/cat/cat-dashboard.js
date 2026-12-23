@@ -2232,7 +2232,7 @@ function render(){
   if (!built || !CAT.active) return;
   renderHeader();
   const list = filtered();
-  $('#kEventMode [data-event-mode]').forEach(b=>{const on=b.dataset.eventMode===eventListMode;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));});
+  document.querySelectorAll('#kEventMode [data-event-mode]').forEach(b=>{const on=b.dataset.eventMode===eventListMode;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));});
   // state filter options follow the data
   const sts = [...new Set(EVENTS.flatMap(e => e.states))].sort();
   const fs = $('#fSt'), cur = fs.value;
