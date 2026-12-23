@@ -437,20 +437,72 @@ function roadsInView(list){
 // ODIN, and the counties those utilities serve (EIA-861). That second part is what lets a briefing say "none reported" honestly;
 // in counties no reporting utility serves, the answer is "no outage data".
 const POWER_URL = 'https://raw.githubusercontent.com/mnicolaro/nicolaro-website/data-power/power-outages.json';
+const POWER_DIRECT_URL = 'https://poweroutmap.com/api/v1/outages/counties';
+const POWER_MAX_AGE = 45*60000;
+const powerFresh = t => Number.isFinite(t) && Date.now()-t >= -5*60000 && Date.now()-t <= POWER_MAX_AGE;
+function powerRemember(t){
+  if (Number.isFinite(t) && t <= Date.now()+5*60000) P2.powerLast = Math.max(P2.powerLast || 0,t);
+}
+async function powerJSON(url, timeout=9000){
+  const c = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = c && setTimeout(() => c.abort(),timeout);
+  try {
+    const r=await W.xfetch(url,{cache:'no-store',...(c ? {signal:c.signal} : {})});
+    if (!r.ok) throw new Error('HTTP '+r.status);
+    return await r.json();
+  } finally { if(timer) clearTimeout(timer); }
+}
+function powerSnapshot(j){
+  if (!j || j.product !== 'power-outages' || !j.coverage || !j.counties || Array.isArray(j.counties) || Array.isArray(j.coverage)) throw new Error('Unexpected outage response');
+  const generated=Date.parse(j.generated);
+  powerRemember(generated);
+  if(!powerFresh(generated)) throw new Error('Stale outage data');
+  if(!Object.keys(j.coverage).length) throw new Error('No outage coverage');
+  return {backup:j.source==='Power Out Map',countySource:j.direct?'direct':'published',counties:j.counties,coverage:j.coverage,
+    uname:new Map((j.utilities||[]).map(u=>[String(u.eia),u.name])),generated,time:Date.now(),nUtil:(j.utilities||[]).filter(u=>u.active).length};
+}
+async function loadPowerDirect(){
+  // Positive-only county feed. Never call an omitted county zero; require a complete, same-time snapshot.
+  let count=null,stamp=null;
+  const counties={},coverage={};
+  for(let offset=0;offset<5000;offset+=500){
+    const page=await powerJSON(POWER_DIRECT_URL+'?limit=500&offset='+offset);
+    if(!page || !Array.isArray(page.data) || !page.meta) throw new Error('Invalid backup response');
+    if(offset===0){
+      count=Number(page.count ?? page.meta.count); stamp=page.meta.updated;
+      const t=Date.parse(stamp); powerRemember(t);
+      if(!Number.isInteger(count)||count<1||count>5000||!powerFresh(t)) throw new Error('Empty or stale backup data');
+    }
+    if(page.meta.updated!==stamp || page.data.length!==Math.min(500,count-offset)) throw new Error('Incomplete or mixed outage snapshot');
+    for(const row of page.data){
+      const f=String(row.fips).padStart(5,'0'),out=Number(row.customers_out),served=Number(row.customers||0);
+      if(!/^\d{5}$/.test(f)||Object.prototype.hasOwnProperty.call(counties,f)||!Number.isInteger(out)||out<=0||!Number.isFinite(served)||served<0) throw new Error('Invalid backup county');
+      counties[f]={out,served,utils:[]};coverage[f]=[];
+    }
+    if(Object.keys(counties).length===count) return powerSnapshot({product:'power-outages',source:'Power Out Map',direct:true,generated:stamp,utilities:[],counties,coverage});
+  }
+  throw new Error('Incomplete outage county list');
+}
 function loadPower(){
-  return once('power', async () => {
+  return once('power',async()=>{
+    let best=P2.power && powerFresh(P2.power.generated) ? P2.power : null;
+    let errors=[];
+    const consider=p=>{if(!best||p.generated>=best.generated)best=p;};
     try {
-      const r = await W.xfetch(POWER_URL + '?t=' + Math.floor(Date.now()/120000), {cache:'no-store'});
-      if (!r.ok) throw new Error(r.status === 404 ? 'Not published yet' : 'HTTP ' + r.status);
-      const j = await r.json();
-      if (!j || j.product !== 'power-outages' || !j.coverage || !j.counties) throw new Error('Unexpected response');
-      const un = new Map((j.utilities || []).map(u => [String(u.eia), u.name]));
-      P2.powerLast = Date.parse(j.generated) || null;
-      if (!P2.powerLast || Date.now()-P2.powerLast>45*60000) throw new Error('Stale outage data' + (P2.powerLast ? ' · last snapshot ' + when(P2.powerLast) : ''));
-      P2.power = {backup:j.source==='Power Out Map', counties:j.counties, coverage:j.coverage, uname:un, generated:Date.parse(j.generated) || null, time:Date.now(),
-        nUtil:(j.utilities || []).filter(u => u.active).length};
-      W.srcMark('power', true, null, P2.power.generated || Date.now());
-    } catch (e) { if (P2.power && Date.now()-P2.power.generated>45*60000) P2.power=null; W.srcMark('power', false, e); }
+      consider(powerSnapshot(await powerJSON(POWER_URL+'?t='+Math.floor(Date.now()/120000),6000)));
+    } catch(e){errors.push('Published: '+e.message);}
+    // Actions may be delayed for hours; use the credited public API independently if published data is old.
+    if ((!best || Date.now()-best.generated>20*60000 || best.countySource==='direct') && (!P2.powerDirectAttempt || Date.now()-P2.powerDirectAttempt>=5*60000)){
+      P2.powerDirectAttempt=Date.now();
+      try {consider(await loadPowerDirect());} catch(e){errors.push('Direct: '+e.message);}
+    }
+    if(best && powerFresh(best.generated)){
+      P2.power=best; P2.power.time=Date.now(); powerRemember(best.generated);
+      W.srcMark('power',true,null,best.generated);
+    } else {
+      P2.power=null;
+      W.srcMark('power',false,new Error(errors.join('; ')||'Outage data unavailable'));
+    }
   });
 }
 // demonstration: every demo county is covered; the hurricane has outages, other events none
@@ -462,7 +514,7 @@ function demoPower(e){
   return {counties, coverage, uname:new Map([['DEMO', 'DEMO Electric Cooperative']]), generated:Date.now() - 9*60000, demo:true};
 }
 function powerFor(e){
-  const P = C.demo || e.demo ? demoPower(e) : P2.power;
+  const P = C.demo || e.demo ? demoPower(e) : (P2.power && powerFresh(P2.power.generated) ? P2.power : null);
   const cos = [...e.counties.values()].map(x => x.c);
   if (!P) return {ok:false, n:cos.length};
   const covered = cos.filter(c => P.coverage[c.fips]), outs = cos.map(c => ({c, o:P.counties[c.fips]})).filter(x => x.o && x.o.out > 0)
@@ -496,7 +548,7 @@ function outageNote(){
   if (C.demo) return 'Not shown in demonstration mode.';
   const P = P2.power; if (!P) return P2.powerLast ? 'Outage feed delayed · last snapshot ' + when(P2.powerLast) + ' · no current data.' : W.SRC.power?.ok === false ? 'Outage feed unavailable · no current data.' : 'Outage data not loaded yet.';
   const n = Object.values(P.counties).filter(o => o.out > 0).length;
-  return `${n} count${n === 1 ? 'y' : 'ies'} with outages${P.generated ? ', as of ' + when(P.generated) : ''}. Counties not shaded have no reported outages or no utility sharing data.`;
+  return `${n} count${n === 1 ? 'y' : 'ies'} with outages${P.generated ? ', as of ' + when(P.generated) : ''}. ${P.backup ? 'Source: Power Out Map' + (P.countySource === 'direct' ? ' (direct)' : '') + '; unshaded counties have unknown status.' : 'Counties not shaded have no reported outages or no utility sharing data.'}`;
 }
 const backupCredit = '<a href="https://poweroutmap.com/" target="_blank" rel="noopener" style="color:inherit">Power Out Map</a>';
 function powerRow(e){
@@ -2255,7 +2307,7 @@ const SOURCES = [
   ['rivfc', 'NWS river flood forecasts', 'mapservices.weather.noaa.gov', 60], ['shakemap', 'USGS ShakeMap intensity', 'earthquake.usgs.gov', 0],
   ['evac', 'California active evacuation zones (Cal OES)', 'services.arcgis.com (Cal OES)', 10],
   ['mesh', 'MRMS radar hail swaths (MESH 24-h max, converted by the nicolaro.com GitHub Action)', 'nicolaro.com/weather/mesh', 45, 120],
-  ['power', 'Power outages (ODIN or Power Out Map; collected by the nicolaro.com GitHub Action)', 'raw.githubusercontent.com (data-power)', 30, 45],
+  ['power', 'Power outages (published feed or direct Power Out Map fallback)', 'GitHub data-power / poweroutmap.com', 30, 45],
   ['roads', 'Road closures (state DOT feeds, collected by the nicolaro.com GitHub Action)', 'raw.githubusercontent.com (data-roads)', 30, 45],
   ['noaaimg', 'NOAA aerial imagery catalog (NGS emergency response flights; collected by the nicolaro.com GitHub Action; loaded when imagery is opened)', 'raw.githubusercontent.com (data-imagery)', 0],
   ['rain', 'MRMS rainfall tiles (when the layer is on)', 'mesonet.agron.iastate.edu', 0],
@@ -2325,7 +2377,7 @@ function addLayers(){
     paint:{'fill-color':['interpolate', ['linear'], ['get','d'], 1, '#14232f', 10, '#1f4560', 50, '#2a6a93', 200, '#3b8bc2', 1000, '#6db3e6', 5000, '#cde9ff'], 'fill-opacity':.6}}, below);
   // 3.3.0: power outages by county (ODIN): percent of customers without power
   m.addLayer({id:'cat-outage', type:'fill', source:'cat-counties', layout:{visibility:'none'}, filter:['has', 'o'],
-    paint:{'fill-color':['step', ['get','o'], OUT_RAMP[0][1], 1, OUT_RAMP[1][1], 5, OUT_RAMP[2][1], 15, OUT_RAMP[3][1], 35, OUT_RAMP[4][1]], 'fill-opacity':.62}}, below);
+    paint:{'fill-color':['step', ['get','o'], '#94a3b8', 0, OUT_RAMP[0][1], 1, OUT_RAMP[1][1], 5, OUT_RAMP[2][1], 15, OUT_RAMP[3][1], 35, OUT_RAMP[4][1]], 'fill-opacity':.62}}, below);
   m.addLayer({id:'cat-trop-cone', type:'fill', source:'cat-trop', filter:['==', ['get','k'], 'cone'], layout:{visibility:'none'}, paint:{'fill-color':'#ffffff', 'fill-opacity':.09}}, below);
   m.addLayer({id:'cat-fp-wind', type:'fill', source:'cat-fp', filter:['in', ['get','kind'], ['literal', ['hwind50', 'hwind64']]], layout:{visibility:'none'},
     paint:{'fill-color':['get','color'], 'fill-opacity':.28}}, below);
@@ -2448,12 +2500,12 @@ function roadIcon(m, id, color, letter, hollow){
 }
 function setCountySource(){
   const m = W.map; if (!m || !layersAdded || !CO.ready || !m.getSource('cat-counties')) return;
-  const PW = C.demo ? null : P2.power;
+  const PW = C.demo || !P2.power || !powerFresh(P2.power.generated) ? null : P2.power;
   m.getSource('cat-counties').setData({type:'FeatureCollection', features:CO.list.map(c => {
     const p = popOf(c.fips); const props = {f:c.fips}; if (p != null && c.area > 0) props.d = Math.round(p/c.area*10)/10;
     // 3.3.0: share of customers without power (ODIN), for the outage layer
     const o = PW && PW.counties[c.fips];
-    if (o && o.out > 0) props.o = o.served > 0 ? Math.min(100, Math.round(o.out/o.served*1000)/10) : 0.1;
+    if (o && o.out > 0) props.o = o.served > 0 ? Math.min(100, Math.round(o.out/o.served*1000)/10) : -1;
     return {type:'Feature', geometry:c.geom, properties:props};
   })});
 }
@@ -2779,7 +2831,7 @@ function renderLegend(){
       on('shake') && O.shake && item(sw(shakeColor(5)) + sw(shakeColor(6)) + sw(shakeColor(7)), 'Shaking V · VI · VII+')),
     row(on('rain') && item(sw('linear-gradient(90deg,#7fcdff,#1e6eff,#ffd43b,#ff6b6b)'), `Rainfall, last ${C.rainH} h (radar)`),
       on('density') && item(sw('linear-gradient(90deg,#14232f,#3b8bc2,#cde9ff)'), 'People per mi²')),
-    on('outage') ? `<div class="row">${ramp(OUT_RAMP.map(x => x[1]), OUT_RAMP.map(x => x[0]))}<span class="it"><span>${P2.power ? 'Customers without power, % (' + (P2.power.backup ? backupCredit : 'ODIN') + ')' : esc(outageNote())}</span></span></div>` : '',
+    on('outage') ? `<div class="row">${ramp(['#94a3b8', ...OUT_RAMP.map(x => x[1])], ['?%', ...OUT_RAMP.map(x => x[0])])}<span class="it"><span>${P2.power ? 'Customers without power, % (' + (P2.power.backup ? backupCredit : 'ODIN') + '; ?% = count known, denominator unknown)' : esc(outageNote())}</span></span></div>` : '',
     roadRow
   ].join('');
   L.classList.toggle('min', !!C.legendMin);
