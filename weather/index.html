@@ -137,12 +137,36 @@ a{color:#7cc4ff}
 }
 [hidden]{display:none!important}
 </style>
+<style>
+#wwNav .wall-link{display:flex;align-items:center;justify-content:center;gap:.4em;font-weight:600;padding:.35em .8em;min-height:2.3em;border:2px solid transparent;border-radius:.45em;color:inherit;background:rgba(255,255,255,.1);text-decoration:none}
+#wwNav .wall-link svg{width:1.2em;height:1.2em;flex:none}
+#wwNav .wall-link:is(:hover,:focus-visible){background:var(--accent);color:#04121f}
+@media(min-width:1101px) and (orientation:landscape){
+ #fcBadge{top:4.5em;font-size:1em}
+}
+@media(max-width:1450px),(orientation:portrait){
+ #wwNav .lg{display:none}
+ #wwNav .wall-link{font-size:.9em;padding:.3em .55em}
+}
+@media(max-width:900px){
+ #wwNav :is([data-view],.wall-link) svg{display:none}
+ #wwNav :is([data-view],.wall-link){padding-inline:4px;font-size:clamp(12px,3.6vw,14px);min-height:42px;flex:1}
+ #wwNav .wall-reload{padding-inline:4px;flex:none}
+}
+@media(min-width:620px) and (max-width:900px){
+ #wwNav{right:auto}
+ #region{max-width:calc(100vw - 350px)}
+ #regionBtn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+}
+</style>
 </head>
 <body>
 <div id="map"></div>
 <nav id="wwNav" class="panel viewnav" aria-label="Choose view">
   <button data-view="weather" class="on" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 18h10a4 4 0 0 0 .4-8 6 6 0 0 0-11.3 1.4A3.3 3.3 0 0 0 6.5 18z" fill="none" stroke="currentColor" stroke-width="2"/></svg>Weather<span class="lg"> Wall</span></button>
   <button data-view="cat" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v6M12 16v1" stroke="currentColor" stroke-width="2"/></svg>CAT<span class="lg"> Assessment Wall</span></button>
+  <a class="wall-link" href="./marine/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6v12l5-5q7 9 14-1-7-10-14-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="17" cy="11" r="1.2" fill="currentColor"/></svg>Fishing</a>
+  <a class="wall-link" href="./cyber/"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 4v3"/></svg>Cyber</a>
 </nav>
 <canvas id="wind" hidden></canvas>
 
@@ -2231,7 +2255,7 @@ body:not(.cat) #bar.precipMode{flex-wrap:wrap}
  body.frontsOpen #card{bottom:calc(var(--dock) + 82px)}
  #frontStatus{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 }
-@media(min-width:560px) and (max-width:680px),(min-width:560px) and (max-height:540px) and (max-width:1100px){
+@media(min-width:620px) and (max-width:680px),(min-width:620px) and (max-height:540px) and (max-width:1100px){
  body:not(.cat){--tools:59px}
  #wwNav{right:auto}
  #region{top:7px;left:auto;max-width:calc(100vw - 265px)}
