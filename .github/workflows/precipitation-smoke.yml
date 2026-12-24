@@ -1,10 +1,8 @@
-name: Weather precipitation smoke test
+name: NOAA MRMS rainfall overlay and precipitation checks
 on:
   push:
     branches: [weather-precipitation-controls]
     paths:
-      - weather/index.html
-      - weather/cat/index.html
       - scripts/update-rainfall.py
       - .github/workflows/precipitation-smoke.yml
   workflow_dispatch:
@@ -23,6 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ github.ref_name }}
       - name: Check inline scripts and snow products
         run: |
           python3 - <<'PY'
