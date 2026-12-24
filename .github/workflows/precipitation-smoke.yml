@@ -44,6 +44,8 @@ jobs:
               data,headers=get(op,p); result=json.loads(data)
               if 'error' in result: raise ValueError(result['error'])
               return result
+          print('Raster catalog sample:',j('query',dict(where='1=1',f='json',outFields='*',returnGeometry='false',resultRecordCount='10')),flush=True)
+          print('Raster subsets:',j('query',dict(where='1=1',f='json',outFields='idp_subset',returnGeometry='false',returnDistinctValues='true')),flush=True)
           def check(h):
               a=j('query',dict(where=f"idp_subset = 'mrms_{h}h_co'",f='json',outFields='objectid,idp_validendtime',returnGeometry='false',orderByFields='idp_validendtime DESC',resultRecordCount='1'))['features'][0]['attributes']
               assert a['idp_validendtime'] and a['objectid'] is not None
