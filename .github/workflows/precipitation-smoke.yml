@@ -1,0 +1,60 @@
+name: Weather precipitation smoke test
+on:
+  push:
+    branches: [weather-precipitation-controls]
+    paths:
+      - weather/index.html
+      - weather/cat/index.html
+      - .github/workflows/precipitation-smoke.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check inline scripts and NOAA live services
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, re, subprocess, tempfile, urllib.request, urllib.parse, math, concurrent.futures, pathlib, hashlib
+          from datetime import datetime, timezone
+          for page in ['weather/index.html','weather/cat/index.html']:
+              html=pathlib.Path(page).read_text()
+              for script in re.findall(r'<script(?:\s[^>]*)?>([\s\S]*?)</script>',html):
+                  if script.strip():
+                      with tempfile.NamedTemporaryFile(suffix='.js') as f:
+                          f.write(script.encode()); f.flush()
+                          subprocess.run(['node','--check',f.name],check=True)
+              print('Syntax OK:',page,flush=True)
+          root=pathlib.Path('weather/data-snow')
+          manifest=json.loads((root/'manifest.json').read_text())
+          for k in ['6','24','48','72','season']:
+              entry=manifest['products'][k]; data=(root/entry['image']).read_bytes()
+              assert data.startswith(b'\x89PNG\r\n\x1a\n') and hashlib.sha256(data).hexdigest()[:16]==entry['version'] and entry['units']=='in'
+              print('Snow image OK:',k,entry['end'],len(data),flush=True)
+          BASE='https://mapservices.weather.noaa.gov/raster/rest/services/obs/mrms_qpe/ImageServer'
+          def get(op,p):
+              req=urllib.request.Request(BASE+'/'+op+'?'+urllib.parse.urlencode(p),headers={'Origin':'https://www.nicolaro.com','User-Agent':'NicolaroWeatherWall feed test'})
+              with urllib.request.urlopen(req,timeout=25) as r:
+                  return r.read(),r.headers
+          def j(op,p):
+              data,headers=get(op,p); result=json.loads(data)
+              if 'error' in result: raise ValueError(result['error'])
+              return result
+          def check(h):
+              a=j('query',dict(where=f"idp_subset = 'mrms_{h}h_co'",f='json',outFields='objectid,idp_validendtime',returnGeometry='false',orderByFields='idp_validendtime DESC',resultRecordCount='1'))['features'][0]['attributes']
+              assert a['idp_validendtime'] and a['objectid'] is not None
+              mosaic=json.dumps(dict(mosaicMethod='esriMosaicLockRaster',lockRasterIds=[a['objectid']],mosaicOperation='MT_FIRST'))
+              rr=json.dumps(dict(rasterFunction=f'rft_{h}hr'))
+              leg=j('legend',dict(renderingRule=rr,f='json'))
+              rows=[e['label'] for l in leg['layers'] for e in l['legend'] if e.get('imageData') and e.get('label')]
+              assert rows,leg
+              data,headers=get('exportImage',dict(bbox='-14471533,2273030,-6901808,6800125',bboxSR='3857',imageSR='3857',size='600,360',format='png32',transparent='true',mosaicRule=mosaic,renderingRule=rr,f='image'))
+              assert data.startswith(b'\x89PNG\r\n\x1a\n'),data[:250]
+              print('MRMS',h,'h:',datetime.fromtimestamp(a['idp_validendtime']/1000,timezone.utc),len(data),'bytes;',rows,'CORS',headers.get('Access-Control-Allow-Origin'),flush=True)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+              list(pool.map(check,[1,3,6,12,24,48,72]))
+          PY
