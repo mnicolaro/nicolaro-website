@@ -1,0 +1,58 @@
+name: NOAA MRMS rainfall overlay and precipitation checks
+on:
+  push:
+    branches: [weather-precipitation-controls]
+    paths:
+      - scripts/update-rainfall.py
+      - .github/workflows/precipitation-smoke.yml
+  workflow_dispatch:
+  schedule:
+    - cron: '18 * * * *'
+permissions:
+  contents: write
+concurrency:
+  group: rainfall-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.ref_name }}
+      - name: Check inline scripts and snow products
+        run: |
+          python3 - <<'PY'
+          import json, re, subprocess, tempfile, pathlib, hashlib
+          for page in ['weather/index.html','weather/cat/index.html']:
+              html=pathlib.Path(page).read_text()
+              for script in re.findall(r'<script(?:\s[^>]*)?>([\s\S]*?)</script>',html):
+                  if script.strip():
+                      with tempfile.NamedTemporaryFile(suffix='.js') as f:
+                          f.write(script.encode()); f.flush()
+                          subprocess.run(['node','--check',f.name],check=True)
+              print('Syntax OK:',page,flush=True)
+          root=pathlib.Path('weather/data-snow')
+          manifest=json.loads((root/'manifest.json').read_text())
+          for k in ['6','24','48','72','season']:
+              entry=manifest['products'][k]; data=(root/entry['image']).read_bytes()
+              assert data.startswith(b'\x89PNG\r\n\x1a\n') and hashlib.sha256(data).hexdigest()[:16]==entry['version'] and entry['units']=='in'
+              print('Snow image OK:',k,entry['end'],len(data),flush=True)
+          PY
+      - name: Install raster processing libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y python3-gdal python3-numpy python3-pil
+      - name: Fetch verified NOAA MRMS accumulation products
+        run: /usr/bin/python3 scripts/update-rainfall.py
+      - name: Commit verified rain products
+        run: |
+          git add weather/data-rain
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh verified NOAA rainfall overlays"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin HEAD:"${GITHUB_REF_NAME}"

@@ -177,7 +177,8 @@ a{color:#7cc4ff}
     <button data-mode="satellite">Satellite</button>
     <button data-mode="temperature">Temperature</button>
     <button data-mode="wind">Wind</button>
-    <button data-mode="snow">Snow</button>
+    <button data-mode="rain" aria-pressed="false">Rain</button>
+    <button data-mode="snow" aria-pressed="false">Snow</button>
     <button data-mode="forecast">Forecast</button>
     <button data-mode="severe">Severe Risk</button>
     <button data-mode="damage">Damage</button>
@@ -193,6 +194,15 @@ a{color:#7cc4ff}
       <input type="range" id="scrub" min="0" max="29" value="29">
       <div class="ends"><span id="startLbl">5 hours ago</span><span id="nowLbl">Now</span><span id="endLbl"></span></div>
     </div>
+  </div>
+  <div class="ctl precipChoices" id="rainRow" hidden aria-label="Precipitation accumulation period">
+    <span class="lbl">Rain · last</span>
+    <button data-rh="1" aria-pressed="false">1h</button><button data-rh="3" aria-pressed="false">3h</button><button data-rh="6" aria-pressed="false">6h</button><button data-rh="12" aria-pressed="false">12h</button><button data-rh="24" aria-pressed="true" class="on">24h</button><button data-rh="48" aria-pressed="false">48h</button><button data-rh="72" aria-pressed="false">72h</button>
+  </div>
+  <div class="ctl precipChoices" id="snowRow" hidden aria-label="Snow analysis period">
+    <button data-sh="depth" class="on" aria-pressed="true">Depth</button>
+    <button data-sh="6" aria-pressed="false">6h</button><button data-sh="24" aria-pressed="false">24h</button><button data-sh="48" aria-pressed="false">48h</button><button data-sh="72" aria-pressed="false">72h</button>
+    <button data-sh="season" aria-pressed="false">Season</button>
   </div>
   <div class="ctl" id="fcRow" hidden>
     <button id="fcHigh" class="on">Highs</button><button id="fcLow">Lows</button>
@@ -297,8 +307,8 @@ const CITIES = [
 ];
 const DAT = 'https://services.dat.noaa.gov/arcgis/rest/services/nws_damageassessmenttoolkit/DamageViewer/FeatureServer';
 const RIV = 'https://mapservices.weather.noaa.gov/eventdriven/rest/services/water/riv_gauges/MapServer';
-const LSR_CATS = {tor:['Tornado','#E3000F'], wdmg:['Wind damage','#FF8C00'], wgst:['Wind gust','#3A7BD5'],
-  hail:['Hail','#18A558'], flood:['Flooding','#0E9FA8'], winter:['Snow & ice','#8A5CF6'], other:['Other','#7A7A7A']};
+const LSR_CATS = {tor:['Tornado','#E3000F'], wdmg:['Wind damage','#F472B6'], wgst:['Wind gust','#F5DC36'],
+  hail:['Hail','#18A558'], flood:['Flooding','#0E9FA8'], winter:['Snow & ice','#B9EEFF'], other:['Other','#7A7A7A']};
 const lsrCat = t => {
   t = String(t || '').toUpperCase();
   if (/TORNADO|FUNNEL|WATERSPOUT/.test(t)) return 'tor';
@@ -312,7 +322,7 @@ const lsrCat = t => {
 const EF_COLORS = [['EF5','#D21BD2'],['EF4','#E0202A'],['EF3','#F59B23'],['EF2','#F2E641'],['EF1','#3DD13D'],['EF0','#45C3F2'],['EFU','#A0A0A0']];
 const efColor = s => { s = String(s || '').toUpperCase(); for (const [k, c] of EF_COLORS) if (s.includes(k)) return c; return '#8C6E4E'; };
 const efNum = s => { const m = String(s || '').match(/EF(\d)/i); return m ? +m[1] : -1; };
-const RIV_COLORS = {major:'#CC33FF', moderate:'#FF0000', minor:'#FF9900'};
+const RIV_COLORS = {major:'#1646A0', moderate:'#287CE0', minor:'#72B9FF'};
 const POWER_RE = /power|outage|lines? (were |was )?down|wires? down|utility poles?|poles? (were |was )?(down|snapped)|transformer/i;
 const USGS = 'https://earthquake.usgs.gov/earthquakes/feed/v1.0';
 const EQ_FEEDS = {day:'2.5_day', week:'2.5_week', month:'2.5_month'};
@@ -374,6 +384,24 @@ const iemTiles = path => IEM_HOSTS.map(h => h + path);
 const WWA = 'https://mapservices.weather.noaa.gov/eventdriven/rest/services/WWA/watch_warn_adv/MapServer';
 const OBS = 'https://mapservices.weather.noaa.gov/vector/rest/services/obs/surface_obs/MapServer/60';
 const SNOW = 'https://mapservices.weather.noaa.gov/raster/rest/services/snow/NOHRSC_Snow_Analysis/MapServer';
+const RAIN_ROOT = location.protocol === 'file:' ? 'https://www.nicolaro.com/weather/data-rain/' : new URL('data-rain/',document.baseURI).href;
+const SNOW_ROOT = location.protocol === 'file:' ? 'https://www.nicolaro.com/weather/data-snow/' : new URL('data-snow/',document.baseURI).href;
+const PRECIP_RAW = 'https://raw.githubusercontent.com/mnicolaro/nicolaro-website/main/weather/';
+// Read the scheduled data directly from the public repository, even if Pages has not rebuilt yet.
+async function precipProduct(kind,period){
+  const local=kind==='rain'?RAIN_ROOT:SNOW_ROOT, folder='data-'+kind+'/';
+  let lastError;
+  for (const root of [PRECIP_RAW+folder,local]){
+    try{
+      const j=await jsonData(root+'manifest.json?t='+Date.now()), entry=j.products && j.products[period];
+      if (!entry || entry.units!=='in' || entry.image!==kind+'-'+period+'.png'||!entry.end) throw new Error('Period not published');
+      const end=new Date(entry.end);if(!Number.isFinite(+end))throw new Error('Invalid analysis time');
+      const img=await dataImage(root+entry.image+'?v='+encodeURIComponent(entry.version||entry.end));
+      return {img,end};
+    } catch(e){lastError=e;}
+  }
+  throw lastError||new Error('No precipitation data');
+}
 const SAT = 'https://satellitemaps.nesdis.noaa.gov/arcgis/rest/services/ABI13_Last_24hr/ImageServer';
 const SPEEDS = [{n:'Slow', ms:450}, {n:'Normal', ms:220}, {n:'Fast', ms:110}];
 const STORM = new Set(['Tornado Warning','Severe Thunderstorm Warning','Flash Flood Warning','Extreme Wind Warning',
@@ -461,6 +489,10 @@ try {
 } catch (e) {}
 let pinDrop = false, pinDraft = null;
 let obsPts = [], obsTime = null, snowTime = null, snowLegend = null;
+let rainHours = 24, snowPeriod = 'depth', precipPreviousMode = 'radar';
+let rainState = {token:0, ready:false, status:'loading', legend:[], end:null, mosaic:null};
+let snowfallState = {token:0, ready:false, status:'loading', end:null};
+const snowBands = [[0.1,'#cde6ff'],[1,'#85bbf5'],[2,'#4b8ee6'],[3,'#2661c6'],[4,'#2d339e'],[6,'#80bd42'],[8,'#ffe04b'],[12,'#ff9b36'],[18,'#ec522f'],[24,'#b61730'],[36,'#ab56b9'],[48,'#661886'],[72,'#42105c'],[120,'#220a3d']];
 
 // ---------- browser engine check ----------
 const cv = (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1];
@@ -795,40 +827,88 @@ const G = (() => {                     // analysis grid, rows evenly spaced in M
     T: new Float32Array(W*H), U: new Float32Array(W*H), V: new Float32Array(W*H), SP: new Float32Array(W*H)};
 })();
 
+let obsBusy=false, obsRetry, obsNote='';
 async function loadObs(){
-  const boxes = [[-125.5,37,-96,50], [-96,37,-66,50], [-125.5,23.5,-96,37], [-96,23.5,-66,37]];
-  const url = b => `${OBS}/query?where=1%3D1&geometry=${b.join(',')}&geometryType=esriGeometryEnvelope&inSR=4326` +
-    `&spatialRel=esriSpatialRelIntersects&outFields=stationname,temperature,winddir,windspeed,windgust,timeobs` +
-    `&returnGeometry=true&outSR=4326&f=geojson`;
-  const res = await Promise.all(boxes.map(b => xfetch(url(b), {cache:'no-store'}).then(r => r.json()).catch(() => null)));
-  const seen = new Set(), pts = [], cutoff = Date.now() - 3*3600000;
-  let newest = 0;
-  for (const j of res) for (const f of ((j && j.features) || [])){
-    const p = f.properties || {}, g = f.geometry;
-    if (!g || g.type !== 'Point') continue;
-    const id = String(p.stationname || '').toUpperCase();
-    if (!id || seen.has(id)) continue;
-    const t = typeof p.timeobs === 'number' ? p.timeobs : Date.parse(p.timeobs);
-    if (t && t < cutoff) continue;
-    seen.add(id);
-    const temp = +p.temperature, wd = +p.winddir, ws = +p.windspeed, wg = +p.windgust;
-    pts.push({id, lon:g.coordinates[0], lat:g.coordinates[1],
-      temp: p.temperature != null && temp > -70 && temp < 135 ? temp : null,
-      wd: p.winddir != null && wd >= 0 && wd <= 360 ? wd : null,
-      ws: p.windspeed != null && ws >= 0 && ws < 200 ? ws*1.15078 : null,          // knots → mph
-      wg: p.windgust != null && wg > 0 && wg < 250 ? wg*1.15078 : null});
-    if (t > newest) newest = t;
-  }
-  if (pts.length < 50){ srcMark('obs', false, 'Too few stations returned'); return; }      // keep the previous analysis if this fetch came back thin
-  srcMark('obs', true, null, newest || Date.now());
-  obsPts = pts; obsTime = newest ? new Date(newest) : new Date();
-  analyze();
-  const short = id => id.length === 4 && id[0] === 'K' ? id.slice(1) : id;
-  map.getSource('obs').setData({type:'FeatureCollection', features: pts.filter(p => p.temp != null).map(p => ({
-    type:'Feature', geometry:{type:'Point', coordinates:[p.lon, p.lat]},
-    properties:{tl: Math.round(p.temp) + '°', sk: MAJOR.has(short(p.id)) ? 0 : 1}}))});
-  if (mode === 'temperature' || mode === 'wind') updateStatus();
-  if (mode === 'wind') buildWindField();
+  if(obsBusy)return;
+  obsBusy=true;
+  clearTimeout(obsRetry);
+  try{
+    const boxes = [[-125.5,37,-96,50], [-96,37,-66,50], [-125.5,23.5,-96,37], [-96,23.5,-66,37]];
+    const url = b => `${OBS}/query?where=1%3D1&geometry=${b.join(',')}&geometryType=esriGeometryEnvelope&inSR=4326` +
+      `&spatialRel=esriSpatialRelIntersects&outFields=stationname,temperature,winddir,windspeed,windgust,timeobs` +
+      `&returnGeometry=true&outSR=4326&f=geojson`;
+
+    async function read(b){
+      const controller=typeof AbortController==='function'?new AbortController():null;
+      const timeout=setTimeout(()=>{if(controller)controller.abort()},12000);
+      try{
+        const response=await xfetch(url(b),{cache:'no-store',signal:controller?controller.signal:undefined});
+        if(!response.ok)return [];
+        const j=await response.json();
+        if(!Array.isArray(j.features)||j.exceededTransferLimit||j.features.length>=2000)return [];
+        const pts=[], seen=new Set();
+        for(const f of j.features){
+          const p = f.properties || {}, g = f.geometry;
+          if (!g || g.type !== 'Point') continue;
+          const id = String(p.stationname || '').toUpperCase();
+          if (!id || seen.has(id)) continue;
+          const t = typeof p.timeobs === 'number' ? p.timeobs : Date.parse(p.timeobs);
+          if (!Number.isFinite(t) || t < Date.now()-10800000 || t>Date.now()+300000) continue;
+          seen.add(id);
+          const temp = +p.temperature, wd = +p.winddir, ws = +p.windspeed, wg = +p.windgust;
+          pts.push({id,t, lon:g.coordinates[0], lat:g.coordinates[1],
+            temp: p.temperature != null && temp > -70 && temp < 135 ? temp : null,
+            wd: p.winddir != null && wd >= 0 && wd <= 360 ? wd : null,
+            ws: p.windspeed != null && ws >= 0 && ws < 200 ? ws*1.15078 : null,          // knots → mph
+            wg: p.windgust != null && wg > 0 && wg < 250 ? wg*1.15078 : null});
+        }
+        return pts;
+      }catch(e){return []}
+      finally{clearTimeout(timeout)}
+    }
+    const valid=pts=>pts.filter(p=>p.temp!=null).length>=25 &&
+      pts.filter(p=>p.ws!=null && p.wd!=null).length>=15;
+    const missing=[], cached=[];
+    const regions=await Promise.all(boxes.map(async (b,i)=>{
+      const key='wallObsV1-'+i, name=['NW','NE','SW','SE'][i];
+      let old=[];
+      try{const stored=JSON.parse(localStorage.getItem(key));
+        if(Array.isArray(stored))old=stored.filter(p=>p && p.t>=Date.now()-10800000);
+      }catch(e){}
+      if(!valid(old))old=obsPts.filter(p=>p.t>=Date.now()-10800000 && p.lon>=b[0] && p.lon<=b[2] && p.lat>=b[1] && p.lat<=b[3]);
+      const enough=p=>valid(p)&&p.length>=old.length*.6;
+      let pts=await read(b);
+      if(!enough(pts)){
+        const [w,s,e,n]=b,m=(w+e)/2;
+        const halves=await Promise.all([read([w,s,m,n]),read([m,s,e,n])]);
+        if(halves.every(h=>h.length>=5))pts=halves[0].concat(halves[1]);
+        else pts=[];
+      }
+      if(enough(pts)){
+        try{localStorage.setItem(key,JSON.stringify(pts))}catch(e){}
+        return pts;
+      }
+      if(valid(old)){cached.push(name);return old}
+      missing.push(name);return [];
+    }));
+    obsNote=(missing.length?' · Missing '+missing.join('/'):'')+(cached.length?' · Cached '+cached.join('/'):'');
+    if(obsNote)obsRetry=setTimeout(loadObs,60000);
+    const stations=new Map();
+    for(const region of regions)for(const p of region){
+      if(!stations.has(p.id)||stations.get(p.id).t<p.t)stations.set(p.id,p);
+    }
+    const pts=Array.from(stations.values());
+    const newest=pts.reduce((t,p)=>Math.max(t,p.t),0);
+    srcMark('obs',!obsNote,obsNote||null,newest||undefined);
+    obsPts=pts;obsTime=newest?new Date(newest):null;
+    analyze();
+    const short = id => id.length === 4 && id[0] === 'K' ? id.slice(1) : id;
+    map.getSource('obs').setData({type:'FeatureCollection', features: pts.filter(p => p.temp != null).map(p => ({
+      type:'Feature', geometry:{type:'Point', coordinates:[p.lon, p.lat]},
+      properties:{tl: Math.round(p.temp) + '°', sk: MAJOR.has(short(p.id)) ? 0 : 1}}))});
+    if (mode === 'temperature' || mode === 'wind') updateStatus();
+    if (mode === 'wind') buildWindField();
+  }finally{obsBusy=false}
 }
 
 function analyze(){
@@ -937,6 +1017,95 @@ function windStep(){
   wctx.stroke();
 }
 
+// ---------- observed precipitation (MRMS QPE) and snowfall (NOHRSC) ----------
+const qs = p => new URLSearchParams(p).toString();
+const rainBands = [[0.01,'#b4e8fd'],[0.10,'#69bcf5'],[0.25,'#257add'],[0.5,'#1559b5'],[1,'#189b70'],[2,'#8bc34a'],[3,'#ffe052'],[4,'#ff9a31'],[6,'#e63b39'],[8,'#ad237a'],[10,'#72158e'],[15,'#3c0a58']];
+function bandLabel(bands,i){return bands[i][0]+(bands[i+1]?' – <'+bands[i+1][0] : '+');}
+function bandRows(bands){return bands.map((b,i)=>'<div class="row"><span class="sw" style="background:'+b[1]+'"></span>'+esc(bandLabel(bands,i))+'</div>').join('');}
+function setPeriodButtons(selector, key, value){
+  document.querySelectorAll(selector).forEach(b => {
+    const yes = b.dataset[key] === String(value);
+    b.classList.toggle('on',yes); b.setAttribute('aria-pressed',String(yes));
+  });
+}
+async function dataImage(url){
+  const r = await xfetch(url,{cache:'no-store'});
+  if (!r.ok) throw new Error('Image HTTP '+r.status);
+  const blob = await r.blob();
+  if (!/^image\//i.test(blob.type) || blob.size === 0) throw new Error('No valid map image');
+  return new Promise((resolve,reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject; reader.readAsDataURL(blob);
+  });
+}
+async function jsonData(url){
+  const r=await xfetch(url,{cache:'no-store'});
+  if (!r.ok) throw new Error('Data HTTP '+r.status);
+  const j=await r.json(); if (j.error) throw new Error(j.error.message || 'NOAA data error'); return j;
+}
+function legendRows(rows){
+  return rows.map(e => '<div class="row"><img class="sw" src="'+esc(e.img)+'" alt="">'+esc(e.label)+'</div>').join('');
+}
+function dataAge(end, maxHours){
+  return end && Date.now()-end.getTime() > maxHours*3600000 ? ' · delayed' : '';
+}
+function renderPrecip(){
+  if (mode === 'rain' || mode === 'snow') { renderLegend(); updateStatus(); }
+}
+async function loadRain(){
+  if (mode !== 'rain' || catActive()) return;
+  const h=rainHours, token=++rainState.token;
+  rainState={token,ready:false,status:'loading',end:null,canvas:null};
+  map.setPaintProperty('rainimg','raster-opacity',0); renderPrecip();
+  try{
+    const {img,end}=await precipProduct('rain',h);
+    const image=await new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=reject;i.src=img;});
+    if (mode !== 'rain' || rainState.token !== token || rainHours !== h || catActive()) return;
+    const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
+    canvas.getContext('2d').drawImage(image,0,0);
+    map.getSource('rainimg').updateImage({url:img,coordinates:imgCoords()});
+    rainState={token,ready:true,status:'ready',end,canvas};
+    map.setPaintProperty('rainimg','raster-opacity',0.85);srcMark('weatherRain',true,null,end);
+  } catch(e){
+    if (rainState.token !== token || mode !== 'rain') return;
+    rainState.status='unavailable'; srcMark('weatherRain',false,e);
+  }
+  renderPrecip();
+}
+async function identifyRain(ll){
+  const s=rainState; if(!s.ready||!s.canvas) return null;
+  const [x,y]=merc([ll.lng,ll.lat]),[x0,y0]=merc(WB[0]),[x1,y1]=merc(WB[1]);
+  const px=Math.floor((x-x0)/(x1-x0)*s.canvas.width),py=Math.floor((y1-y)/(y1-y0)*s.canvas.height);
+  if(px<0||py<0||px>=s.canvas.width||py>=s.canvas.height)return null;
+  const rgba=s.canvas.getContext('2d').getImageData(px,py,1,1).data;
+  if(!rgba[3])return null;
+  const hex='#'+Array.from(rgba.slice(0,3)).map(v=>v.toString(16).padStart(2,'0')).join('');
+  const i=rainBands.findIndex(b=>b[1]===hex);return i<0?null:bandLabel(rainBands,i);
+}
+async function loadSnowProduct(){
+  if (mode !== 'snow' || catActive()) return;
+  if (snowPeriod === 'depth'){
+    await loadSnow(); return;
+  }
+  const period=snowPeriod, token=++snowfallState.token;
+  snowfallState={token,ready:false,status:'loading',end:null};
+  map.setPaintProperty('snowimg','raster-opacity',0); renderPrecip();
+  try{
+    const {img,end}=await precipProduct('snow',period);
+    if (mode !== 'snow' || snowfallState.token !== token || snowPeriod !== period || catActive()) return;
+    map.getSource('snowimg').updateImage({url:img,coordinates:imgCoords()});
+    snowfallState={token,ready:true,status:'ready',end};
+    map.setPaintProperty('snowimg','raster-opacity',0.85); srcMark('weatherSnowfall',true,null,end);
+  } catch(e){
+    if (snowfallState.token !== token || mode !== 'snow') return;
+    snowfallState.status='unavailable'; srcMark('weatherSnowfall',false,e);
+  }
+  renderPrecip();
+}
+function snowPeriodLabel(){return snowPeriod === 'season' ? 'Season snowfall' : snowPeriod+'h snowfall';}
+function precipEnd(end){return end ? end.toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : '--';}
+
 // ---------- snow depth (NOHRSC) ----------
 function snowUrl(){
   const [w, h] = imgSize(2400);
@@ -944,16 +1113,26 @@ function snowUrl(){
          `&format=png32&transparent=true&layers=show:3&f=image&_=${Date.now()}`;
 }
 async function loadSnow(){
-  map.getSource('snowimg').updateImage({url:snowUrl(), coordinates:imgCoords()});
-  snowTime = new Date();
-  if (!snowLegend){
-    try {
-      const j = await (await xfetch(SNOW + '/legend?f=json')).json();
-      const L = (j.layers || []).find(l => l.layerId === 3) || (j.layers || [])[0];
-      snowLegend = (L && L.legend || []).map(e => ({img:`data:${e.contentType || 'image/png'};base64,${e.imageData}`, label:e.label}));
-    } catch (e) { snowLegend = []; }
+  const token=++snowfallState.token;
+  snowfallState={token,ready:false,status:'loading',end:null};
+  map.setPaintProperty('snowimg','raster-opacity',0); renderPrecip();
+  try{
+    const img=await dataImage(snowUrl());
+    if (!snowLegend || !snowLegend.length){
+      const j=await jsonData(SNOW+'/legend?f=json');
+      const L=(j.layers || []).find(l=>l.layerId===3);
+      snowLegend=(L && L.legend || []).map(e=>({img:'data:'+(e.contentType||'image/png')+';base64,'+e.imageData,label:e.label}));
+    }
+    if (!snowLegend.length) throw new Error('Snow depth legend unavailable');
+    if (mode!=='snow'||snowPeriod!=='depth'||snowfallState.token!==token||catActive()) return;
+    map.getSource('snowimg').updateImage({url:img,coordinates:imgCoords()});
+    snowTime=new Date(); snowfallState={token,ready:true,status:'ready',end:null};
+    map.setPaintProperty('snowimg','raster-opacity',0.85);
+  }catch(e){
+    if (mode!=='snow'||snowPeriod!=='depth'||snowfallState.token!==token) return;
+    snowfallState.status='unavailable';
   }
-  if (mode === 'snow'){ renderLegend(); updateStatus(); }
+  renderPrecip();
 }
 const snowLabel = s => {
   const m = String(s).match(/([\d.]+)\s*-\s*([\d.]+)/);
@@ -1150,7 +1329,7 @@ async function loadDamage(){
     properties:{i, kind, color:efColor(f.properties && f.properties.efscale)}}));
   map.getSource('dat').setData(fc([...dat(dmg.polys, 'poly'), ...dat(dmg.tracks, 'line'), ...dat(dmg.pts, 'pt')]));
   map.getSource('riv').setData(fc(dmg.rivers.map((f, i) => ({type:'Feature', geometry:f.geometry,
-    properties:{i, color:RIV_COLORS[String(f.properties.status).toLowerCase()] || '#FF9900'}}))));
+    properties:{i, color:RIV_COLORS[String(f.properties.status).toLowerCase()] || RIV_COLORS.minor}}))));
   if (mode === 'damage'){ renderLegend(); updateStatus(); }
   wwEmit('damage');
   if (dmgHours !== hours) loadDamage();     // window changed while loading
@@ -1492,11 +1671,22 @@ function renderLegend(){
   } else if (mode === 'wind'){
     L.innerHTML = rampBlock('Wind speed (mph)', WIND_RAMP, ['0', '20', '40', '70+']) +
       '<div class="note">Moving streaks show the direction the wind is blowing.</div>' + stormRows();
+  } else if (mode === 'rain'){
+    L.innerHTML = '<h3>Rain · '+rainHours+'h precipitation (in)</h3>'+
+      (rainState.ready ? bandRows(rainBands)+'<div class="note">Period ending '+esc(precipEnd(rainState.end)+dataAge(rainState.end,2))+'</div>' :
+        '<div class="note">'+(rainState.status==='unavailable'?'Data or legend unavailable.':'Loading accumulation…')+'</div>')+
+      '<div class="note">NOAA MRMS radar estimate · liquid-equivalent precipitation, including melted snow/ice. Not a forecast. Clear areas may be below 0.01 in or outside valid coverage.</div>';
+  } else if (mode === 'snow' && snowPeriod !== 'depth'){
+    L.innerHTML = '<h3>'+esc(snowPeriodLabel())+' (in)</h3>'+
+      (snowfallState.ready ? bandRows(snowBands)+
+        '<div class="note">Period ending '+esc(precipEnd(snowfallState.end)+dataAge(snowfallState.end,snowPeriod==='6'?14:36))+'</div>':
+        '<div class="note">'+(snowfallState.status==='unavailable'?'Analysis unavailable.':'Loading accumulation…')+'</div>')+
+      '<div class="note">NOAA NOHRSC analyzed snowfall, not snow depth or forecast. Analysis periods end at scheduled UTC times. Clear areas may be below 0.1 in or outside valid coverage.</div>';
   } else if (mode === 'snow'){
-    const rows = (snowLegend || []).slice(1);
+    const rows = snowfallState.ready ? (snowLegend || []).slice(1) : [];
     L.innerHTML = '<h3>Snow on the ground</h3>' + (rows.length ? rows.map(e =>
       `<div class="row"><img class="sw" src="${esc(e.img)}" alt="">${esc(snowLabel(e.label))}</div>`).join('')
-      : '<div class="note">Loading legend…</div>') + '<div class="note">NOHRSC snow depth analysis, updated daily.</div>';
+      : '<div class="note">'+(snowfallState.status==='unavailable'?'Snow depth unavailable.':'Loading snow depth…')+'</div>') + '<div class="note">NOHRSC snow depth analysis, updated daily.</div>';
   } else if (mode === 'forecast'){
     const names = fcDayNames(), dn = names[fcDay] || '';
     L.innerHTML = rampBlock(`Forecast ${fcKind === 'high' ? 'high' : 'low'}${dn ? ' — ' + esc(dn) : ''}`, TEMP_RAMP.slice(1, -1), ['0', '32', '60', '90']) +
@@ -1530,8 +1720,10 @@ function renderLegend(){
 function updateStatus(){
   if (activeLoop()) return;
   const set = (a, b, c) => { $('#flabel').textContent = a; $('#ftime').textContent = b; $('#fago').textContent = c; };
-  if (mode === 'temperature' || mode === 'wind') set('Observed', obsTime ? timeStr(obsTime) : '--', obsPts.length ? obsPts.length + ' stations' : 'loading…');
-  else if (mode === 'snow') set('Snow depth', 'today', '');
+  if (mode === 'temperature' || mode === 'wind') set('Observed', obsTime ? timeStr(obsTime) : '--', obsPts.length ? obsPts.length + ' stations'+obsNote : (obsNote?'Retrying'+obsNote:'loading…'));
+  else if (mode === 'rain') set('Rain · '+rainHours+'h',rainState.ready?precipEnd(rainState.end):'--',rainState.ready?dataAge(rainState.end,2).replace(/^ · /,''):rainState.status);
+  else if (mode === 'snow' && snowPeriod !== 'depth') set(snowPeriodLabel(),snowfallState.ready?precipEnd(snowfallState.end):'--',snowfallState.ready?dataAge(snowfallState.end,snowPeriod==='6'?14:36).replace(/^ · /,''):snowfallState.status);
+  else if (mode === 'snow') set('Snow depth',snowfallState.ready?'Latest':'--',snowfallState.ready?'':snowfallState.status);
   else if (mode === 'forecast') set('Forecast', fcTime ? timeStr(fcTime) : '--', fcData.size + ' cities');
   else if (mode === 'quakes') set('Quakes', eqTime ? timeStr(eqTime) : '--', eqTime ? EQ_WIN[eqWin] : 'loading…');
   else if (mode === 'damage') set('Reports', dmg.time ? timeStr(dmg.time) : '--', dmg.time ? dmg.lsr.length + ' reports' : 'loading…');
@@ -1540,8 +1732,14 @@ function updateStatus(){
 }
 
 function setMode(m){
+  if ((m==='rain'||m==='snow') && !['rain','snow','cat'].includes(mode)) precipPreviousMode=mode;
+  if (mode === 'rain' && m !== 'rain') ++rainState.token;
+  if (mode === 'snow' && m !== 'snow') ++snowfallState.token;
+  ++tapToken;
   mode = m;
-  document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  document.querySelectorAll('[data-mode]').forEach(b => { const on=b.dataset.mode===m; b.classList.toggle('on',on); if (b.hasAttribute('aria-pressed')) b.setAttribute('aria-pressed',String(on)); });
+  $('#rainRow').hidden = m !== 'rain'; $('#snowRow').hidden=m !== 'snow';
+  $('#bar').classList.toggle('precipMode',m==='rain'||m==='snow');
   const loop = activeLoop();
   $('#fcBadge').hidden = true;
   $('#flabel').classList.remove('fc');
@@ -1572,7 +1770,8 @@ function setMode(m){
   map.setFilter('alerts-line', m === 'warnings' ? null : ['==', ['get','storm'], 1]);
   map.setPaintProperty('tempimg', 'raster-opacity', m === 'temperature' ? 0.78 : 0);
   map.setPaintProperty('windimg', 'raster-opacity', m === 'wind' ? 0.6 : 0);
-  map.setPaintProperty('snowimg', 'raster-opacity', m === 'snow' ? 0.85 : 0);
+  map.setPaintProperty('rainimg','raster-opacity',0);
+  map.setPaintProperty('snowimg','raster-opacity',0);
   map.setLayoutProperty('obs-temp', 'visibility', m === 'temperature' ? 'visible' : 'none');
   const ownLabels = m === 'temperature' || m === 'forecast';
   map.setLayoutProperty('city-label', 'visibility', ownLabels ? 'none' : 'visible');
@@ -1580,7 +1779,8 @@ function setMode(m){
   wc.hidden = m !== 'wind';
   if (m === 'wind') buildWindField();
   if (m === 'warnings') refreshWWA();
-  if (m === 'snow' && (!snowTime || Date.now() - snowTime > 3600000)) loadSnow();
+  if (m === 'rain') loadRain();
+  if (m === 'snow') loadSnowProduct();
   closeInfo();
   renderLegend();
   updateStatus();
@@ -1660,6 +1860,14 @@ async function onTap(e){
   }
   if (!zoomed) zoomTo(e.lngLat);
   resetIdle();
+  if (mode === 'rain'){
+    const h=rainHours;
+    $('#infoBody').innerHTML='<h3>'+h+'h precipitation at this location</h3><div class="note">Retrieving estimate…</div>'; $('#info').hidden=false;
+    const val=await identifyRain(e.lngLat);
+    if(tok!==tapToken || mode!=='rain'||h!==rainHours) return;
+    await showPointInfo(e.lngLat,tok,'<h3>'+h+'h precipitation at this location: '+(val===null?'Below 0.01 in or no coverage':esc(val)+' in')+'</h3>','');
+    return;
+  }
   await showPointInfo(e.lngLat, tok, '', '');
 }
 
@@ -1744,6 +1952,9 @@ async function init(){
     addImg('tempimg', G.coords, blank);
     addImg('windimg', G.coords, blank);
     addImg('snowimg', imgCoords(), blank);
+    addImg('rainimg', imgCoords(), blank);
+    map.setPaintProperty('rainimg','raster-resampling','nearest');
+    map.setPaintProperty('snowimg','raster-resampling','nearest');
     addImg('wwa', imgCoords(), wwaUrl());
     map.addSource('alerts', {type:'geojson', data:{type:'FeatureCollection', features:[]}, attribution:'Alerts: NWS'});
     map.addLayer({id:'alerts-fill', type:'fill', source:'alerts', paint:{'fill-color':['get','color'], 'fill-opacity':0}}, 'mask');
@@ -1821,7 +2032,7 @@ async function init(){
     setInterval(loadAlerts, 2*60000);
     setInterval(loadObs, 10*60000);
     setInterval(() => { if (mode === 'warnings') refreshWWA(); }, 5*60000);
-    setInterval(() => { if (mode === 'snow') loadSnow(); }, 60*60000);
+    setInterval(() => { if (mode === 'rain') loadRain(); if (mode === 'snow') loadSnowProduct(); }, 60*60000);
     setInterval(() => { if (fcTime) loadForecasts(); }, 2*3600000);
     setInterval(() => { if (mode === 'severe') showSpc(); }, 10*60000);
     setInterval(() => { if (mode === 'damage') loadDamage(); }, 10*60000);
@@ -1845,7 +2056,8 @@ async function init(){
       if (mode === 'damage') loadDamage();
       if (mode === 'warnings') refreshWWA();
       if (mode === 'quakes') loadQuakes();
-      if (mode === 'snow') loadSnow();
+      if (mode === 'snow') loadSnowProduct();
+      if (mode === 'rain') loadRain();
       if (mode === 'severe') showSpc();
     }
     addEventListener('online', refreshOnReturn);
@@ -1861,7 +2073,17 @@ async function init(){
   addEventListener('resize', () => { if (!zoomed && !catActive()) map.fitBounds(regionB(), {padding:padding(), duration:0}); });
 }
 
-document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => {
+  if (!map || !map.getSource('rainimg')) return;
+  const m=b.dataset.mode;
+  setMode((m==='rain'||m==='snow') && mode===m ? precipPreviousMode : m);
+}));
+document.querySelectorAll('[data-rh]').forEach(b=>b.addEventListener('click',()=>{
+  if (mode!=='rain') return; rainHours=+b.dataset.rh; setPeriodButtons('[data-rh]','rh',rainHours); ++tapToken; closeInfo(); loadRain();
+}));
+document.querySelectorAll('[data-sh]').forEach(b=>b.addEventListener('click',()=>{
+  if (mode!=='snow') return; snowPeriod=b.dataset.sh; setPeriodButtons('[data-sh]','sh',snowPeriod); ++tapToken; closeInfo(); loadSnowProduct();
+}));
 $('#playBtn').addEventListener('click', () => {
   playing = !playing; $('#playBtn').textContent = playing ? '❚❚ Pause' : '▶ Play';
 });
@@ -1944,7 +2166,7 @@ if (!window.maplibregl) fatal('Map library failed to load.');
 else init();
 }
 </script>
-<script src="cat/cat-export.js?v=3.4.1"></script>
+<script src="cat/cat-export.js?v=3.4.2"></script>
 <script src="cat/cat-dashboard.js?v=20261223threat5"></script>
 <style>
 @media (min-width:1101px) and (orientation:landscape){
@@ -1958,6 +2180,13 @@ else init();
 }
 @media(max-width:1450px){.wall-reload .lg{display:none}}
 body:not(.cat) .modes{max-width:100%;overflow-x:auto}
+body:not(.cat) #bar.precipMode{flex-wrap:wrap}
+#bar.precipMode .modes,#bar.precipMode .precipChoices{flex:0 0 100%;min-width:0;max-width:100%;margin-left:0;overflow-x:auto;flex-wrap:nowrap;touch-action:pan-x}
+#bar.precipMode .precipChoices button{flex:none}
+@media (max-width:1100px),(orientation:portrait){#bar.precipMode .modes,#bar.precipMode .precipChoices{flex:0 0 auto}}
+#bar.precipMode .precipChoices{scrollbar-width:thin}
+#bar.precipMode .precipChoices .lbl{white-space:nowrap}
+#legend{overflow-y:auto}
 #wallPlayback{display:grid;grid-template-columns:1fr 1fr;gap:.32em;margin-bottom:.5em}
 #wallPlayback[hidden]{display:none}
 #wallPlayback button{padding:.35em;font-size:.9em;min-height:max(42px,2.5em)}
@@ -1968,7 +2197,56 @@ body:not(.cat) .modes{max-width:100%;overflow-x:auto}
 #frontPanel button{padding:.4em .65em}
 #frontStatus{display:block;font-size:.85em;margin-bottom:.4em}
 .cat #frontPanel,.cat #frontToggle,.cat .frontImage{display:none!important}
-.frontImage{position:absolute;top:0;left:0;pointer-events:none;filter:drop-shadow(0 0 1.5px white)}
+.frontImage{position:absolute;top:0;left:0;pointer-events:none}
+.frontImage>img:first-child{filter:url(#wallFrontWeight) drop-shadow(0 1px 0 rgba(12,24,45,.42))}
+/* Phone controls share a measured bottom inset and separate top rows. */
+@media(max-width:680px),(max-height:540px) and (max-width:1100px){
+ body:not(.cat){--tools:108px;--dock:calc(var(--barH,140px) + 6px);-webkit-text-size-adjust:100%}
+ #wwNav{left:6px;right:6px;top:5px;padding:3px;gap:4px}
+ #wwNav button{justify-content:center;min-height:42px;font-size:14px}
+ #wwNav [data-view]{flex:1}
+ #wwNav .wall-reload{width:44px}
+ #region{top:58px;left:6px;right:6px;gap:4px}
+ #region button{min-height:44px;padding:0 8px;font-size:14px}
+ #region .zb{min-width:44px;font-size:21px}
+ #regionBtn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+ #regionMenu,#pinMenu,#info,#pinBanner{top:var(--tools);z-index:12;max-width:calc(100vw - 12px);overflow:auto;max-height:calc(100% - var(--tools) - var(--dock))}
+ #regionMenu,#pinMenu{right:6px}
+ #regionMenu button{font-size:14px;padding:4px;white-space:normal;min-height:42px}
+ #pinDialog{z-index:14}
+ #pinBanner{width:max-content;font-size:13px}
+ #bar{padding:5px 6px calc(5px + env(safe-area-inset-bottom));gap:5px}
+ #bar .modes,#bar .ctl{flex-wrap:nowrap;gap:5px;overflow-x:auto;min-width:0;flex:auto;touch-action:pan-x}
+ #bar button{font-size:14px;min-height:44px;padding:0 12px;flex:none}
+ #playRow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;flex:auto}
+ #playRow button{min-width:0;padding:0 1px;font-size:clamp(12px,3.5vw,14px)}
+ #playRow .track{grid-column:1/-1;min-width:0}
+ #card{bottom:var(--dock);left:6px;max-width:calc(100vw - 12px);font-size:13px;padding:6px 9px;max-height:calc(100% - var(--tools) - var(--dock) - 50px);overflow:auto}
+ #clock{font-size:16px}
+ #frameRow{padding-top:2px;flex-wrap:wrap;gap:4px}
+ #legend{top:var(--tools);right:6px;font-size:13px;z-index:7;max-height:calc(100% - var(--tools) - var(--dock));max-width:65vw}
+ #legend.collapsed h3{margin:0;line-height:29px}
+ #legend:empty{display:none}
+ #fcBadge{top:var(--tools);left:6px;transform:none;font-size:11px;max-width:30vw;padding:5px}
+ #frontPanel{bottom:var(--dock);z-index:8;font-size:13px;padding:5px;width:calc(100% - 12px);max-width:420px}
+ #frontPanel button{flex:1;padding:2px 4px;min-height:42px}
+ body.frontsOpen #card{bottom:calc(var(--dock) + 82px)}
+ #frontStatus{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+}
+@media(min-width:560px) and (max-width:680px),(min-width:560px) and (max-height:540px) and (max-width:1100px){
+ body:not(.cat){--tools:59px}
+ #wwNav{right:auto}
+ #region{top:7px;left:auto;max-width:calc(100vw - 265px)}
+ #regionBtn{flex:0 1 auto}
+ #playRow{grid-template-columns:repeat(4,auto) minmax(100px,1fr)}
+ #playRow button{padding:0 9px}
+ #playRow .track{grid-column:5}
+ #card{max-width:45vw}
+ #legend{max-width:45vw}
+ #fcBadge{left:6px;max-width:45vw}
+ body.frontsOpen #card{bottom:var(--dock);max-width:calc(100vw - 374px)}
+ #frontPanel{left:auto;right:6px;transform:none;width:350px}
+}
 
 #frontGuide{box-sizing:border-box;padding:0;margin:auto;width:26em;max-width:94vw;max-height:84vh;max-height:84dvh;overflow:auto;overscroll-behavior:contain;background:#131e2b;color:white;border:1px solid #54667a;border-radius:14px;box-shadow:0 12px 60px #0008;font-size:clamp(15px,1.1vw,36px)}
 #frontGuide:not([open]){display:none}
@@ -1989,6 +2267,12 @@ body:not(.cat) .modes{max-width:100%;overflow-x:auto}
  #frontPanel{padding:4px}
 }
 </style>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none">
+  <defs><filter id="wallFrontWeight" color-interpolation-filters="sRGB">
+    <feMorphology in="SourceGraphic" operator="dilate" radius="1" result="edge"/>
+    <feMerge><feMergeNode in="edge"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter></defs>
+</svg>
 <dialog id="frontGuide" aria-labelledby="frontGuideTitle">
 <header><strong id="frontGuideTitle">Fronts &amp; pressure</strong><button type="button" id="guideClose">Close</button></header>
 <article><svg aria-hidden="true" viewBox="0 0 80 28"><path fill="#8525bb" d="M1 17h78v3H1z M4 17l8-12 8 12 M24 17a9 9 0 0 1 18 0 M45 17l8-12 8 12 M62 17a8 8 0 0 1 16 0"/></svg><p><b>Occluded front</b>A cold front has caught up with a warm front, lifting warm air.</p></article>
@@ -2076,14 +2360,30 @@ body:not(.cat) .modes{max-width:100%;overflow-x:auto}
     status.textContent='Loading NOAA forecast · Day '+(i+1);
     if(!frames[i]){
       const layer=1+12*i;
-      const img=new Image();
-      img.className='frontImage'; img.alt='';
-      frames[i]=new Promise((resolve,reject)=>{
-        const limit=setTimeout(reject,18000);
-        img.onload=()=>{clearTimeout(limit);resolve(img)};
-        img.onerror=()=>{clearTimeout(limit);reject()};
-        img.src=service+'/export?bbox=-16697923,1669792,-5565974,8627260&bboxSR=3857&imageSR=3857&size=1600,1000&dpi=150&layers=show:'+layer+','+(layer+1)+'&format=png32&transparent=true&f=image';
-      });
+      const large=innerWidth*(window.devicePixelRatio||1)>1400;
+      function raster(ids,dpi,size=large?'2560,1600':'1600,1000'){
+        return new Promise((resolve,reject)=>{
+          const img=new Image();
+          const limit=setTimeout(reject,12000);
+          img.onload=()=>{clearTimeout(limit);resolve(img)};
+          img.onerror=()=>{clearTimeout(limit);reject()};
+          img.src=service+'/export?bbox=-16697923,1669792,-5565974,8627260&bboxSR=3857&imageSR=3857&size='+size+'&dpi='+dpi+'&layers=show:'+ids+'&format=png32&transparent=true&f=image';
+        });
+      }
+      // Scale the repeating front pattern independently of the pressure letters.
+      frames[i]=Promise.all([raster(layer+1,large?180:113),raster(layer,large?240:150)])
+        .then(images=>{
+          const group=document.createElement('div');
+          group.className='frontImage';
+          for(const img of images){
+            img.alt='';
+            img.style.cssText='position:absolute;top:0;left:0;width:100%;height:100%';
+            group.appendChild(img);
+          }
+          return group;
+        }).catch(()=>raster(layer+','+(layer+1),150,'1600,1000').then(img=>{
+          img.className='frontImage';img.alt='';return img;
+        }));
     }
     frames[i].then(img=>{
       if(token!==generation)return;
@@ -2116,12 +2416,12 @@ body:not(.cat) .modes{max-width:100%;overflow-x:auto}
     hideGuide();
     clearInterval(refresh); clear();
     if(wall.map)wall.map.off('move',position);
-    panel.hidden=true; toggle.classList.remove('on');toggle.setAttribute('aria-pressed','false');
+    panel.hidden=true;document.body.classList.remove("frontsOpen"); toggle.classList.remove('on');toggle.setAttribute('aria-pressed','false');
   }
   toggle.onclick=()=>{
     if(!panel.hidden)return close();
     if(!wall.map || document.body.classList.contains('cat'))return;
-    panel.hidden=false;toggle.classList.add('on');toggle.setAttribute('aria-pressed','true');
+    panel.hidden=false;document.body.classList.add("frontsOpen");toggle.classList.add('on');toggle.setAttribute('aria-pressed','true');
     wall.map.on('move',position);labelDays();show(0);
     refresh=setInterval(()=>{const resume=playing;clear();labelDays();playing=resume;if(resume)play.textContent='Ⅱ Pause';show(current)},1800000);
   };
