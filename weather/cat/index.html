@@ -386,7 +386,22 @@ const OBS = 'https://mapservices.weather.noaa.gov/vector/rest/services/obs/surfa
 const SNOW = 'https://mapservices.weather.noaa.gov/raster/rest/services/snow/NOHRSC_Snow_Analysis/MapServer';
 const RAIN_ROOT = location.protocol === 'file:' ? 'https://www.nicolaro.com/weather/data-rain/' : new URL('data-rain/',document.baseURI).href;
 const SNOW_ROOT = location.protocol === 'file:' ? 'https://www.nicolaro.com/weather/data-snow/' : new URL('data-snow/',document.baseURI).href;
-const SF_MANIFEST = SNOW_ROOT+'manifest.json';
+const PRECIP_RAW = 'https://raw.githubusercontent.com/mnicolaro/nicolaro-website/main/weather/';
+// Read the scheduled data directly from the public repository, even if Pages has not rebuilt yet.
+async function precipProduct(kind,period){
+  const local=kind==='rain'?RAIN_ROOT:SNOW_ROOT, folder='data-'+kind+'/';
+  let lastError;
+  for (const root of [PRECIP_RAW+folder,local]){
+    try{
+      const j=await jsonData(root+'manifest.json?t='+Date.now()), entry=j.products && j.products[period];
+      if (!entry || entry.units!=='in' || entry.image!==kind+'-'+period+'.png'||!entry.end) throw new Error('Period not published');
+      const end=new Date(entry.end);if(!Number.isFinite(+end))throw new Error('Invalid analysis time');
+      const img=await dataImage(root+entry.image+'?v='+encodeURIComponent(entry.version||entry.end));
+      return {img,end};
+    } catch(e){lastError=e;}
+  }
+  throw lastError||new Error('No precipitation data');
+}
 const SAT = 'https://satellitemaps.nesdis.noaa.gov/arcgis/rest/services/ABI13_Last_24hr/ImageServer';
 const SPEEDS = [{n:'Slow', ms:450}, {n:'Normal', ms:220}, {n:'Fast', ms:110}];
 const STORM = new Set(['Tornado Warning','Severe Thunderstorm Warning','Flash Flood Warning','Extreme Wind Warning',
@@ -1044,11 +1059,7 @@ async function loadRain(){
   rainState={token,ready:false,status:'loading',end:null,canvas:null};
   map.setPaintProperty('rainimg','raster-opacity',0); renderPrecip();
   try{
-    const j=await jsonData(RAIN_ROOT+'manifest.json?t='+Date.now());
-    const entry=j.products && j.products[h];
-    if (!entry || entry.units!=='in' || entry.image!=='rain-'+h+'.png' || !entry.end) throw new Error('Precipitation period not published');
-    const end=new Date(entry.end); if (!Number.isFinite(+end)) throw new Error('Invalid precipitation time');
-    const img=await dataImage(RAIN_ROOT+entry.image+'?v='+encodeURIComponent(entry.version||entry.end));
+    const {img,end}=await precipProduct('rain',h);
     const image=await new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=reject;i.src=img;});
     if (mode !== 'rain' || rainState.token !== token || rainHours !== h || catActive()) return;
     const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
@@ -1081,11 +1092,7 @@ async function loadSnowProduct(){
   snowfallState={token,ready:false,status:'loading',end:null};
   map.setPaintProperty('snowimg','raster-opacity',0); renderPrecip();
   try{
-    const j=await jsonData(SF_MANIFEST+'?t='+Date.now());
-    const entry=j.products && j.products[period];
-    if (!entry || entry.units !== 'in' || !entry.end || entry.image !== 'snow-'+period+'.png') throw new Error('Snow analysis not published yet');
-    const end=new Date(entry.end); if (!Number.isFinite(+end)) throw new Error('Invalid snowfall time');
-    const img=await dataImage(SNOW_ROOT+entry.image+'?v='+encodeURIComponent(entry.version||entry.end));
+    const {img,end}=await precipProduct('snow',period);
     if (mode !== 'snow' || snowfallState.token !== token || snowPeriod !== period || catActive()) return;
     map.getSource('snowimg').updateImage({url:img,coordinates:imgCoords()});
     snowfallState={token,ready:true,status:'ready',end};
