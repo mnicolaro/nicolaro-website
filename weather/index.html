@@ -382,8 +382,9 @@ const iemTiles = path => IEM_HOSTS.map(h => h + path);
 const WWA = 'https://mapservices.weather.noaa.gov/eventdriven/rest/services/WWA/watch_warn_adv/MapServer';
 const OBS = 'https://mapservices.weather.noaa.gov/vector/rest/services/obs/surface_obs/MapServer/60';
 const SNOW = 'https://mapservices.weather.noaa.gov/raster/rest/services/snow/NOHRSC_Snow_Analysis/MapServer';
-const RAIN = 'https://mapservices.weather.noaa.gov/raster/rest/services/obs/mrms_qpe/ImageServer';
-const SF_MANIFEST = 'data-snow/manifest.json';
+const RAIN_ROOT = location.protocol === 'file:' ? 'https://www.nicolaro.com/weather/data-rain/' : new URL('data-rain/',document.baseURI).href;
+const SNOW_ROOT = location.protocol === 'file:' ? 'https://www.nicolaro.com/weather/data-snow/' : new URL('data-snow/',document.baseURI).href;
+const SF_MANIFEST = SNOW_ROOT+'manifest.json';
 const SAT = 'https://satellitemaps.nesdis.noaa.gov/arcgis/rest/services/ABI13_Last_24hr/ImageServer';
 const SPEEDS = [{n:'Slow', ms:450}, {n:'Normal', ms:220}, {n:'Fast', ms:110}];
 const STORM = new Set(['Tornado Warning','Severe Thunderstorm Warning','Flash Flood Warning','Extreme Wind Warning',
@@ -1001,7 +1002,9 @@ function windStep(){
 
 // ---------- observed precipitation (MRMS QPE) and snowfall (NOHRSC) ----------
 const qs = p => new URLSearchParams(p).toString();
-function rainRule(h){ return JSON.stringify({rasterFunction:'rft_'+h+'hr'}); }
+const rainBands = [[0.01,'#b4e8fd'],[0.10,'#69bcf5'],[0.25,'#257add'],[0.5,'#1559b5'],[1,'#189b70'],[2,'#8bc34a'],[3,'#ffe052'],[4,'#ff9a31'],[6,'#e63b39'],[8,'#ad237a'],[10,'#72158e'],[15,'#3c0a58']];
+function bandLabel(bands,i){return bands[i][0]+(bands[i+1]?' – <'+bands[i+1][0] : '+');}
+function bandRows(bands){return bands.map((b,i)=>'<div class="row"><span class="sw" style="background:'+b[1]+'"></span>'+esc(bandLabel(bands,i))+'</div>').join('');}
 function setPeriodButtons(selector, key, value){
   document.querySelectorAll(selector).forEach(b => {
     const yes = b.dataset[key] === String(value);
@@ -1036,26 +1039,21 @@ function renderPrecip(){
 async function loadRain(){
   if (mode !== 'rain' || catActive()) return;
   const h=rainHours, token=++rainState.token;
-  rainState={token, ready:false, status:'loading', legend:[], end:null, mosaic:null};
+  rainState={token,ready:false,status:'loading',end:null,canvas:null};
   map.setPaintProperty('rainimg','raster-opacity',0); renderPrecip();
   try{
-    const where="idp_subset = 'mrms_"+h+"h_co'";
-    const query=await jsonData(RAIN+'/query?'+qs({where,f:'json',outFields:'objectid,idp_validendtime',returnGeometry:'false',orderByFields:'idp_validendtime DESC',resultRecordCount:'1'}));
-    const a=query.features && query.features[0] && query.features[0].attributes;
-    if (!a || a.objectid == null || !a.idp_validendtime) throw new Error('No matching MRMS period');
-    const end=new Date(a.idp_validendtime); if (!Number.isFinite(+end)) throw new Error('MRMS time unavailable');
-    const mosaic=JSON.stringify({mosaicMethod:'esriMosaicLockRaster',lockRasterIds:[a.objectid],mosaicOperation:'MT_FIRST'});
-    const rr=rainRule(h), [w,ht]=imgSize(innerWidth<800?1200:2200);
-    const [img,leg]=await Promise.all([
-      dataImage(RAIN+'/exportImage?'+qs({bbox:bboxStr(),bboxSR:'3857',imageSR:'3857',size:w+','+ht,format:'png32',transparent:'true',mosaicRule:mosaic,renderingRule:rr,f:'image'})),
-      jsonData(RAIN+'/legend?'+qs({renderingRule:rr,f:'json'}))
-    ]);
-    const rows=(leg.layers || []).flatMap(l=>l.legend || []).filter(e=>e.imageData && e.label).map(e=>({img:'data:'+(e.contentType||'image/png')+';base64,'+e.imageData,label:e.label}));
-    if (!rows.length) throw new Error('MRMS color legend unavailable');
+    const j=await jsonData(RAIN_ROOT+'manifest.json?t='+Date.now());
+    const entry=j.products && j.products[h];
+    if (!entry || entry.units!=='in' || entry.image!=='rain-'+h+'.png' || !entry.end) throw new Error('Precipitation period not published');
+    const end=new Date(entry.end); if (!Number.isFinite(+end)) throw new Error('Invalid precipitation time');
+    const img=await dataImage(RAIN_ROOT+entry.image+'?v='+encodeURIComponent(entry.version||entry.end));
+    const image=await new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=reject;i.src=img;});
     if (mode !== 'rain' || rainState.token !== token || rainHours !== h || catActive()) return;
+    const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
+    canvas.getContext('2d').drawImage(image,0,0);
     map.getSource('rainimg').updateImage({url:img,coordinates:imgCoords()});
-    rainState={token,ready:true,status:'ready',legend:rows,end,mosaic};
-    map.setPaintProperty('rainimg','raster-opacity',0.85); srcMark('weatherRain',true,null,end);
+    rainState={token,ready:true,status:'ready',end,canvas};
+    map.setPaintProperty('rainimg','raster-opacity',0.85);srcMark('weatherRain',true,null,end);
   } catch(e){
     if (rainState.token !== token || mode !== 'rain') return;
     rainState.status='unavailable'; srcMark('weatherRain',false,e);
@@ -1063,11 +1061,14 @@ async function loadRain(){
   renderPrecip();
 }
 async function identifyRain(ll){
-  const s=rainState; if (!s.ready || !s.mosaic) return null;
-  try{
-    const j=await jsonData(RAIN+'/identify?'+qs({geometry:JSON.stringify({x:ll.lng,y:ll.lat,spatialReference:{wkid:4326}}),geometryType:'esriGeometryPoint',mosaicRule:s.mosaic,returnGeometry:'false',returnCatalogItems:'false',f:'json'}));
-    const n=Number(j.value); return s===rainState && j.value!=null && String(j.value).trim() && Number.isFinite(n) && n>=0 ? n : null;
-  } catch(e){ return null; }
+  const s=rainState; if(!s.ready||!s.canvas) return null;
+  const [x,y]=merc([ll.lng,ll.lat]),[x0,y0]=merc(WB[0]),[x1,y1]=merc(WB[1]);
+  const px=Math.floor((x-x0)/(x1-x0)*s.canvas.width),py=Math.floor((y1-y)/(y1-y0)*s.canvas.height);
+  if(px<0||py<0||px>=s.canvas.width||py>=s.canvas.height)return null;
+  const rgba=s.canvas.getContext('2d').getImageData(px,py,1,1).data;
+  if(!rgba[3])return null;
+  const hex='#'+Array.from(rgba.slice(0,3)).map(v=>v.toString(16).padStart(2,'0')).join('');
+  const i=rainBands.findIndex(b=>b[1]===hex);return i<0?null:bandLabel(rainBands,i);
 }
 async function loadSnowProduct(){
   if (mode !== 'snow' || catActive()) return;
@@ -1080,9 +1081,9 @@ async function loadSnowProduct(){
   try{
     const j=await jsonData(SF_MANIFEST+'?t='+Date.now());
     const entry=j.products && j.products[period];
-    if (!entry || !entry.image || !entry.end || !/^snow-(6|24|48|72|season)\.png$/.test(entry.image)) throw new Error('Snow analysis not published yet');
+    if (!entry || entry.units !== 'in' || !entry.end || entry.image !== 'snow-'+period+'.png') throw new Error('Snow analysis not published yet');
     const end=new Date(entry.end); if (!Number.isFinite(+end)) throw new Error('Invalid snowfall time');
-    const img=await dataImage('data-snow/'+entry.image+'?v='+encodeURIComponent(entry.version||entry.end));
+    const img=await dataImage(SNOW_ROOT+entry.image+'?v='+encodeURIComponent(entry.version||entry.end));
     if (mode !== 'snow' || snowfallState.token !== token || snowPeriod !== period || catActive()) return;
     map.getSource('snowimg').updateImage({url:img,coordinates:imgCoords()});
     snowfallState={token,ready:true,status:'ready',end};
@@ -1663,15 +1664,15 @@ function renderLegend(){
       '<div class="note">Moving streaks show the direction the wind is blowing.</div>' + stormRows();
   } else if (mode === 'rain'){
     L.innerHTML = '<h3>Rain · '+rainHours+'h precipitation (in)</h3>'+
-      (rainState.ready ? legendRows(rainState.legend)+'<div class="note">Period ending '+esc(precipEnd(rainState.end)+dataAge(rainState.end,2))+'</div>' :
+      (rainState.ready ? bandRows(rainBands)+'<div class="note">Period ending '+esc(precipEnd(rainState.end)+dataAge(rainState.end,2))+'</div>' :
         '<div class="note">'+(rainState.status==='unavailable'?'Data or legend unavailable.':'Loading accumulation…')+'</div>')+
-      '<div class="note">NOAA MRMS radar estimate · liquid-equivalent precipitation, including melted snow/ice. Not a forecast.</div>';
+      '<div class="note">NOAA MRMS radar estimate · liquid-equivalent precipitation, including melted snow/ice. Not a forecast. Clear areas may be below 0.01 in or outside valid coverage.</div>';
   } else if (mode === 'snow' && snowPeriod !== 'depth'){
     L.innerHTML = '<h3>'+esc(snowPeriodLabel())+' (in)</h3>'+
-      (snowfallState.ready ? snowBands.map((b,i)=>'<div class="row"><span class="sw" style="background:'+b[1]+'"></span>'+b[0]+(snowBands[i+1]?' – '+snowBands[i+1][0]:'+')+'</div>').join('')+
+      (snowfallState.ready ? bandRows(snowBands)+
         '<div class="note">Period ending '+esc(precipEnd(snowfallState.end)+dataAge(snowfallState.end,snowPeriod==='6'?14:36))+'</div>':
         '<div class="note">'+(snowfallState.status==='unavailable'?'Analysis unavailable.':'Loading accumulation…')+'</div>')+
-      '<div class="note">NOAA NOHRSC analyzed snowfall, not snow depth or forecast. Analysis periods end at scheduled UTC times.</div>';
+      '<div class="note">NOAA NOHRSC analyzed snowfall, not snow depth or forecast. Analysis periods end at scheduled UTC times. Clear areas may be below 0.1 in or outside valid coverage.</div>';
   } else if (mode === 'snow'){
     const rows = snowfallState.ready ? (snowLegend || []).slice(1) : [];
     L.innerHTML = '<h3>Snow on the ground</h3>' + (rows.length ? rows.map(e =>
@@ -1855,7 +1856,7 @@ async function onTap(e){
     $('#infoBody').innerHTML='<h3>'+h+'h precipitation at this location</h3><div class="note">Retrieving estimate…</div>'; $('#info').hidden=false;
     const val=await identifyRain(e.lngLat);
     if(tok!==tapToken || mode!=='rain'||h!==rainHours) return;
-    await showPointInfo(e.lngLat,tok,'<h3>'+h+'h precipitation at this location: '+(val===null?'Unavailable':val.toFixed(2)+' in')+'</h3>','');
+    await showPointInfo(e.lngLat,tok,'<h3>'+h+'h precipitation at this location: '+(val===null?'Below 0.01 in or no coverage':esc(val)+' in')+'</h3>','');
     return;
   }
   await showPointInfo(e.lngLat, tok, '', '');
@@ -1943,6 +1944,8 @@ async function init(){
     addImg('windimg', G.coords, blank);
     addImg('snowimg', imgCoords(), blank);
     addImg('rainimg', imgCoords(), blank);
+    map.setPaintProperty('rainimg','raster-resampling','nearest');
+    map.setPaintProperty('snowimg','raster-resampling','nearest');
     addImg('wwa', imgCoords(), wwaUrl());
     map.addSource('alerts', {type:'geojson', data:{type:'FeatureCollection', features:[]}, attribution:'Alerts: NWS'});
     map.addLayer({id:'alerts-fill', type:'fill', source:'alerts', paint:{'fill-color':['get','color'], 'fill-opacity':0}}, 'mask');
@@ -2171,6 +2174,7 @@ body:not(.cat) .modes{max-width:100%;overflow-x:auto}
 body:not(.cat) #bar.precipMode{flex-wrap:wrap}
 #bar.precipMode .modes,#bar.precipMode .precipChoices{flex:0 0 100%;min-width:0;max-width:100%;margin-left:0;overflow-x:auto;flex-wrap:nowrap;touch-action:pan-x}
 #bar.precipMode .precipChoices button{flex:none}
+@media (max-width:1100px),(orientation:portrait){#bar.precipMode .modes,#bar.precipMode .precipChoices{flex:0 0 auto}}
 #bar.precipMode .precipChoices{scrollbar-width:thin}
 #bar.precipMode .precipChoices .lbl{white-space:nowrap}
 #legend{overflow-y:auto}
