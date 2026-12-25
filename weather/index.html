@@ -543,7 +543,9 @@ function padding(){
 async function baseSources(){
   const fb = {omt:'https://tiles.openfreemap.org/planet', ne:'https://tiles.openfreemap.org/natural_earth/ne2sr/{z}/{x}/{y}.png'};
   try {
-    const j = await (await xfetch('https://tiles.openfreemap.org/styles/liberty')).json();
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 2500);
+    const j = await (await xfetch('https://tiles.openfreemap.org/styles/liberty', {signal:ctl.signal})).json();
     return {omt: (j.sources.openmaptiles && j.sources.openmaptiles.url) || fb.omt,
             ne: (j.sources.ne2_shaded && j.sources.ne2_shaded.tiles && j.sources.ne2_shaded.tiles[0]) || fb.ne};
   } catch (e) { return fb; }
@@ -1936,10 +1938,15 @@ async function init(){
     if (maplibregl.setMaxParallelImageRequests) maplibregl.setMaxParallelImageRequests(48);
     else if (maplibregl.config) maplibregl.config.MAX_PARALLEL_IMAGE_REQUESTS = 48;
   } catch (e) {}
-  await probeSources();
-  const src = await baseSources();
+  const probes = probeSources().catch(console.warn);
+  const details = baseSources();
+  // Start both walls with only bundled geography. External tiles must never gate load.
+  const style = buildStyle({});
+  const local = {version:8, glyphs:style.glyphs,
+    sources:{states:style.sources.states, mask:style.sources.mask},
+    layers:style.layers.filter(l => !l.source || l.source==='states' || l.source==='mask')};
   try {
-    map = new maplibregl.Map({container:'map', style:buildStyle(src), bounds:regionB(), fitBoundsOptions:{padding:padding()},
+    map = new maplibregl.Map({container:'map', style:local, bounds:regionB(), fitBoundsOptions:{padding:padding()},
       dragPan:false, dragRotate:false, scrollZoom:false, boxZoom:false, doubleClickZoom:false, keyboard:false,
       touchZoomRotate:false, touchPitch:false, pitchWithRotate:false, attributionControl:false,
       fadeDuration:0, renderWorldCopies:false, maxPitch:0,
@@ -1965,7 +1972,18 @@ async function init(){
   });
   map.on('movestart', () => { if (mode === 'wind'){ wfield = null; wctx.clearRect(0, 0, wc.width, wc.height); } });
   map.on('moveend', () => { if (mode === 'wind') buildWindField(); if (mode === 'forecast') layoutFc(); });
-  map.on('load', async () => {
+  map.once('load', async () => {
+    const src = await details;
+    const full = buildStyle(src);
+    for (const id of ['ne','dem','omt']){
+      try { map.addSource(id, full.sources[id]); } catch(e){ console.warn(id,e); }
+    }
+    for (const layer of full.layers){
+      if (!layer.source || local.sources[layer.source]) continue;
+      try { map.addLayer(layer, ['ne','hill','water'].includes(layer.id) ? 'mask' : undefined); }
+      catch(e){ console.warn(layer.id,e); }
+    }
+    await probes;
     const blank = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
     const addImg = (id, coords, url) => {
       map.addSource(id, {type:'image', url, coordinates:coords});
@@ -2185,7 +2203,7 @@ window.WW = {
   SRC, srcMark, emit: wwEmit, iemTiles: p => iemTiles(p)
 };
 if (!window.maplibregl) fatal('Map library failed to load.');
-else init();
+else init().catch(e => fatal('Map startup failed: ' + e.message));
 }
 </script>
 <script src="cat/cat-export.js?v=3.4.2"></script>
