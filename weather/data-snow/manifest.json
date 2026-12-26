@@ -5,35 +5,35 @@
       "image": "snow-24.png",
       "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202612/sfav2_CONUS_24h_2026122612.nc",
       "units": "in",
-      "version": "2f9dc2cb4dc1c51e"
+      "version": "bc2c5a92bf630830"
     },
     "48": {
       "end": "2026-12-26T12:00:00+00:00",
       "image": "snow-48.png",
       "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202612/sfav2_CONUS_48h_2026122612.nc",
       "units": "in",
-      "version": "3ec7af0a05aa3e36"
+      "version": "8d3869218275ae85"
     },
     "6": {
-      "end": "2026-12-26T12:00:00+00:00",
+      "end": "2026-12-26T18:00:00+00:00",
       "image": "snow-6.png",
-      "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202612/sfav2_CONUS_6h_2026122612.nc",
+      "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202612/sfav2_CONUS_6h_2026122618.nc",
       "units": "in",
-      "version": "dc88d77e83852fb4"
+      "version": "1ee27121378b87b4"
     },
     "72": {
       "end": "2026-12-26T12:00:00+00:00",
       "image": "snow-72.png",
       "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202612/sfav2_CONUS_72h_2026122612.nc",
       "units": "in",
-      "version": "fd8863f6e99c6200"
+      "version": "c686a4dbc4148246"
     },
     "season": {
       "end": "2026-12-26T12:00:00+00:00",
       "image": "snow-season.png",
       "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202612/sfav2_CONUS_2026093012_to_2026122612.nc",
       "units": "in",
-      "version": "faec6cf219922a7e"
+      "version": "b8f6a68c6a6e6ec9"
     }
   },
   "source": "NOAA NOHRSC National Gridded Snowfall Analysis"
