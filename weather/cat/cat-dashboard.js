@@ -2493,6 +2493,13 @@ function renderCards(list){
   CAT._metrics = M;
 }
 
+// Display the net increase separately from the current linked report total.
+function escalationText(e, reason){
+  return /^\d+ new damage reports?$/.test(reason)
+    ? reason + ' — ' + e.damageReports.length + ' total'
+    : reason;
+}
+function escalationTexts(e){ return e.escWhy.map(x => escalationText(e, x)); }
 function rowHtml(e){
   const [k, label, glyph] = e.pclass ? classInfo(e.pclass) : ['na', 'Unscored', '◌'];
   const st = STAGES[e.historical ? 6 : e.stage];
@@ -2500,7 +2507,7 @@ function rowHtml(e){
   if (eventListMode==='developing' && developingThreat(e) && e.status!=='Forecast') tags.push('<span class="k-tag">◌ Developing threat</span>');
   if (e.demo) tags.unshift('<span class="k-tag demo">DEMO</span>');
   if (e.isNew) tags.push('<span class="k-tag new">NEW</span>');
-  if (e.escalated) tags.push(`<span class="k-tag up" title="${esc(e.escWhy.join('; '))}">▲ Escalating: ${esc(W.clip(e.escWhy[0] || '', 48))}</span>`);
+  if (e.escalated) tags.push(`<span class="k-tag up" title="${esc(escalationTexts(e).join('; '))}">▲ Escalating: ${esc(W.clip(escalationText(e, e.escWhy[0] || ''), 64))}</span>`);
   if (e.evacOrders) tags.push(`<span class="k-tag evac">⇢ Evacuation order${e.evacOrders > 1 ? 's' : ''}</span>`);
   else if (e.evacZones && e.evacZones.length) tags.push('<span class="k-tag">⇢ Evacuation warning</span>');
   const alerting = e.recId && unackedFor(e.recId);
@@ -4027,7 +4034,7 @@ function computeChanges(){
     if (sv.length) add('sev', e, 'Severity increased: ' + sv.join(' · '));
     if (n.a != null && (o.a == null ? n.a >= 5 : n.a >= o.a*1.1 && n.a - o.a >= 5)) add('area', e, `Footprint expanded: ${o.a != null ? fmtN(o.a) + ' → ' : ''}${fmtN(n.a)} mi²`);
     if ((n.eo || 0) > (o.eo || 0)) add('evac', e, `Evacuation orders: ${o.eo || 0} → ${n.eo}`);
-    if (n.p === o.p && (C.demo || (!W.dmgLoading && W.dmgHours === C.period && W.dmg.ok?.lsr)) && n.d > o.d) add('dmg', e, `${n.d - o.d} new damage report${n.d - o.d > 1 ? 's' : ''} (${n.d} total)`);
+    if (n.p === o.p && (C.demo || (!W.dmgLoading && W.dmgHours === C.period && W.dmg.ok?.lsr)) && n.d > o.d) add('dmg', e, `${n.d - o.d} new damage report${n.d - o.d > 1 ? 's' : ''} — ${n.d} total`);
     const newCo = n.cf.filter(f => !o.cf.includes(f));
     if (newCo.length) add('county', e, `${newCo.length} new count${newCo.length > 1 ? 'ies' : 'y'} of concern: ${newCo.slice(0, 6).map(f => { const c = CO.byFips.get(f); return c ? c.name + ' ' + c.st : f; }).join(', ')}${newCo.length > 6 ? ` and ${newCo.length - 6} more` : ''}`);
     if (n.c !== o.c || (rise != null && rise > 0))
@@ -4274,9 +4281,9 @@ function openAlerts(){
       const live = EVENTS.find(e => e.recId === y.rec && alertArea(e.name) === alertArea(y.name));
       const n = /\b(\d+) new damage reports?\b/.exec(y.text);
       const count = live && (C.demo || W.dmg.ok?.lsr) && !W.dmgLoading && W.dmgHours === C.period ? live.damageReports.length : C.demo && live ? live.damageReports.length : null;
-      const note = n ? (count == null ? ' (recorded earlier; current damage count unavailable)' :
-        ' (recorded earlier; ' + count + ' currently linked in this period)') : '';
-      return {y, live, text:y.text + note, damage:!!n};
+      const text = n ? (count == null ? y.text + ' (recorded earlier; current damage count unavailable)' :
+        y.text.replace(n[0], n[0] + ' — ' + count + ' total currently linked') + ' (increase recorded earlier)') : y.text;
+      return {y, live, text, damage:!!n};
     });
     const area = alertArea(x.name), names = [...new Set(a.flatMap(y => y.names || [y.name]))];
     return `<div class="k-rep"><b class="pc-${cls || 'na'}" style="color:var(--pi)">● ${esc(area)}</b>
@@ -4381,7 +4388,7 @@ function escalationHtml(e){
   const r = e.rec; if (!r) return '';
   const pts = r.pts || [], last = pts[pts.length - 1] || [];
   return `<h3>Escalation monitoring & priority history</h3>
-    ${e.escalated ? `<div class="k-reco" style="border-color:var(--p-high)"><b>▲ Escalating</b> (detected ${esc(ago(r.esc.t))})<ul class="k-list2">${e.escWhy.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`
+    ${e.escalated ? `<div class="k-reco" style="border-color:var(--p-high)"><b>▲ Escalating</b> (detected ${esc(ago(r.esc.t))})<ul class="k-list2">${escalationTexts(e).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`
       : '<p class="k-note">No escalation in the last 3 hours.</p>'}
     ${histChart(r)}
     <dl class="k-kv">${[['First recorded on this device', when(r.first)], ['Peak priority', `${PNAME(r.peak.c)}${r.peak.s != null ? ' ' + r.peak.s : ''} (${when(r.peak.t)})`],
@@ -4599,7 +4606,7 @@ function eventPdf(e){
       .map(([k, n]) => [n, C.weights[k] + '%', e.factors[k] == null ? 'missing' : String(Math.round(e.factors[k]*100)), e.why[k] || '']));
   if (e.overrides.length) P.para('Override applied: ' + e.overrides.join('; '), {size:9});
   P.para('Priority reflects public catastrophe monitoring, not predicted insured losses.', {size:9, color:'#5a6672'});
-  if (e.escalated) P.para('Escalating: ' + e.escWhy.join('; '), {size:10, bold:true, color:'#c2410c'});
+  if (e.escalated) P.para('Escalating: ' + escalationTexts(e).join('; '), {size:10, bold:true, color:'#c2410c'});
   P.h2('Severity measurements');
   const sv = Object.values(e.sev).filter(v => v && typeof v === 'object' && v.label);
   if (sv.length) P.table([{h:'Measurement', w:.38}, {h:'Value', w:.27}, {h:'Evidence', w:.35}], sv.map(v => [v.label, v.v == null ? 'Unavailable' : String(v.v) + (v.unit ? ' ' + v.unit : ''), v.ev || '']));
@@ -4678,7 +4685,7 @@ function buildBriefing(){
     note:`Based on events recorded on this device since ${when(Hh.since)}.`});
   // events requiring attention
   const att = top.filter(e => e.pclass === 'crit' || e.pclass === 'high');
-  S.push({h:'Events requiring attention (Critical and High)', b:att.length ? att.slice(0, 12).map(e => `${e.name}: ${PNAME(e.pclass)} ${e.score}${e.escalated ? ' (escalating: ' + e.escWhy[0] + ')' : ''}. ${e.type}. ${sevLine(e) || 'Severity measurements pending'}. ` +
+  S.push({h:'Events requiring attention (Critical and High)', b:att.length ? att.slice(0, 12).map(e => `${e.name}: ${PNAME(e.pclass)} ${e.score}${e.escalated ? ' (escalating: ' + escalationText(e, e.escWhy[0]) + ')' : ''}. ${e.type}. ${sevLine(e) || 'Severity measurements pending'}. ` +
     `${e.counties.size} count${e.counties.size === 1 ? 'y' : 'ies'} of concern${e.impactArea != null ? ', ' + fmtMi(e.impactArea) + ' mi² footprint' : ''}. ` +
     `${(t => t ? t + ' ' : '')(powerText(e, e.pclass === 'crit'))}${recommend(e)[0]}`) : ['No Critical or High priority events at this time.']});
   // potential damage
@@ -4721,7 +4728,7 @@ function buildEventBriefing(e){
     `in ${e.states.join(', ') || e.region}. Lifecycle: ${st[0].toLowerCase()}. Confidence: ${e.confidence.toLowerCase()}.`,
     `It began ${when(e.t0)} and was last updated ${when(e.upd)} (${ago(e.upd)}). ${e.counties.size} count${e.counties.size === 1 ? 'y is' : 'ies are'} of concern` +
     `${e.impactArea != null ? `, with an estimated impact area of ${fmtMi(e.impactArea)} mi²` : ''}${e.fpPop != null ? ` covering about ${fmtN(e.fpPop)} people` : ''}.`];
-  if (e.escalated) sum.push(`Escalating: ${e.escWhy.join('; ')}.`);
+  if (e.escalated) sum.push(`Escalating: ${escalationTexts(e).join('; ')}.`);
   if (e.evacOrders) sum.push(`Evacuation orders are in effect (${e.evacOrders}).`);
   const pw = powerText(e, e.pclass === 'crit');
   if (pw) sum.push(pw);
