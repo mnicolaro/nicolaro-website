@@ -2140,7 +2140,7 @@ function buildThreatBriefing(threats=threatShortlist(),single=false){
     sections.push({h:'Forecast sources and validity',b:threats.map(t=>t.region+' — '+t.source+'. '+(t.parts?'Latest selected outlook issued '+when(Math.max(...t.parts.map(p=>p.issued)))+'. ':'')+(t.url||'https://www.weather.gov/'))});
   }
   sections.push({h:'Recommended CAT actions',b:['Monitor forecast changes, local watch and warning issuance, and utility and road access data. Review staffing and exposure in the actual forecast footprint as warranted.']});
-  return {title:single?threats[0].region+' — '+threats[0].title+' Forecast Briefing':'72-Hour Developing Threats Briefing',when:now,demo:C.demo,period:'next 72 hours',forecast:true,forecastSources:[...new Map(threats.filter(t=>t.url).map(t=>[t.url,t.source])).entries()],sections,limits:[NOTICE,'Forecast risk does not establish actual damage, insured losses or coverage.',threatCoverage(now)]};
+  return {title:single?threats[0].region+' — '+threats[0].title+' Forecast Briefing':'72-Hour Developing Threats Briefing',when:now,demo:C.demo,period:'next 72 hours',forecast:true,emailBounds:single?threatViewBounds(threats[0]).map((v,i)=>v+(i<2?-.2:.2)):null,emailRegion:single?threats[0].region:null,forecastSources:[...new Map(threats.filter(t=>t.url).map(t=>[t.url,t.source])).entries()],sections,limits:[NOTICE,'Forecast risk does not establish actual damage, insured losses or coverage.',threatCoverage(now)]};
 }
 function openThreatReport(){
   openBriefing(buildThreatBriefing());
@@ -3019,11 +3019,14 @@ let ONMAP = null, keyTimer = null;
 function keyFromView(){
   const m = W.map; if (!m || !layersAdded) return;
   clearTimeout(keyTimer);
-  keyTimer = setTimeout(() => {
-    if (!CAT.active) return;
+  keyTimer = setTimeout(() => updateKeyFromView(), 250);
+}
+function updateKeyFromView(box){
+    const m = W.map;
+    if (!m || !layersAdded || !CAT.active) return;
     const ids = Object.keys(m.style._layers).filter(id => /^cat-/.test(id) && !/^cat-(state-names|sel|county-line|density|label)/.test(id) && m.getLayoutProperty(id, 'visibility') === 'visible');
     let F = [];
-    try { F = m.queryRenderedFeatures({layers:ids}); } catch (e) { return; }
+    try { F = box ? m.queryRenderedFeatures(box,{layers:ids}) : m.queryRenderedFeatures({layers:ids}); } catch (e) { return; }
     const lay = new Map(); for (const f of F) (lay.get(f.layer.id) || lay.set(f.layer.id, []).get(f.layer.id)).push(f.properties || {});
     const has = id => lay.has(id), any = (...a) => a.some(has), props = (...a) => a.flatMap(id => lay.get(id) || []);
     const cls = new Set(props('cat-warn-fill', 'cat-warn-line', 'cat-evcounty-fill', 'cat-evcounty-line', 'cat-obsfp-line', 'cat-obsfp-fill', 'cat-eq-dot', 'cat-rep-dot',
@@ -3038,7 +3041,6 @@ function keyFromView(){
       roads:props('cat-road-pt', 'cat-road-line', 'cat-road-pline').map(p => p.cause + (p.full === 1 || p.full === '1' ? '' : '-p'))};
     renderLegend();
     const vn = $('#rViewN'); if (vn) vn.textContent = roadsInView(roadList()).length;
-  }, 250);
 }
 // 3.0.1 map key: one compact column listing only what is drawn on the map right now (and switched on in Layers).
 // The full list of layers, each with its swatch, is in the Layers panel. The key can be folded; the choice is remembered.
@@ -4880,16 +4882,20 @@ function briefingPdf(B,image){
   return P.output();
 }
 // Capture the live MapLibre frame, including the CAT layers and basemap labels.
-async function nationalImage(){
+// Optional email region and legend callback; the no-argument PDF capture remains national.
+async function nationalImage({bounds=null,onLegend=null}={}){
+  const extent=bounds || [AREAS.us[0][0],AREAS.us[0][1],AREAS.us[1][0],AREAS.us[1][1]];
+  if(extent.length!==4 || !extent.every(Number.isFinite) || extent[0]>=extent[2] || extent[1]>=extent[3])
+    throw Error('Briefing map region is unavailable. Reopen the briefing.');
   const m=W.map;
   if(!m || !CAT.active || !m.getLayer('cat-rep-dot')) throw Error('Wait for the CAT map to load and try again.');
   const captureVersion = viewVersion;
   const camera={center:m.getCenter(),zoom:m.getZoom(),bearing:m.getBearing(),pitch:m.getPitch(),padding:m.getPadding()};
-  const hidden=['pin-dot','pin-label','cat-focus-line','cat-focus-pt'].filter(id=>m.getLayer(id))
+  const hidden=(bounds?['pin-dot','pin-label']:['pin-dot','pin-label','cat-focus-line','cat-focus-pt']).filter(id=>m.getLayer(id))
     .map(id=>[id,m.getLayoutProperty(id,'visibility') || 'visible']);
   try {
     for(const [id] of hidden)m.setLayoutProperty(id,'visibility','none');
-    m.fitBounds(AREAS.us,{duration:0,padding:24,bearing:0,pitch:0,retainPadding:false});
+    m.fitBounds([[extent[0],extent[1]],[extent[2],extent[3]]],{duration:0,padding:24,bearing:0,pitch:0,retainPadding:false,...(bounds?{maxZoom:7}:{})});
     return await new Promise((resolve,reject)=>{
       let done=false;
       function finish(error,value){
@@ -4902,17 +4908,21 @@ async function nationalImage(){
       }
       function capture(){
         try{
-          if(!CAT.active || hidden.some(([id])=>m.getLayoutProperty(id,'visibility')!=='none'))
-            throw Error('Map changed. Reopen the daily briefing.');
+          if(!CAT.active || (onLegend && captureVersion!==viewVersion) || hidden.some(([id])=>m.getLayoutProperty(id,'visibility')!=='none'))
+            throw Error('Map changed. Reopen the briefing.');
           const src=m.getCanvas(), scale=src.width/src.clientWidth;
-          const nw=m.project([-124.9,49.4]),se=m.project([-66.9,24.3]);
+          const nw=m.project([extent[0],extent[3]]),se=m.project([extent[2],extent[1]]);
           if(nw.x<0 || nw.y<0 || se.x>src.clientWidth || se.y>src.clientHeight)
-            throw Error('Select Lower 48 and try again.');
+            throw Error(bounds?'Regional extent is not visible. Reopen the briefing and try again.':'Select Lower 48 and try again.');
           const w=Math.min(src.width,Math.round((se.x-nw.x+46)*scale));
           const h=Math.min(src.height,Math.round((se.y-nw.y+46)*scale));
           const canvas=document.createElement('canvas');
           canvas.width=Math.min(w,1800);canvas.height=Math.round(h*canvas.width/w);
           canvas.getContext('2d').drawImage(src,Math.max(0,nw.x-23)*scale,Math.max(0,nw.y-23)*scale,w,h,0,0,canvas.width,canvas.height);
+          if(onLegend){
+            updateKeyFromView([[Math.max(0,nw.x-23),Math.max(0,nw.y-23)],[Math.min(src.clientWidth,se.x+23),Math.min(src.clientHeight,se.y+23)]]);
+            onLegend(briefingLegendHtml(!!bounds));
+          }
           finish(null,canvas.toDataURL('image/jpeg',.94).split(',')[1]);
         }catch(err){finish(err)}
       }
@@ -4926,8 +4936,37 @@ async function nationalImage(){
     if (CAT.active && captureVersion === viewVersion) m.jumpTo(camera);
   }
 }
+// Email clients do not load the wall stylesheet: put the current map key's swatches inline.
+function briefingLegendHtml(regional){
+  const key=$('#kLegend');
+  const rows=key ? [...key.querySelectorAll('.row')].map(row=>{
+    const copy=row.cloneNode(true);
+    copy.style.cssText='margin:3px 0;line-height:1.5';
+    const source=[...row.querySelectorAll('span')], target=[...copy.querySelectorAll('span')];
+    source.forEach((el,i)=>{
+      const t=target[i], c=getComputedStyle(el);
+      if(el.classList.contains('it')) t.style.cssText='display:inline-block;margin-right:12px;white-space:normal';
+      else if(el.matches('.lg-sw,.lg-ln,.lg-dot,.lg-road,.lg-ramp,.lg-ramp span')){
+        for(const name of ['background','border','border-radius','outline','color','width','height','min-width','padding','font-weight','font-size','text-align','line-height'])
+          t.style.setProperty(name,c.getPropertyValue(name));
+        t.style.display='inline-block'; t.style.verticalAlign='middle'; t.style.marginRight=el.closest('.lg-ramp')?'0':'4px';
+        if(el.matches('.lg-sw,.lg-dot,.lg-ln')&&!t.textContent) t.innerHTML='&nbsp;';
+        if(el.matches('.lg-ln')){t.style.height='0';t.style.lineHeight='0';t.style.fontSize='0';}
+      }
+    });
+    return copy.outerHTML;
+  }).join('') : '';
+  const outline=regional?'<div style="margin:3px 0"><span style="display:inline-block;width:18px;border-top:3px solid #22d3ee;vertical-align:middle;margin-right:5px"></span>Selected forecast footprint (where shown)</div>':'';
+  return '<div style="background:#101820;color:#e7edf3;padding:10px;font:12px/1.5 Arial,sans-serif"><strong>Map key</strong>'+outline+(rows||'<div>No CAT layers in this view.</div>')+'</div>';
+}
 async function briefingDraft(B,fname){
-  const image=await nationalImage();
+  let legend='';
+  const regional=!!B.emailRegion;
+  if(regional&&!B.emailBounds) throw Error('Regional briefing map is unavailable. Reopen the briefing.');
+  const image=await nationalImage({bounds:regional?B.emailBounds:null,onLegend:html=>{legend=html}});
+  // Keep the existing PDF attachment map and standalone PDF exports unchanged.
+  const pdfImage=regional?await nationalImage():image;
+  const mapLabel=regional?B.emailRegion+' CAT Assessment Wall':'Lower 48 CAT Assessment Wall';
   const outlook=B.sections.find(s=>s.h==='Developing threats');
   const body=[(B.demo?'DEMO — ':'')+B.title+' · '+new Date(B.when).toLocaleString(),
     ...outlook.sub.map(([label,lines])=>label+'\r\n'+lines.join('\r\n')),
@@ -4938,14 +4977,15 @@ async function briefingDraft(B,fname){
     for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
     return btoa(binary);
   }
-  const alt=boundary+'-alt',related=boundary+'-related',cid='lower48-'+B.when+'@nicolaro.com';
+  const alt=boundary+'-alt',related=boundary+'-related',cid=(regional?'regional-':'lower48-')+B.when+'@nicolaro.com';
   const html=`<!doctype html><html><body style="font:15px/1.5 Arial,sans-serif;color:#19344b">
     <div style="max-width:720px"><h2 style="margin-bottom:4px">${B.demo?'DEMO — ':''}${esc(B.title)}</h2>
     <p style="margin-top:0">${esc(new Date(B.when).toLocaleString())}</p>
     <h2>Developing threats</h2>
     ${outlook.sub.map(([label,lines])=>`<p style="font-size:17px;color:#075981;margin:18px 0 4px"><strong>${esc(label)}</strong></p>${lines.map(line=>`<p style="margin:4px 0">${esc(line)}</p>`).join('')}`).join('')}
     <p style="font-size:13px">${esc(outlook.note||'')}</p><p style="font-size:13px">${esc(B.limits.at(-1)||'')}</p>
-    <img width="720" style="display:block;width:100%;max-width:720px;height:auto" src="cid:${cid}" alt="Lower 48 CAT Assessment Wall">
+    <img width="720" style="display:block;width:100%;max-width:720px;height:auto" src="cid:${cid}" alt="${esc(mapLabel)}">
+    ${legend}
     <div style="font-size:11px;color:#536576">Natural Earth · Mapzen / AWS · © OpenFreeMap © OpenMapTiles © OpenStreetMap contributors · NOAA / NWS · IEM · USGS</div>
     </div></body></html>`;
   const encode=text=>base64(new TextEncoder().encode(text));
@@ -4960,20 +5000,20 @@ async function briefingDraft(B,fname){
     part(related,'text/html; charset=UTF-8',encode(html),'inline'),
     part(related,'image/jpeg',image,'inline',cid),
     '--'+related+'--','--'+alt+'--',
-    part(boundary,'application/pdf',base64(briefingPdf(B,image)),'attachment; filename="'+fname+'"'),
+    part(boundary,'application/pdf',base64(briefingPdf(B,pdfImage)),'attachment; filename="'+fname+'"'),
     '--'+boundary+'--',''].join('\r\n');
   download(fname.replace(/\.pdf$/,'.eml'),eml,'message/rfc822');
 }
 function openBriefing(B){
   B = B && B.sections ? B : buildBriefing();
   const fname = B.event ? `cat-event-briefing-${B.event.id}-${stamp()}.pdf` : B.forecast ? `cat-forecast-briefing-${stamp()}.pdf` : `cat-briefing-${tagName()}.pdf`;
-  openModal(B.title, (B.forecast?'<div class="k-exp"><button data-b="map">View map</button></div>':'') + briefingHtml(B) + (B.forecastSources||[]).map(([url,name])=>'<p><a target="_blank" rel="noopener" href="'+esc(url)+'">'+esc(name)+'</a></p>').join('') + (B.event?'':'<p><button data-b="email">Download email draft (.eml)</button> Includes the Lower 48 map and outlook in the message, with the full PDF attached. Open in a compatible mail app to address and send.</p>') + `<div class="k-exp" style="justify-content:flex-end"><button data-b="copy">Copy text</button><button data-b="print">Print</button><button data-b="pdf" class="on">Download PDF</button></div>`);
+  openModal(B.title, (B.forecast?'<div class="k-exp"><button data-b="map">View map</button></div>':'') + briefingHtml(B) + (B.forecastSources||[]).map(([url,name])=>'<p><a target="_blank" rel="noopener" href="'+esc(url)+'">'+esc(name)+'</a></p>').join('') + (B.event?'':'<p><button data-b="email">Download email draft (.eml)</button> Includes the '+(B.emailRegion?'regional':'Lower 48')+' map and outlook in the message, with the full PDF attached. Open in a compatible mail app to address and send.</p>') + `<div class="k-exp" style="justify-content:flex-end"><button data-b="copy">Copy text</button><button data-b="print">Print</button><button data-b="pdf" class="on">Download PDF</button></div>`);
   $$('#kMBody [data-b]').forEach(b => b.addEventListener('click', async () => {
     const k = b.dataset.b;
     if(k==='map'){closeModal();return;}
     if(k==='email'){
       const label=b.textContent;
-      b.disabled=true;b.textContent='Preparing Lower 48 map…';
+      b.disabled=true;b.textContent=B.emailRegion?'Preparing regional map…':'Preparing Lower 48 map…';
       try{await briefingDraft(B,fname)}catch(err){infoToast('Could not create draft: '+err.message)}
       finally{b.disabled=false;b.textContent=label}
       return;
