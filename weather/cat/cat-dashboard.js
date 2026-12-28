@@ -3572,17 +3572,54 @@ function citiesIn(e){
 }
 
 // ---------------------------------------------------------------- map clicks
+// Report dots carry both the parent event ID and the individual observation UID.
+// Resolve the actual report before treating the tap as a broad event selection.
+function stormReportsAt(map, area, live){
+  const layers = ['cat-rep-dot'].filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+  if (!layers.length) return [];
+  const out = new Map();
+  for (const f of map.queryRenderedFeatures(area, {layers})){
+    const e = live.get(f.properties.eid);
+    const report = e?.reports.find(r => r.uid === f.properties.uid);
+    if (!report || report.src !== 'lsr') continue;
+    if (!out.has(report.uid) || e.id === selId) out.set(report.uid, {m:report, e});
+  }
+  return [...out.values()];
+}
+function openMapStormReports(reports){
+  const rows = reports.map(({m, e}) => {
+    const r = m.r;
+    return `<div class="k-rep" ${flyAttr(m, e)}><b>${esc(r.type)}${r.mag != null ? ' · ' + esc(r.mag) + (r.unit ? ' ' + esc(String(r.unit).toLowerCase()) : '') : ''}</b>
+      ${m.damage ? '<span class="k-tag">Describes damage</span>' : '<span class="k-note">Storm observation</span>'}
+      <div class="k-note">${esc(r.city || '')}${r.state ? ', ' + esc(r.state) : ''} · ${esc(when(m.t1))}${r.source ? ' · ' + esc(r.source) : ''}</div>
+      <div>${r.remark ? esc(r.remark) : 'No additional description supplied by the report source.'}</div>
+      <div class="k-note">${esc(e.name)} · ${esc(evidenceOf(r))}${e.id !== selId ? ` · <a href="#" data-report-event="${esc(e.id)}">Open event</a>` : ''}</div></div>`;
+  }).join('');
+  openModal(reports.length === 1 ? (reports[0].m.damage ? 'Damage report' : 'Storm report') : `Storm reports at this location (${reports.length})`,
+    '<p class="k-note">Preliminary public storm reports. Tap a report to focus its marker on the map.</p>' + rows);
+  wireFly($('#kMBody'), null, true);
+  $$('#kMBody [data-report-event]').forEach(a => a.addEventListener('click', ev => {
+    ev.preventDefault(); closeModal(); select(a.dataset.reportEvent, true);
+  }));
+}
 function onMapClick(ev){
   lastInteract = Date.now();
   const m = W.map, p = ev.point, pad = 10*W.S;
   const box = [[p.x - pad, p.y - pad], [p.x + pad, p.y + pad]];
+  const live = new Map(EVENTS.map(e => [e.id,e]));
+  if (!C.roadsOnly){
+    const exact = stormReportsAt(m, p, live);
+    if (exact.length){ openMapStormReports(exact); return; }
+  }
   const rl = ['cat-road-pt', 'cat-road-line', 'cat-road-pline'].filter(id => m.getLayer(id) && m.getLayoutProperty(id, 'visibility') !== 'none');
   const rh = rl.length ? m.queryRenderedFeatures(box, {layers:rl}).find(f => f.properties.id) : null;
   if (rh){ openRoad(rh.properties.id); return; }
   if (C.roadsOnly) return;
+  // Touch displays need a small hit area around each visible dot.
+  const near = stormReportsAt(m, box, live);
+  if (near.length){ openMapStormReports(near); return; }
   const layers = ['cat-rep-dot', 'cat-eq-dot', 'cat-trop-pt', 'cat-label', 'cat-label-elev', 'cat-label-mon', 'cat-obsfp-line', 'cat-obsfp-fill', 'cat-fp-tor', 'cat-fp-hail', 'cat-evac-fill', 'cat-mesh-fill', 'cat-fire-fill', 'cat-fp-wind', 'cat-shake-fill',
     'cat-warn-fill', 'cat-evcounty-fill', 'cat-trop-cone', 'cat-fcst-fill'].filter(id => m.getLayer(id) && m.getLayoutProperty(id, 'visibility') !== 'none');
-  const live = new Map(EVENTS.map(e => [e.id,e]));
   const at = point => [...new Set(m.queryRenderedFeatures(point, {layers})
     .map(f => f.properties.eid).filter(id => live.has(id)))];
   const hits = at(p);
