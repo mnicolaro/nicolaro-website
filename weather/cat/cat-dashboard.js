@@ -1444,7 +1444,7 @@ function assess(ev, outlooks){
   if (ev.alerts.some(m => m.a.event === 'Severe Thunderstorm Warning' && m.a.hail >= 1)) ev.perils.add('hail');
   ev.active = ev.alerts.some(m => m.active) || ev.fcst.some(m => m.t1 > now) || M.some(m => m.src === 'nhc' || m.src === 'fire' || m.src === 'evacz');
   ev.relatedActive = ev.related.some(m => m.active);
-  ev.damageReports = ev.reports.filter(m => m.damage);
+  ev.damageReports = [...new Map(ev.reports.filter(m => m.damage).map(m => [m.uid, m])).values()];
   const dayKey = new Date(ev.t0).toISOString().slice(0, 10).replace(/-/g, '');
   const code = {evac:'EVC', severe:'SVR', flood:'FLD', winter:'WIN', freeze:'FRZ', tropical:'TRP', highwind:'WND', heat:'HET', wildfire:'FIR', quake:'EQK', outlook:'OTL'}[ev.family] || 'EVT';
   const named = M.find(m => m.key);
@@ -3263,7 +3263,7 @@ function renderDetail(){
   const W0 = C.weights;
   const fac = [['sev', 'Physical severity', W0.sev], ['pop', 'Population & density', W0.pop], ['ext', 'Geographic extent', W0.ext], ['dmg', 'Damage evidence', W0.dmg], ['esc', 'Escalation potential', W0.esc]]
     .map(([kk, n, w]) => `<tr><td>${n}</td><td class="n">${w}%</td><td class="n">${e.factors[kk] == null ? '<span class="k-note">missing</span>' : Math.round(e.factors[kk]*100)}</td><td class="k-note">${esc(e.why[kk] || '')}</td></tr>`).join('');
-  const reps = e.reports.slice().sort((a, b) => b.t1 - a.t1).slice(0, 25).map(m => `<div class="k-rep" ${flyAttr(m)}><b>${esc(m.r.type)}${m.r.mag != null ? ' · ' + esc(m.r.mag) + ' ' + esc(String(m.r.unit).toLowerCase()) : ''}${m.damage ? ' · <span style="color:var(--m-teal)">describes damage</span>' : ''}</b>
+  const reps = e.reports.slice().sort((a, b) => Number(!!b.damage) - Number(!!a.damage) || b.t1 - a.t1).slice(0, 25).map(m => `<div class="k-rep" ${flyAttr(m)}><b>${esc(m.r.type)}${m.r.mag != null ? ' · ' + esc(m.r.mag) + ' ' + esc(String(m.r.unit).toLowerCase()) : ''}${m.damage ? ' · <span style="color:var(--m-teal)">describes damage</span>' : ''}</b>
     <span class="k-note">${esc(m.r.city)}${m.r.state ? ', ' + esc(m.r.state) : ''} · ${esc(when(m.t1))} · ${esc(m.r.source || '')} · ${evidenceOf(m.r)}</span>${m.r.remark ? `<div>${esc(W.clip(m.r.remark, 300))}</div>` : ''}</div>`).join('');
   const relatedAlerts = e.related.filter(m => m.src === 'alert' && m.a);
   const warns = e.alerts.concat(relatedAlerts).sort((a, b) => b.a.sent - a.a.sent).slice(0, 20).map(m => `<li ${flyAttr(m)}>${esc(m.a.event)} — ${esc(m.a.sender)} · issued ${esc(when(m.a.sent))} · ${m.active ? 'in effect until ' + esc(when(m.a.expires)) : 'expired ' + esc(when(m.a.expires))} · <a href="#" data-alert="${esc(m.uid)}">Read alert</a></li>`).join('');
@@ -3340,7 +3340,7 @@ function renderDetail(){
     ${e.fires && e.fires.length ? `<p><b>Wildfire perimeters (NIFC)</b></p><ul class="k-list2">${e.fires.map(m => `<li ${flyAttr(m)}>${esc(m.fire.name)} · ${fmtN(m.fire.acres)} acres${m.fire.contained != null ? ' · ' + m.fire.contained + '% contained' : ''}${m.fire.county ? ' · ' + esc(m.fire.county) + ' County' : ''}${m.fire.state ? ', ' + esc(m.fire.state) : ''} · discovered ${esc(when(m.fire.discovered))} · perimeter updated ${esc(when(m.fire.updated))}</li>`).join('')}</ul>` : ''}
     ${e.rivfc && e.rivfc.length ? `<p><b>River gauges forecast to flood</b></p><ul class="k-list2">${e.rivfc.map(m => { const p = m.f.properties; return `<li ${flyAttr(m)}>${esc(p.location)}${p.waterbody ? ' (' + esc(p.waterbody) + ')' : ''} — forecast ${esc(m.river)} flooding${p.forecast != null ? ', crest ' + esc(p.forecast) + ' ' + esc(p.units || '') : ''}${p.flood != null ? ' · flood stage ' + esc(p.flood) : ''}</li>`; }).join('')}</ul>` : ''}
     ${e.quake ? `<p><b>Earthquake</b></p><ul class="k-list2"><li>M${e.quake.mag.toFixed(1)} ${esc(e.quake.place)} · ${esc(when(e.quake.time))} · ${Math.round(e.quake.depth || 0)} km deep${e.quake.felt ? ' · ' + fmtN(e.quake.felt) + ' felt reports' : ''}</li></ul>` : ''}
-    ${reps ? `<p><b>Public storm reports (${e.reports.length}, ${e.damageReports.length} describing damage)</b></p>${reps}` : '<p class="k-note">No public storm reports linked to this event yet.</p>'}
+    ${reps ? `<p><b>Public storm reports (${e.reports.length}, ${e.damageReports.length} describing damage)</b> ${e.damageReports.length ? `<button id="kDetailDamage">View all ${e.damageReports.length} damage reports</button>` : ''}</p>${reps}${e.reports.length > 25 ? '<p class="k-note">Showing 25 reports, damage reports first.</p>' : ''}` : '<p class="k-note">No public storm reports linked to this event yet.</p>'}
     <h3>Sources & timestamps</h3>
     <p>${srcLinks.join(' · ') || '<span class="k-note">—</span>'}</p><p class="k-note">${ts}</p>
     <h3>Confidence & limitations</h3>
@@ -3352,6 +3352,7 @@ function renderDetail(){
       <button data-x="ev-kml">Footprints & reports (KML)</button><button data-x="ev-pdf">Event report (PDF)</button></div>
     <p class="k-note">CSV opens in Excel. GeoJSON and KML use WGS84 coordinates and label each shape as a warning polygon, forecast area, radar-estimated, estimated, officially surveyed or mapped footprint.</p>`;
   $$('[data-x]', B).forEach(b => b.addEventListener('click', () => doExport(b.dataset.x, e)));
+  $('#kDetailDamage', B)?.addEventListener('click', () => openReports());
   wireFly(B, e);
 }
 function evacHtml(e){
@@ -3939,7 +3940,7 @@ function trackEvents(evs, now, firstBuild){
       if (why.length){       // newer reasons replace older ones of the same kind ("8 new damage reports" replaces "5 new damage reports")
         const seen = new Set(why.map(escKind));
         const older = rec.esc && now - rec.esc.t < 3*3600000 ? rec.esc.why.filter(x => !seen.has(escKind(x))) : [];
-        rec.esc = {t:now, why:why.concat(older).slice(0, 6)};
+        rec.esc = {t:now, p:C.period, why:why.concat(rec.esc?.p === C.period ? older : []).slice(0, 6)};
       }
     }
     Object.assign(rec, {name:e.name, type:e.type, family:e.family, region:e.region, states:e.states.slice(0, 20),
@@ -3964,7 +3965,15 @@ function trackEvents(evs, now, firstBuild){
         .concat(e.alerts.filter(m => m.geom && m.kind === 'warning').slice(0, 8).map(m => ({k:'warning', l:m.a.event, b:'Official warning polygon (not impact)', g:simpGeom(m.geom)})).filter(f => f.g));
     }
     e.rec = rec; e.recId = rid;
-    e.escalated = !!(rec.esc && now - rec.esc.t < 3*3600000); e.escWhy = e.escalated ? rec.esc.why : [];
+    // A historical escalation can survive a report refresh, a period switch or regrouping.
+    // Never present a stored damage gain as current if those reports aren't in the selected event.
+    e.escWhy = rec.esc && now - rec.esc.t < 3*3600000
+      ? rec.esc.why.filter(x => {
+          const n = /^(\d+) new damage reports?$/.exec(x);
+          return !n || (!settle && snap.p === C.period && snap.d >= +n[1] && rec.esc.p === C.period &&
+            (C.demo || !!W.dmg.ok?.lsr));
+        }) : [];
+    e.escalated = e.escWhy.length > 0;
     e.isNew = !firstBuild && now - rec.first < 30*60000 || (fresh && !firstBuild);
   }
   saveHist(anyFresh);          // new events are saved at once; other updates at most once a minute
@@ -4018,7 +4027,7 @@ function computeChanges(){
     if (sv.length) add('sev', e, 'Severity increased: ' + sv.join(' · '));
     if (n.a != null && (o.a == null ? n.a >= 5 : n.a >= o.a*1.1 && n.a - o.a >= 5)) add('area', e, `Footprint expanded: ${o.a != null ? fmtN(o.a) + ' → ' : ''}${fmtN(n.a)} mi²`);
     if ((n.eo || 0) > (o.eo || 0)) add('evac', e, `Evacuation orders: ${o.eo || 0} → ${n.eo}`);
-    if (n.d > o.d) add('dmg', e, `${n.d - o.d} new damage report${n.d - o.d > 1 ? 's' : ''} (${n.d} total)`);
+    if (n.p === o.p && (C.demo || (!W.dmgLoading && W.dmgHours === C.period && W.dmg.ok?.lsr)) && n.d > o.d) add('dmg', e, `${n.d - o.d} new damage report${n.d - o.d > 1 ? 's' : ''} (${n.d} total)`);
     const newCo = n.cf.filter(f => !o.cf.includes(f));
     if (newCo.length) add('county', e, `${newCo.length} new count${newCo.length > 1 ? 'ies' : 'y'} of concern: ${newCo.slice(0, 6).map(f => { const c = CO.byFips.get(f); return c ? c.name + ' ' + c.st : f; }).join(', ')}${newCo.length > 6 ? ` and ${newCo.length - 6} more` : ''}`);
     if (n.c !== o.c || (rise != null && rise > 0))
@@ -4056,14 +4065,14 @@ function openChanges(){
   }).sort((a, b) => RANK(b[2]) - RANK(a[2]) || b[1].length - a[1].length);
   const cardRecs = order.map(([, items]) => [...new Set(items.map(x => x.rec))]);
   const html = order.map(([area, items, cls], gi) => {
-    const it0 = items[0], [k, , glyph] = classInfo(cls || 'na'), names = [...new Set(items.map(x => x.name))], many = names.length > 1;
-    const seen = new Set(), lines = items.filter(x => { const key = x.kind + '|' + x.text; return !seen.has(key) && seen.add(key); });
+    const it0 = items.find(x => x.kind === 'dmg' && x.eid) || items[0], [k, , glyph] = classInfo(cls || 'na'), names = [...new Set(items.map(x => x.name))], many = new Set(items.map(x => x.eid)).size > 1;
+    const seen = new Set(), lines = items.filter(x => { const key = x.eid + '|' + x.kind + '|' + x.text; return !seen.has(key) && seen.add(key); });
     const label = x => many ? `<span class="k-note">${esc(x.name.replace(/^.+? — /, ''))}${x.eid ? '' : ' (ended)'}:</span> ` : '';
     return `<div class="k-chg pc-${k}"><div class="hd"><span class="k-badge">${glyph} ${esc(PNAME(cls))}</span>
       ${it0.eid ? `<a href="#" data-go="${esc(it0.eid)}">${esc(area)}</a>` : `<a href="#" data-hist="${esc(it0.rec)}">${esc(area)}</a>`}
       <span class="sp"></span><button data-rv="${gi}">Mark reviewed</button></div>
-      ${many ? `<p class="k-note">${names.length} events: ${esc(names.join(' · '))}</p>` : ''}
-      <ul class="k-list2">${lines.map(x => `<li><span class="k-chk ${x.kind}${x.up ? ' up' : ''}">${CH_LABEL[x.kind][1]} ${esc(CH_LABEL[x.kind][0])}</span> ${label(x)}${esc(x.text)}</li>`).join('')}</ul></div>`;
+      ${many ? `<p class="k-note">${new Set(items.map(x => x.eid)).size} events: ${esc(names.join(' · '))}</p>` : ''}
+      <ul class="k-list2">${lines.map(x => `<li><span class="k-chk ${x.kind}${x.up ? ' up' : ''}">${CH_LABEL[x.kind][1]} ${esc(CH_LABEL[x.kind][0])}</span> ${label(x)}${x.kind === 'dmg' && x.eid ? `<a href="#" data-dmg-go="${esc(x.eid)}">${esc(x.text)} — view reports</a>` : esc(x.text)}</li>`).join('')}</ul></div>`;
   }).join('');
   const counts = Object.entries(CH_LABEL).map(([kk, [l]]) => [l, ch.items.filter(x => x.kind === kk).length]).filter(x => x[1]);
   openModal("What's Changed", `<p><b>${ch.first ? 'Not reviewed yet on this device' : 'Since your last review: ' + esc(when(ch.since))}</b> ${ch.first ? '' : `<span class="k-note">(${esc(ago(ch.since))})</span>`}</p>
@@ -4076,6 +4085,9 @@ function openChanges(){
     ${C.demo ? '<b>Demonstration mode: changes are tracked separately and are not saved.</b>' : ''}</p>`);
   $$('#kMBody [data-go]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); closeModal(); select(a.dataset.go, true); }));
   $$('#kMBody [data-hist]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); openHistRecord(a.dataset.hist); }));
+  $$('#kMBody [data-dmg-go]').forEach(a => a.addEventListener('click', ev => {
+    ev.preventDefault(); closeModal(); select(a.dataset.dmgGo, true); openReports();
+  }));
   $$('#kMBody [data-rv]').forEach(b => b.addEventListener('click', () => { for (const rid of cardRecs[+b.dataset.rv]) markReviewed(rid); openChanges(); }));
   $('#kRvAll').addEventListener('click', () => { markReviewed(null); closeModal(); infoToast('All developments marked as reviewed'); });
 }
@@ -4258,13 +4270,20 @@ function openAlerts(){
   const groups = alertGroups(), ruleName = k => (AL_RULES.find(r => r[0] === k) || [0, k])[1];
   const rows = groups.slice(0, 120).map(a => {
     const x = a[0], cls = a.reduce((c, y) => RANK(y.cls) > RANK(c) ? y.cls : c, x.cls), n = a.reduce((k, y) => k + (y.n || 1), 0);
-    const texts = [...new Set(a.map(y => y.text))].slice(0, 3);
+    const entries = a.map(y => {
+      const live = EVENTS.find(e => e.recId === y.rec && alertArea(e.name) === alertArea(y.name));
+      const n = /\b(\d+) new damage reports?\b/.exec(y.text);
+      const count = live && (C.demo || W.dmg.ok?.lsr) && !W.dmgLoading && W.dmgHours === C.period ? live.damageReports.length : C.demo && live ? live.damageReports.length : null;
+      const note = n ? (count == null ? ' (recorded earlier; current damage count unavailable)' :
+        ' (recorded earlier; ' + count + ' currently linked in this period)') : '';
+      return {y, live, text:y.text + note, damage:!!n};
+    });
     const area = alertArea(x.name), names = [...new Set(a.flatMap(y => y.names || [y.name]))];
     return `<div class="k-rep"><b class="pc-${cls || 'na'}" style="color:var(--pi)">● ${esc(area)}</b>
     ${names.length > 1 || names[0] !== area ? `<span class="k-note">${esc(names.join(' · '))}</span><br>` : ''}
     <span class="k-note">${esc(when(x.t))} · ${esc([...new Set(a.map(y => ruleName(y.rule)))].join(', '))}${n > 1 ? ` · ${n} alerts` : ''}</span>
-    <div>${texts.map(esc).join('<br>')}</div>
-    <div>${EVENTS.some(e => e.id === x.eid && alertArea(e.name) === area) ? `<a href="#" data-go="${esc(x.eid)}">Open event</a>` : `<a href="#" data-hist="${esc(x.rec)}">History</a>`}
+    <div>${entries.map(({y,live,text,damage}) => `<div>${esc(text)} · ${live ? `<a href="#" data-go="${esc(live.id)}">Open event</a>${damage && live.damageReports.length ? ` · <a href="#" data-dmg-go="${esc(live.id)}">View reports</a>` : ''}` : `<a href="#" data-hist="${esc(y.rec)}">History</a>`}</div>`).join('')}</div>
+    <div>
     <button data-ackn="${esc(area)}" style="margin-left:.5em">Acknowledge</button></div></div>`;
   }).join('');
   const quiet = quietNow(AL.quietOn, AL.quietFrom, AL.quietTo);
@@ -4282,6 +4301,9 @@ function openAlerts(){
   $$('#kMBody [data-ackn]').forEach(b => b.addEventListener('click', () => { const now = Date.now();
     for (const x of getLog()) if (alertArea(x.name) === b.dataset.ackn && !!x.demo === !!C.demo) ackAlert(x, now); done(); }));
   $$('#kMBody [data-go]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); closeModal(); select(a.dataset.go, true); }));
+  $$('#kMBody [data-dmg-go]').forEach(a => a.addEventListener('click', ev => {
+    ev.preventDefault(); closeModal(); select(a.dataset.dmgGo, true); openReports();
+  }));
   $$('#kMBody [data-hist]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); openHistRecord(a.dataset.hist); }));
 }
 function openAlertSettings(){
