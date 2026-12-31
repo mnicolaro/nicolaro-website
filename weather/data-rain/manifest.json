@@ -1,53 +1,53 @@
 {
   "products": {
     "1": {
-      "end": "2026-12-31T11:02:00+00:00",
+      "end": "2026-12-31T18:48:00+00:00",
       "image": "rain-1.png",
       "source": "https://mrms.ncep.noaa.gov/2D/RadarOnly_QPE_01H/MRMS_RadarOnly_QPE_01H.latest.grib2.gz",
       "units": "in",
-      "version": "11db1fee487859dd"
+      "version": "c57a222003363136"
     },
     "12": {
-      "end": "2026-12-31T11:00:00+00:00",
+      "end": "2026-12-31T18:00:00+00:00",
       "image": "rain-12.png",
       "source": "https://mrms.ncep.noaa.gov/2D/RadarOnly_QPE_12H/MRMS_RadarOnly_QPE_12H.latest.grib2.gz",
       "units": "in",
-      "version": "799bc4f37c4aa852"
+      "version": "7b211a0b363cfa95"
     },
     "24": {
-      "end": "2026-12-31T11:00:00+00:00",
+      "end": "2026-12-31T18:00:00+00:00",
       "image": "rain-24.png",
       "source": "https://mrms.ncep.noaa.gov/2D/RadarOnly_QPE_24H/MRMS_RadarOnly_QPE_24H.latest.grib2.gz",
       "units": "in",
-      "version": "0ce7ff7c65850f10"
+      "version": "d287dff9ad4576db"
     },
     "3": {
-      "end": "2026-12-31T11:00:00+00:00",
+      "end": "2026-12-31T18:00:00+00:00",
       "image": "rain-3.png",
       "source": "https://mrms.ncep.noaa.gov/2D/RadarOnly_QPE_03H/MRMS_RadarOnly_QPE_03H.latest.grib2.gz",
       "units": "in",
-      "version": "46d436c05029a4c1"
+      "version": "87d410769ae73946"
     },
     "48": {
-      "end": "2026-12-31T11:00:00+00:00",
+      "end": "2026-12-31T18:00:00+00:00",
       "image": "rain-48.png",
       "source": "https://mrms.ncep.noaa.gov/2D/RadarOnly_QPE_48H/MRMS_RadarOnly_QPE_48H.latest.grib2.gz",
       "units": "in",
-      "version": "00b0aeff3a0049d6"
+      "version": "05e25c4b842855a7"
     },
     "6": {
-      "end": "2026-12-31T11:00:00+00:00",
+      "end": "2026-12-31T18:00:00+00:00",
       "image": "rain-6.png",
       "source": "https://mrms.ncep.noaa.gov/2D/RadarOnly_QPE_06H/MRMS_RadarOnly_QPE_06H.latest.grib2.gz",
       "units": "in",
-      "version": "f0edf318c1618388"
+      "version": "70cb592b4605139b"
     },
     "72": {
-      "end": "2026-12-31T11:00:00+00:00",
+      "end": "2026-12-31T18:00:00+00:00",
       "image": "rain-72.png",
       "source": "https://mrms.ncep.noaa.gov/2D/RadarOnly_QPE_72H/MRMS_RadarOnly_QPE_72H.latest.grib2.gz",
       "units": "in",
-      "version": "03c7ecfc027c5017"
+      "version": "de8dbeaa0d059493"
     }
   },
   "source": "NOAA MRMS radar-only QPE"
