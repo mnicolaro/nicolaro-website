@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>Market ticker</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://s3.tradingview.com; style-src 'unsafe-inline'; frame-src https://s.tradingview.com https://www.tradingview.com https://*.tradingview-widget.com https://*.tradingview.com; img-src https: data:; base-uri 'none'; form-action 'none'">
+<style>html,body{margin:0;padding:0;background:#fff;color:#34465c;font:12px Arial,sans-serif;overflow:hidden}.tradingview-widget-container{min-height:48px}.tradingview-widget-copyright{font-size:11px;line-height:15px;padding:1px 8px;color:#536773;display:flex;align-items:center;gap:5px}.tradingview-widget-copyright a{color:#24559a;text-decoration:none}.loading{padding:12px 8px}</style></head><body>
+<div id="market" class="tradingview-widget-container"><div class="tradingview-widget-container__widget" id="widget"><div class="loading" id="loading">Loading market quotes…</div></div><div class="tradingview-widget-copyright"><a href="https://www.tradingview.com/markets/" rel="noopener nofollow" target="_blank">Ticker tape by TradingView</a><span>· Quotes may be delayed</span></div></div>
+<script>
+(function(){var symbols=['AMEX:SPY','NASDAQ:QQQ','AMEX:DIA','NASDAQ:AAPL','NASDAQ:MSFT','NYSE:JPM'];try{var p=decodeURIComponent(location.hash.slice(1)).split(',').filter(function(x){return /^[A-Z0-9_-]{1,15}:[A-Z0-9._-]{1,20}$/.test(x)});if(p.length)symbols=p.slice(0,12)}catch(e){}
+var box=document.getElementById('market'),script=document.createElement('script');script.src='https://s3.tradingview.com/external-embedding/embed-widget-ticker-tape.js';script.async=true;
+script.text=JSON.stringify({symbols:symbols.map(function(s){return {proName:s,description:''}}),showSymbolLogo:false,colorTheme:'light',isTransparent:false,displayMode:'regular',locale:'en'});
+script.onerror=function(){document.getElementById('widget').textContent='Market quotes unavailable — open TradingView.'};
+box.appendChild(script);
+setTimeout(function(){if(!box.querySelector('iframe'))document.getElementById('widget').textContent='Market quotes unavailable — open TradingView.'},16000);
+})();
+</script></body></html>
