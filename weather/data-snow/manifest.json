@@ -1,39 +1,39 @@
 {
   "products": {
     "24": {
-      "end": "2027-01-01T00:00:00+00:00",
+      "end": "2027-01-01T12:00:00+00:00",
       "image": "snow-24.png",
-      "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202701/sfav2_CONUS_24h_2027010100.nc",
+      "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202701/sfav2_CONUS_24h_2027010112.nc",
       "units": "in",
-      "version": "67f549f4591f45ac"
+      "version": "2579253704fcb62d"
     },
     "48": {
-      "end": "2026-12-31T12:00:00+00:00",
+      "end": "2027-01-01T12:00:00+00:00",
       "image": "snow-48.png",
-      "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202612/sfav2_CONUS_48h_2026123112.nc",
+      "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202701/sfav2_CONUS_48h_2027010112.nc",
       "units": "in",
-      "version": "861d950a73b76822"
+      "version": "b4e514b9daf7bc33"
     },
     "6": {
-      "end": "2027-01-01T06:00:00+00:00",
+      "end": "2027-01-01T18:00:00+00:00",
       "image": "snow-6.png",
-      "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202701/sfav2_CONUS_6h_2027010106.nc",
+      "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202701/sfav2_CONUS_6h_2027010118.nc",
       "units": "in",
-      "version": "ebced78164f34443"
+      "version": "2dd5b6165740c680"
     },
     "72": {
-      "end": "2026-12-31T12:00:00+00:00",
+      "end": "2027-01-01T12:00:00+00:00",
       "image": "snow-72.png",
-      "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202612/sfav2_CONUS_72h_2026123112.nc",
+      "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202701/sfav2_CONUS_72h_2027010112.nc",
       "units": "in",
-      "version": "0d6506a92e0a10ba"
+      "version": "c8d631a3c99cea60"
     },
     "season": {
-      "end": "2026-12-31T12:00:00+00:00",
+      "end": "2027-01-01T12:00:00+00:00",
       "image": "snow-season.png",
-      "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202612/sfav2_CONUS_2026093012_to_2026123112.nc",
+      "source": "https://www.nohrsc.noaa.gov/snowfall_v2/data/202701/sfav2_CONUS_2026093012_to_2027010112.nc",
       "units": "in",
-      "version": "485c9f13f029d57f"
+      "version": "141e4b27ab8ca118"
     }
   },
   "source": "NOAA NOHRSC National Gridded Snowfall Analysis"
