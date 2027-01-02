@@ -19,7 +19,7 @@ function show(force){
  var fallback='market-widget.html?v=21#'+encodeURIComponent(syms.join(','));$('openMarket').href=fallback;
  // Same provider URL and options produced by the official legacy ticker embed.
  // No calendar URL, authentication values or media access links are sent.
- var u='https://www.tradingview-widget.com/embed-widget/ticker-tape/?locale=en#'+encodeURIComponent(JSON.stringify({symbols:syms.map(function(s){return {proName:s,description:''}}),showSymbolLogo:false,colorTheme:'light',isTransparent:false,displayMode:'regular',locale:'en',width:'100%',height:72,utm_source:'www.nicolaro.com',utm_medium:'widget_new',utm_campaign:'ticker-tape'}));
+ var u='https://www.tradingview-widget.com/embed-widget/ticker-tape/?locale=en#'+encodeURIComponent(JSON.stringify({symbols:syms.map(function(s){return {proName:s,description:''}}),showSymbolLogo:false,colorTheme:'light',isTransparent:false,displayMode:'regular',locale:'en',width:'100%',height:64,utm_source:'www.nicolaro.com',utm_medium:'widget_new',utm_campaign:'ticker-tape'}));
  if(u===current&&!force)return;
  clearTimeout(timer);current=u;$('marketLoadStatus').textContent='Loading market quotes…';
  frame.onload=function(){if(active&&current===u){clearTimeout(timer);$('marketLoadStatus').textContent='Quotes may be delayed.'}};
